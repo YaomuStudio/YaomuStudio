@@ -1,0 +1,285 @@
+{
+  "version": 1,
+  "adapters": [
+    {
+      "id": "asr.qwen3",
+      "slot": "asr",
+      "model_id": "Qwen3-ASR-1.7B",
+      "capabilities": [
+        "transcription",
+        "word_timestamps"
+      ],
+      "endpoint": "audio_transcription",
+      "request": {
+        "audio": {
+          "format": "wav",
+          "sample_rate": 16000,
+          "language": ""
+        },
+        "parameters": {
+          "response_format": "verbose_json",
+          "timestamp_granularities": [
+            "word"
+          ]
+        }
+      },
+      "response": {
+        "type": "json",
+        "fields": {
+          "language": "language",
+          "text": "text",
+          "words": "words"
+        },
+        "trim": true
+      },
+      "limits": {
+        "context_window": 1024,
+        "max_concurrent": 1,
+        "timeout_ms": 300000
+      },
+      "errors": {
+        "invalid_request_error": "INVALID_REQUEST",
+        "rate_limit_error": "RESOURCE_EXHAUSTED",
+        "model_not_found": "MODEL_NOT_INSTALLED",
+        "server_error": "CAPABILITY_UNVERIFIED",
+        "timeout": "WORKER_EXITED"
+      },
+      "model_ref": "asr/qwen3_asr:1.0.2",
+      "model_aliases": [
+        "Qwen/Qwen3-ASR-1.7B",
+        "qwen3_asr",
+        "asr/qwen3_asr:1.0.2"
+      ]
+    },
+    {
+      "id": "voice_clone.omnivoice",
+      "slot": "voice-clone",
+      "model_id": "tts/omnivoice_flashrt:1.0.3",
+      "capabilities": [
+        "speech",
+        "high_sentiment_clone",
+        "dialect"
+      ],
+      "endpoint": "audio_speech",
+      "request": {
+        "speech": {
+          "input": "{{segment.text}}",
+          "voice": "{{segment.voice_url}}",
+          "reference_text": "{{segment.ref_text}}",
+          "instruct": "{{language.instruct}}",
+          "language": "{{language.base}}",
+          "response_format": "wav",
+          "quality_mode": "off"
+        }
+      },
+      "response": {
+        "type": "audio",
+        "audio_encoding": "base64"
+      },
+      "limits": {
+        "context_window": 1,
+        "max_concurrent": 1,
+        "timeout_ms": 180000,
+        "chunk": {
+          "max_chars": 300,
+          "overlap_chars": 0
+        }
+      },
+      "errors": {
+        "2101": "INVALID_REQUEST",
+        "2102": "CAPABILITY_UNVERIFIED",
+        "2104": "INVALID_REQUEST",
+        "2105": "INVALID_REQUEST",
+        "2106": "INVALID_REQUEST",
+        "2108": "INVALID_REQUEST",
+        "2112": "CAPABILITY_UNVERIFIED",
+        "2115": "CAPABILITY_UNVERIFIED"
+      },
+      "aliases": [
+        "tts"
+      ],
+      "model_ref": "tts/omnivoice_flashrt:1.0.3"
+    },
+    {
+      "id": "ocr.paddleocr_v6",
+      "slot": "ocr",
+      "model_id": "aodianyun/paddleocr_v6:1.0.3",
+      "capabilities": [
+        "ocr",
+        "multimodal"
+      ],
+      "endpoint": "chat",
+      "request": {
+        "images": [
+          "{{image.path}}"
+        ],
+        "extra": {
+          "ocr": {
+            "format": "json"
+          }
+        }
+      },
+      "response": {
+        "type": "json",
+        "fields": {
+          "text": "choices.0.message.content",
+          "ocr": "ocr"
+        },
+        "trim": true
+      },
+      "limits": {
+        "context_window": 1,
+        "max_concurrent": 1,
+        "timeout_ms": 120000
+      },
+      "errors": {
+        "image_required": "INVALID_REQUEST",
+        "invalid_image": "INVALID_REQUEST",
+        "invalid_image_source": "INVALID_REQUEST",
+        "image_not_found": "INVALID_REQUEST",
+        "image_too_large": "INVALID_REQUEST",
+        "server_busy": "RESOURCE_EXHAUSTED",
+        "not_ready": "CAPABILITY_UNVERIFIED",
+        "internal_error": "CAPABILITY_UNVERIFIED",
+        "invalid_api_key": "LOCAL_AUTH_REQUIRED"
+      },
+      "model_ref": "aodianyun/paddleocr_v6:1.0.3"
+    },
+    {
+      "id": "subtitle_erase.minimax_remover",
+      "slot": "subtitle-erase",
+      "model_id": "minimax_remover",
+      "capabilities": [
+        "video_inpainting",
+        "subtitle_erase"
+      ],
+      "endpoint": "chat",
+      "request": {
+        "video": "{{video.source}}",
+        "mask": "{{mask.source}}",
+        "extra": {
+          "erase": {
+            "output": {
+              "format": "frames"
+            },
+            "content_format": "json"
+          }
+        }
+      },
+      "response": {
+        "type": "json",
+        "fields": {
+          "text": "choices.0.message.content",
+          "erase": "erase"
+        },
+        "trim": true
+      },
+      "limits": {
+        "context_window": 1,
+        "max_concurrent": 1,
+        "timeout_ms": 900000
+      },
+      "errors": {
+        "video_required": "INVALID_REQUEST",
+        "mask_required": "INVALID_REQUEST",
+        "unsupported_parameter": "INVALID_REQUEST",
+        "invalid_video": "INVALID_REQUEST",
+        "invalid_image": "INVALID_REQUEST",
+        "invalid_archive": "INVALID_REQUEST",
+        "media_too_large": "INVALID_REQUEST",
+        "frames_limit_exceeded": "INVALID_REQUEST",
+        "pixels_limit_exceeded": "INVALID_REQUEST",
+        "inline_limit_exceeded": "INVALID_REQUEST",
+        "server_busy": "RESOURCE_EXHAUSTED",
+        "not_ready": "CAPABILITY_UNVERIFIED",
+        "request_timeout": "WORKER_EXITED",
+        "internal_error": "CAPABILITY_UNVERIFIED",
+        "invalid_api_key": "LOCAL_AUTH_REQUIRED"
+      },
+      "model_ref": "aodianyun/MiniMax-Remover:1.0.4"
+    },
+    {
+      "id": "translate.default",
+      "slot": "translate",
+      "model_id": "TBD_TRANSLATE_MODEL",
+      "capabilities": [
+        "translation",
+        "dubbing_script"
+      ],
+      "endpoint": "chat",
+      "request": {
+        "system_prompt_file": "translate_prompts/{{language}}.md",
+        "user_template": "{{texts}}",
+        "parameters": {
+          "temperature": 0.2
+        }
+      },
+      "response": {
+        "type": "text",
+        "path": "choices.0.message.content",
+        "trim": true
+      },
+      "limits": {
+        "context_window": 8192,
+        "max_concurrent": 1,
+        "timeout_ms": 120000
+      },
+      "errors": {
+        "invalid_request_error": "INVALID_REQUEST",
+        "rate_limit_error": "RESOURCE_EXHAUSTED",
+        "server_error": "CAPABILITY_UNVERIFIED",
+        "timeout": "WORKER_EXITED"
+      }
+    },
+    {
+      "id": "separation.melband",
+      "slot": "separation",
+      "model_id": "xym/melband-roformer:1.0.10",
+      "capabilities": [
+        "speech_separation"
+      ],
+      "endpoint": "audio_separation",
+      "request": {
+        "audio": {
+          "format": "wav"
+        },
+        "parameters": {
+          "stems": [
+            "voice",
+            "ambience"
+          ],
+          "output_format": "wav",
+          "output_directory": "{{output_directory}}"
+        }
+      },
+      "response": {
+        "type": "json",
+        "fields": {
+          "id": "id",
+          "object": "object",
+          "status": "status",
+          "input": "input",
+          "output": "output",
+          "stems": "output.stems"
+        },
+        "trim": true
+      },
+      "limits": {
+        "context_window": 1,
+        "max_concurrent": 1,
+        "timeout_ms": 600000
+      },
+      "errors": {
+        "invalid_input": "INVALID_REQUEST",
+        "unsupported_audio_format": "INVALID_REQUEST",
+        "unsupported_stem": "INVALID_REQUEST",
+        "unsupported_separation_capability": "CAPABILITY_UNVERIFIED",
+        "file_not_found": "NOT_FOUND",
+        "separation_failed": "CAPABILITY_UNVERIFIED",
+        "server_error": "CAPABILITY_UNVERIFIED",
+        "invalid_api_key": "LOCAL_AUTH_REQUIRED"
+      },
+      "model_ref": "xym/melband-roformer:1.0.10"
+    }
+  ]
+}
