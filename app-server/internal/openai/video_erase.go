@@ -1,0 +1,80 @@
+package openai
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+
+	"github.com/YaomuStudio/YaomuStudio/app-server/internal/domain"
+	"github.com/YaomuStudio/YaomuStudio/app-server/internal/modeladapter"
+)
+
+// VideoEraseOutput 是 /v1/video/erase 同步响应的产物描述。
+type VideoEraseOutput struct {
+	Format string
+	MP4URL string
+	ZipURL string
+}
+
+// VideoEraseResult 是 /v1/video/erase 的解析结果。
+type VideoEraseResult struct {
+	Status string
+	JobID  string
+	Output VideoEraseOutput
+}
+
+// VideoErase 同步调用视频擦除（掩码引导修复），返回产物描述。
+//
+// 这是帧级擦除管线的传输原语：视频源/掩码源用本地路径，产物经
+// mp4_url/zip_url 再下载（见 DownloadFile）。异步/任务轮询属后续接线。
+func (c *Client) VideoErase(ctx context.Context, adapter modeladapter.Adapter, videoSource, maskSource string) (VideoEraseResult, error) {
+	result, err := c.Invoke(ctx, adapter, Input{Values: map[string]string{
+		"video.source": videoSource,
+		"mask.source":  maskSource,
+	}})
+	if err != nil {
+		return VideoEraseResult{}, err
+	}
+	return parseVideoErase(result.Object)
+}
+
+func parseVideoErase(object map[string]any) (VideoEraseResult, error) {
+	var out VideoEraseResult
+	out.Status, _ = object["status"].(string)
+	out.JobID, _ = object["job_id"].(string)
+	if raw, ok := object["output"].(map[string]any); ok {
+		out.Output.Format, _ = raw["format"].(string)
+		out.Output.MP4URL, _ = raw["mp4_url"].(string)
+		out.Output.ZipURL, _ = raw["zip_url"].(string)
+	}
+	if out.Status != "completed" {
+		return VideoEraseResult{}, fmt.Errorf("openai: video erase status %q", out.Status)
+	}
+	if out.Output.MP4URL == "" && out.Output.ZipURL == "" {
+		return VideoEraseResult{}, fmt.Errorf("openai: video erase produced no output url")
+	}
+	return out, nil
+}
+
+// DownloadFile 从网关下载一个产物（如 /v1/video/erase/files/<job>/output.mp4）。
+//
+// path 是响应的相对产物路径；自定义路径下载需带 ?model= 选择器。
+func (c *Client) DownloadFile(ctx context.Context, adapter modeladapter.Adapter, path string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path, nil)
+	if err != nil {
+		return nil, err
+	}
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, &CallError{Code: domain.ErrorCodeCapabilityUnverified, MessageKey: "error.capability_unverified", Retryable: true}
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, mapError(adapter, resp)
+	}
+	return io.ReadAll(resp.Body)
+}
