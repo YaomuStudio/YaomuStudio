@@ -24,16 +24,19 @@ type translateSegment struct {
 	text    string
 }
 
-// promptNames 是目标语言 code → translate_prompts/<name>.md 的映射（best-effort）。
-// 方言文件以「chinese-<方言名>」命名（如 chinese-四川话.md），无 ISO code，未知
-// code 原样透传即可命中；fa（波斯语）暂无对应提示词文件。
+// promptNames 是译制目标语言 code（ui/src/domain/languages.ts TARGET_LANGUAGES）
+// → translate_prompts/<name>.md 的映射。区域变体（pt-br/es-mx/zh-tw）归到基础语言；
+// 方言文件以「chinese-<方言名>」命名（如 chinese-粤语.md），code 与文件名一致时透传命中。
+// tl/ro/bg/hr 是目标语言但无对应提示词文件，属待补缺口。
 var promptNames = map[string]string{
-	"en": "english", "ja": "japanese", "ko": "korean", "zh": "chinese", "zh-CN": "chinese",
-	"zh-TW": "chinese", "ru": "russian", "fr": "french", "de": "german", "es": "spanish",
-	"pt": "portuguese", "ar": "arabic", "he": "hebrew", "it": "italian", "hi": "hindi",
-	"id": "indonesian", "th": "thai", "tr": "turkish", "uk": "ukrainian", "vi": "vietnamese",
-	"cs": "czech", "da": "danish", "nl": "dutch", "fi": "finnish", "el": "greek",
-	"hu": "hungarian", "ms": "malay", "no": "norwegian", "pl": "polish", "sv": "swedish",
+	"en": "english", "ja": "japanese", "ko": "korean", "zh-CN": "chinese",
+	"zh-tw": "chinese", "zh-TW": "chinese", "ru": "russian", "fr": "french",
+	"de": "german", "es": "spanish", "es-mx": "spanish", "pt": "portuguese",
+	"pt-br": "portuguese", "ar": "arabic", "he": "hebrew", "it": "italian",
+	"hi": "hindi", "id": "indonesian", "th": "thai", "tr": "turkish",
+	"uk": "ukrainian", "vi": "vietnamese", "cs": "czech", "da": "danish",
+	"nl": "dutch", "fi": "finnish", "el": "greek", "hu": "hungarian",
+	"ms": "malay", "no": "norwegian", "pl": "polish", "sv": "swedish",
 	"sw": "swahili", "kk": "kazakh", "km": "khmer", "uz": "uzbek",
 }
 
