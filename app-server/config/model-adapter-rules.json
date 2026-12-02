@@ -151,20 +151,18 @@
       "request": {
         "video": "{{video.source}}",
         "mask": "{{mask.source}}",
-        "extra": {
-          "erase": {
-            "output": {
-              "format": "frames"
-            },
-            "content_format": "json"
+        "parameters": {
+          "output": {
+            "format": "mp4"
           }
         }
       },
       "response": {
         "type": "json",
         "fields": {
-          "text": "choices.0.message.content",
-          "erase": "erase"
+          "status": "status",
+          "job_id": "job_id",
+          "output": "output"
         },
         "trim": true
       },
