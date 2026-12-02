@@ -34,6 +34,8 @@ import (
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/execadapter"
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/localapi"
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/logging"
+	"github.com/YaomuStudio/YaomuStudio/app-server/internal/modeladapter"
+	"github.com/YaomuStudio/YaomuStudio/app-server/internal/openai"
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/releasecatalog"
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/scheduler"
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/service"
@@ -190,11 +192,25 @@ func run() error {
 	// 至少一侧就绪后一次性发布完整不可变 RoutingExecutor，不在并发读取时更换指针。
 	holder := execadapter.NewRoutingHolder()
 
+	// OpenAI 网关传输层（可选）：设置 FLASHCLI_OPENAI_BASE_URL 后，asr 槽位
+	// 改走 FlashCLI flashserver 的 /v1/audio/transcriptions，其余适配器仍回落
+	// 进程 Runner。未设置时保持现状，不改变现有执行链。
+	var schedExecutor scheduler.Executor = holder
+	if baseURL := strings.TrimSpace(os.Getenv("FLASHCLI_OPENAI_BASE_URL")); baseURL != "" {
+		if rules, err := modeladapter.Load(os.Getenv("YAOMU_MODEL_ADAPTER_RULES")); err == nil {
+			client := openai.New(baseURL, os.Getenv("FLASHCLI_OPENAI_TOKEN"))
+			schedExecutor = openai.NewRouter(openai.NewExecutor(client, modeladapter.NewRegistry(rules)), holder)
+			logger.Info("core", "core.flashcli_openai_enabled", map[string]any{"base_url": baseURL})
+		} else {
+			logger.Warn("core", "core.model_adapter_rules_unavailable", map[string]any{"error": err.Error()})
+		}
+	}
+
 	sched := scheduler.New(scheduler.Options{
 		Store:       st,
 		Bus:         bus,
 		Log:         logger,
-		Executor:    holder,
+		Executor:    schedExecutor,
 		Slots:       heavySlots,
 		WorkspaceID: workspaceID,
 		Epoch:       epoch,

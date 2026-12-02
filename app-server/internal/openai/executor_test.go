@@ -1,0 +1,178 @@
+package openai
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/YaomuStudio/YaomuStudio/app-server/internal/domain"
+	"github.com/YaomuStudio/YaomuStudio/app-server/internal/execadapter"
+	"github.com/YaomuStudio/YaomuStudio/app-server/internal/modeladapter"
+)
+
+func asrRegistry() *modeladapter.Registry {
+	return modeladapter.NewRegistry(modeladapter.Rules{
+		Version: 1,
+		Adapters: []modeladapter.Adapter{
+			{
+				ID:       "asr.qwen3",
+				Slot:     "asr",
+				ModelID:  "asr/qwen3_asr:1.0.2",
+				Endpoint: "audio_transcription",
+				Request: modeladapter.RequestRule{
+					Audio:      &modeladapter.AudioRule{Format: "wav", SampleRate: 16000, Language: "{{language}}"},
+					Parameters: map[string]any{"response_format": "verbose_json"},
+				},
+				Response: modeladapter.ResponseRule{Type: "json", Fields: map[string]string{"text": "text", "words": "words"}},
+				Limits:   modeladapter.Limits{ContextWindow: 1, MaxConcurrent: 1, TimeoutMs: 120000},
+				Errors:   map[string]string{},
+			},
+		},
+	})
+}
+
+type stubFallback struct {
+	exec func(ctx context.Context, req execadapter.Request) execadapter.Result
+}
+
+func (s stubFallback) Execute(ctx context.Context, req execadapter.Request, _ execadapter.ProgressFunc, _ execadapter.LogFunc) execadapter.Result {
+	return s.exec(ctx, req)
+}
+
+func TestExecutorWritesSRT(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseMultipartForm(1 << 20)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"language":"en","text":"Hello world.","words":[{"word":"Hello","start":0.0,"end":0.4},{"word":"world","start":0.5,"end":0.9}]}`)
+	}))
+	defer server.Close()
+
+	dir := t.TempDir()
+	audioPath := filepath.Join(dir, "in.wav")
+	if err := os.WriteFile(audioPath, []byte("fake-audio"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	executor := NewExecutor(New(server.URL, ""), asrRegistry())
+	outputDir := filepath.Join(dir, "out")
+	req := execadapter.Request{
+		Workspace: "ws", ServerEpoch: 1, TaskID: "t1", StepID: "s1", Attempt: 1,
+		Adapter:   execadapter.ComponentRef{ID: "asr", Digest: "d"},
+		Params:    map[string]any{"input": audioPath, "language": "en"},
+		OutputDir: outputDir,
+	}
+	result := executor.Execute(context.Background(), req, nil, nil)
+	if result.Error != nil || result.TransportErr != nil {
+		t.Fatalf("result error = %+v / %v", result.Error, result.TransportErr)
+	}
+	if result.OutputDir != outputDir {
+		t.Fatalf("outputDir = %q", result.OutputDir)
+	}
+	if len(result.Outputs) != 1 || result.Outputs[0].RelPath != "source.srt" {
+		t.Fatalf("outputs = %+v", result.Outputs)
+	}
+	data, err := os.ReadFile(filepath.Join(outputDir, "source.srt"))
+	if err != nil {
+		t.Fatalf("read srt: %v", err)
+	}
+	if !strings.Contains(string(data), "Hello world.") {
+		t.Fatalf("srt = %q", data)
+	}
+}
+
+func TestExecutorRejectsNonASR(t *testing.T) {
+	executor := NewExecutor(New("", ""), asrRegistry())
+	req := execadapter.Request{
+		Workspace: "ws", ServerEpoch: 1, TaskID: "t1", StepID: "s1", Attempt: 1,
+		Adapter: execadapter.ComponentRef{ID: "translate", Digest: "d"},
+	}
+	result := executor.Execute(context.Background(), req, nil, nil)
+	if result.Error == nil || result.Error.Code != string(domain.ErrorCodeInvalidRequest) {
+		t.Fatalf("error = %+v", result.Error)
+	}
+}
+
+func TestExecutorMapsGatewayError(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "5")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = io.WriteString(w, `{"error":{"code":"model_preparing","message":"preloading"}}`)
+	}))
+	defer server.Close()
+
+	dir := t.TempDir()
+	audioPath := filepath.Join(dir, "in.wav")
+	_ = os.WriteFile(audioPath, []byte("x"), 0o600)
+
+	executor := NewExecutor(New(server.URL, ""), asrRegistry())
+	req := execadapter.Request{
+		Workspace: "ws", ServerEpoch: 1, TaskID: "t1", StepID: "s1", Attempt: 1,
+		Adapter: execadapter.ComponentRef{ID: "asr"},
+		Params:  map[string]any{"input": audioPath},
+	}
+	result := executor.Execute(context.Background(), req, nil, nil)
+	if result.Error == nil {
+		t.Fatal("expected error")
+	}
+	if result.Error.Code != string(domain.ErrorCodeCapabilityUnverified) {
+		t.Fatalf("code = %s", result.Error.Code)
+	}
+	if !result.Error.Retryable {
+		t.Fatal("model_preparing should be retryable")
+	}
+}
+
+func TestRouterFallsBackForNonASR(t *testing.T) {
+	calls := 0
+	fallback := stubFallback{exec: func(ctx context.Context, req execadapter.Request) execadapter.Result {
+		calls++
+		return execadapter.Result{OutputDir: req.OutputDir}
+	}}
+	router := NewRouter(NewExecutor(New("", ""), asrRegistry()), fallback)
+
+	req := execadapter.Request{
+		Workspace: "ws", ServerEpoch: 1, TaskID: "t1", StepID: "s1", Attempt: 1,
+		Adapter: execadapter.ComponentRef{ID: "translate"},
+	}
+	router.Execute(context.Background(), req, nil, nil)
+	if calls != 1 {
+		t.Fatalf("fallback calls = %d", calls)
+	}
+}
+
+func TestRouterRoutesASRToHTTP(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"text":"hi","words":[{"word":"hi","start":0.0,"end":0.2}]}`)
+	}))
+	defer server.Close()
+
+	dir := t.TempDir()
+	audioPath := filepath.Join(dir, "in.wav")
+	_ = os.WriteFile(audioPath, []byte("x"), 0o600)
+
+	fallback := stubFallback{exec: func(ctx context.Context, req execadapter.Request) execadapter.Result {
+		t.Fatal("fallback should not be called for asr")
+		return execadapter.Result{}
+	}}
+	router := NewRouter(NewExecutor(New(server.URL, ""), asrRegistry()), fallback)
+
+	req := execadapter.Request{
+		Workspace: "ws", ServerEpoch: 1, TaskID: "t1", StepID: "s1", Attempt: 1,
+		Adapter:   execadapter.ComponentRef{ID: "asr"},
+		Params:    map[string]any{"input": audioPath},
+		OutputDir: filepath.Join(dir, "out"),
+	}
+	result := router.Execute(context.Background(), req, nil, nil)
+	if result.Error != nil || result.TransportErr != nil {
+		t.Fatalf("result error = %+v / %v", result.Error, result.TransportErr)
+	}
+	if len(result.Outputs) != 1 {
+		t.Fatalf("outputs = %+v", result.Outputs)
+	}
+}
