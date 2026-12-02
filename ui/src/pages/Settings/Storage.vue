@@ -97,13 +97,13 @@ async function cleanRuntime(): Promise<void> {
 
 async function cleanCategory(): Promise<void> {
   if (!cleanTarget.value || cleanBusy.value) return;
-  const category = cleanTarget.value.key;
+  const category = cleanTarget.value.key as "cache" | "models";
   if (category !== "cache" && category !== "models") return;
   cleanBusy.value = true;
   cleanNotice.value = "";
   cleanError.value = "";
   try {
-    const result = await api.cleanupStorage("cache");
+    const result = await api.cleanupStorage(category);
     cleanNotice.value = t("settings.storage.cleanDone", {
       bytes: formatBytes(result.freedBytes),
     });

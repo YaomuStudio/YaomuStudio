@@ -98,6 +98,8 @@ interface MockControl {
   exportCalls?: number;
   /** 仅供 e2e 预置导出记录，验证全局导出中心。 */
   seedExports?: ExportRecord[];
+  /** 仅供 e2e 断言存储清理目标类别。 */
+  lastCleanupCategory?: "models" | "cache";
   /** 仅供 e2e 断言计算设备配置请求次数（locale/重渲染不得重发切换）。 */
   engineConfigCalls?: number;
   /** 仅供 e2e 断言任务重试/取消请求次数（locale/重渲染不得重发动作）。 */
@@ -1757,6 +1759,8 @@ export const fixtureApi: YaoMuApi = {
     };
   },
   async cleanupStorage(category: "models" | "cache") {
+    const control = mockControl();
+    if (control) control.lastCleanupCategory = category;
     return { category, freedBytes: 0 };
   },
   async getStorageUsage() {
