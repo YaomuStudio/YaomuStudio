@@ -9,6 +9,7 @@ import {
   type CoreLaunchCommand,
 } from "./bootstrap";
 import { EventBroker, registerEventIpc } from "./events";
+import { SystemMetricsSampler } from "./system-metrics";
 import { resolveHostRuntimeEnv } from "./host-runtime";
 import { createApiInvoker, registerApiProxy } from "./ipc/api";
 import { ASSET_SCHEME, createAssetStreamHandler } from "./ipc/asset-stream";
@@ -119,6 +120,15 @@ let hasExternalWslRunner = false;
 const events = new EventBroker({
   log: (line) => log(line),
   isTrustedSender: (sender) => authorization.isTrustedContents(sender),
+});
+const systemMetrics = new SystemMetricsSampler();
+
+systemMetrics.onSnapshot((snapshot) => {
+  for (const window of BrowserWindow.getAllWindows()) {
+    if (window.isDestroyed()) continue;
+    if (!authorization.isTrustedContents(window.webContents)) continue;
+    window.webContents.send("yaomu:system-metrics:changed", snapshot);
+  }
 });
 
 function log(line: string): void {
@@ -530,6 +540,7 @@ function createRuntimeController(dataDir: string): RuntimeController {
 }
 
 function registerIpc(controller: RuntimeController, installController: UpdateInstallController): void {
+  systemMetrics.start();
   const getConnection = () => controller.getConnection();
   const invoke = createApiInvoker(getConnection);
   registerApiProxy(invoke, authorization);
@@ -1076,6 +1087,7 @@ app.on("before-quit", (event) => {
   startup.cancel();
   void (async () => {
     events.stop();
+    systemMetrics.stop();
     runtimeBridge?.stop();
     updateInstallBridge?.stop();
     // 两路并行等待：Supervisor.stop 立刻挂接拒绝处理；初始化等待自身有界。

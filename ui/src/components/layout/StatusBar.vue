@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { t, formatBytes } from "@/i18n";
 import { useCapabilitiesStore } from "@/stores/capabilities";
 import { useTasksStore } from "@/stores/tasks";
@@ -27,6 +27,75 @@ const usedBytes = computed(() => {
   if (!s) return 0;
   return s.models + s.media + s.cache + s.exports;
 });
+
+interface GpuMetrics {
+  utilizationPercent: number | null;
+  memoryUsedBytes?: number;
+  memoryTotalBytes?: number;
+}
+
+interface SystemMetricsSnapshot {
+  cpuPercent: number | null;
+  gpu: GpuMetrics | null;
+  sampledAt: string;
+}
+
+const metrics = ref<SystemMetricsSnapshot | null>(null);
+let unsubscribeMetrics: (() => void) | undefined;
+
+function parseMetrics(value: unknown): SystemMetricsSnapshot | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const raw = value as Record<string, unknown>;
+  const cpuPercent =
+    typeof raw.cpuPercent === "number" && Number.isFinite(raw.cpuPercent)
+      ? Math.max(0, Math.min(100, raw.cpuPercent))
+      : null;
+  let gpu: GpuMetrics | null = null;
+  if (typeof raw.gpu === "object" && raw.gpu !== null && !Array.isArray(raw.gpu)) {
+    const item = raw.gpu as Record<string, unknown>;
+    const utilization =
+      typeof item.utilizationPercent === "number" && Number.isFinite(item.utilizationPercent)
+        ? Math.max(0, Math.min(100, item.utilizationPercent))
+        : null;
+    const used = typeof item.memoryUsedBytes === "number" ? item.memoryUsedBytes : undefined;
+    const total = typeof item.memoryTotalBytes === "number" ? item.memoryTotalBytes : undefined;
+    gpu = { utilizationPercent: utilization, memoryUsedBytes: used, memoryTotalBytes: total };
+  }
+  return {
+    cpuPercent,
+    gpu,
+    sampledAt: typeof raw.sampledAt === "string" ? raw.sampledAt : "",
+  };
+}
+
+const gpuLabel = computed(() => {
+  const gpu = metrics.value?.gpu;
+  if (!gpu) return "—";
+  if (gpu.utilizationPercent !== null) return `${Math.round(gpu.utilizationPercent)}%`;
+  if (typeof gpu.memoryUsedBytes === "number" && typeof gpu.memoryTotalBytes === "number") {
+    return `${formatBytes(gpu.memoryUsedBytes)} / ${formatBytes(gpu.memoryTotalBytes)}`;
+  }
+  return "—";
+});
+
+const gpuTitle = computed(() => {
+  const gpu = metrics.value?.gpu;
+  if (!gpu) return "";
+  if (typeof gpu.memoryUsedBytes === "number" && typeof gpu.memoryTotalBytes === "number") {
+    return `${formatBytes(gpu.memoryUsedBytes)} / ${formatBytes(gpu.memoryTotalBytes)}`;
+  }
+  return "";
+});
+
+onMounted(() => {
+  const bridge = typeof window !== "undefined" ? window.yaomu?.systemMetrics : undefined;
+  if (!bridge?.onChanged) return;
+  unsubscribeMetrics = bridge.onChanged((value) => {
+    const parsed = parseMetrics(value);
+    if (parsed) metrics.value = parsed;
+  });
+});
+onBeforeUnmount(() => unsubscribeMetrics?.());
 </script>
 
 <template>
@@ -41,6 +110,14 @@ const usedBytes = computed(() => {
       :title="t('statusbar.syncStoppedHint')"
     >
       {{ syncLabel }}
+    </span>
+    <span v-if="metrics?.cpuPercent != null" class="statusbar__item">
+      <span class="statusbar__k">CPU</span>
+      <bdi dir="ltr">{{ Math.round(metrics.cpuPercent) }}%</bdi>
+    </span>
+    <span v-if="metrics" class="statusbar__item" :title="gpuTitle">
+      <span class="statusbar__k">GPU</span>
+      <bdi dir="ltr">{{ gpuLabel }}</bdi>
     </span>
     <span class="statusbar__item">
       <span class="statusbar__k">{{ t("statusbar.device") }}</span>

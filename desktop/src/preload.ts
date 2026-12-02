@@ -101,6 +101,11 @@ const update = {
 };
 
 // 每个能力单独、显式暴露；通道名不整段透传。
+const systemMetrics = {
+  onChanged: (callback: (snapshot: unknown) => void): (() => void) =>
+    subscribe("yaomu:system-metrics:changed", callback),
+};
+
 const api = {
   // 系统 / 能力
   getSystem: () => invoke<unknown>("getSystem"),
@@ -275,6 +280,7 @@ contextBridge.exposeInMainWorld("yaomu", {
   platform: process.platform,
   update,
   api,
+  systemMetrics,
   runtime,
   // Linux 自绘标题栏控件（TopBar）；mac/win 用系统按钮不调用。
   window: {
