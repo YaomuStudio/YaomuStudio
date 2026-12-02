@@ -17,6 +17,7 @@ const (
 	asrAdapterID        = "asr"
 	translateAdapterID  = "translate"
 	voiceCloneAdapterID = "voice_clone"
+	separateAdapterID   = "separate"
 )
 
 // asrOutputName 是 04 节点产物契约要求的唯一 UTF-8 SRT 文件名。
@@ -29,7 +30,7 @@ const voiceCloneOutputName = "candidate.wav"
 // voice_clone 只承接句级重抽（text 存在且非脚本整轨）；整轨/脚本仍回落 Runner。
 func isHandled(adapterID string, params map[string]any) bool {
 	switch adapterID {
-	case asrAdapterID, translateAdapterID:
+	case asrAdapterID, translateAdapterID, separateAdapterID:
 		return true
 	case voiceCloneAdapterID:
 		if op, _ := params["op"].(string); op == "script" {
@@ -74,6 +75,8 @@ func (e *Executor) Execute(ctx context.Context, req execadapter.Request, progres
 		return e.executeTranslate(ctx, req, binding, progress, logf)
 	case voiceCloneAdapterID:
 		return e.executeVoiceClone(ctx, req, binding, progress, logf)
+	case separateAdapterID:
+		return e.executeSeparate(ctx, req, binding, progress, logf)
 	default:
 		return execadapter.Result{
 			Error:     &execadapter.ExecError{Code: string(domain.ErrorCodeInvalidRequest), Message: "adapter not handled", Retryable: false},
@@ -166,6 +169,50 @@ func (e *Executor) executeVoiceClone(ctx context.Context, req execadapter.Reques
 		progress("voice_clone", 1, 1)
 	}
 	return execadapter.Result{Binding: binding, OutputDir: req.OutputDir, Outputs: []execadapter.Output{{RelPath: outName, SizeBytes: int64(len(result.Audio))}}}
+}
+
+func (e *Executor) executeSeparate(ctx context.Context, req execadapter.Request, binding execadapter.Binding, progress execadapter.ProgressFunc, logf execadapter.LogFunc) execadapter.Result {
+	adapter, ok := e.adapterForSlot("separation")
+	if !ok {
+		return execadapter.Result{Error: &execadapter.ExecError{Code: string(domain.ErrorCodeCapabilityUnverified), Message: "no separation adapter rule", Retryable: false}, Binding: binding, OutputDir: req.OutputDir}
+	}
+	input, _ := req.Params["input"].(string)
+	if strings.TrimSpace(input) == "" {
+		return execadapter.Result{Error: &execadapter.ExecError{Code: string(domain.ErrorCodeInvalidRequest), Message: "separation input audio missing", Retryable: false}, Binding: binding, OutputDir: req.OutputDir}
+	}
+	if logf != nil {
+		logf("runner", "separation via flashcli gateway", 1)
+	}
+	stems, err := e.client.Separate(ctx, adapter, input, req.OutputDir)
+	if err != nil {
+		return execadapter.Result{Error: callFailure(err), Binding: binding, OutputDir: req.OutputDir}
+	}
+	outputs := make([]execadapter.Output, 0, len(stems))
+	for _, stem := range stems {
+		relPath := filepath.Base(stem.Path)
+		fullPath := filepath.Join(req.OutputDir, relPath)
+		info, err := os.Stat(fullPath)
+		if err != nil {
+			return execadapter.Result{Error: &execadapter.ExecError{Code: string(domain.ErrorCodeWorkerExited), Message: "separation stem missing", Retryable: false}, Binding: binding, OutputDir: req.OutputDir}
+		}
+		outputs = append(outputs, execadapter.Output{RelPath: relPath, SizeBytes: info.Size(), Media: map[string]any{"role": stemRole(stem.Type)}})
+	}
+	if progress != nil {
+		progress("separate", 1, 1)
+	}
+	return execadapter.Result{Binding: binding, OutputDir: req.OutputDir, Outputs: outputs}
+}
+
+// stemRole 把分离 stem 类型映射到 Core 产物角色。
+func stemRole(stemType string) string {
+	switch stemType {
+	case "voice":
+		return "vocals"
+	case "ambience":
+		return "background"
+	default:
+		return ""
+	}
 }
 
 // stringValues 只取字符串参数作为占位符取值（跳过时间窗/版本等非字符串键）。

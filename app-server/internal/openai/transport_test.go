@@ -342,8 +342,7 @@ func TestSeparationQueryModelAndBody(t *testing.T) {
 	if _, hasModel := body["model"]; hasModel {
 		t.Fatalf("body must not contain model: %v", body)
 	}
-	if body["output_directory"] != "{{output_directory}}" {
-		// parameters are passed through verbatim (not placeholders); verify raw passthrough
+	if body["output_directory"] != "/data/out" {
 		t.Fatalf("output_directory = %v", body["output_directory"])
 	}
 }

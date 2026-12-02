@@ -243,6 +243,7 @@
           "format": "wav"
         },
         "parameters": {
+          "audio_path": "{{input}}",
           "stems": [
             "voice",
             "ambience"
