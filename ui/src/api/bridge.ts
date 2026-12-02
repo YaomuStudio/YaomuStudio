@@ -674,6 +674,8 @@ function mapProjectSummary(value: unknown): ProjectSummary {
         : oneOf(raw.latest_run_status, RUN_STATUSES, "DRAFT"),
     totalDurationMs: optNum(raw.total_duration_ms),
     waitingResource: raw.waiting_resource === true ? true : undefined,
+    languages: asArray(raw.languages).map((item) => str(item)).filter((item) => item.length > 0),
+    materialNames: asArray(raw.material_names).map((item) => str(item)).filter((item) => item.length > 0),
   };
 }
 

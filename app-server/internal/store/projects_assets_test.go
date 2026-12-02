@@ -257,3 +257,33 @@ func TestProjectSequenceAllocatedInCreationOrderAndNotReused(t *testing.T) {
 		t.Fatalf("reused seq = %d, want 3", summary.Seq)
 	}
 }
+
+func TestProjectSummaryIncludesLanguagesAndMaterials(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	project := seedProject(t, s, "project-search")
+	seedAsset(t, s, project.ID, "asset-en", domain.AssetTypeVideo)
+	if err := s.CreateSubtitleTrack(ctx, domain.SubtitleTrack{
+		ID: "track-en", ProjectID: project.ID, Language: "en", Type: domain.TrackTypeTranslation,
+		CreatedAt: testTime, UpdatedAt: testTime,
+	}); err != nil {
+		t.Fatalf("CreateSubtitleTrack() error = %v", err)
+	}
+
+	summaries, err := s.ListProjectSummaries(ctx, "ws-1")
+	if err != nil {
+		t.Fatalf("ListProjectSummaries() error = %v", err)
+	}
+	var summary domain.ProjectSummary
+	for _, item := range summaries {
+		if item.ID == project.ID {
+			summary = item
+		}
+	}
+	if len(summary.Languages) != 1 || summary.Languages[0] != "en" {
+		t.Fatalf("languages = %+v", summary.Languages)
+	}
+	if len(summary.MaterialNames) != 1 || summary.MaterialNames[0] != "asset-en.wav" {
+		t.Fatalf("materials = %+v", summary.MaterialNames)
+	}
+}

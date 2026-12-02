@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -121,6 +122,12 @@ func (q *querier) ListProjectSummaries(ctx context.Context, workspaceID domain.I
 					SELECT r.id FROM workflow_runs r WHERE r.project_id = p.id
 					ORDER BY r.created_at DESC, r.id DESC LIMIT 1
 				)
+			)),
+			(SELECT COALESCE(json_group_array(language), '[]') FROM (
+				SELECT DISTINCT language FROM subtitle_tracks t WHERE t.project_id = p.id ORDER BY language
+			)),
+			(SELECT COALESCE(json_group_array(name), '[]') FROM (
+				SELECT name FROM assets a WHERE a.project_id = p.id ORDER BY a.imported_at DESC LIMIT 50
 			))
 		FROM projects p
 		WHERE p.workspace_id = ?
@@ -133,22 +140,31 @@ func (q *querier) ListProjectSummaries(ctx context.Context, workspaceID domain.I
 	summaries := make([]domain.ProjectSummary, 0)
 	for rows.Next() {
 		var (
-			s        domain.ProjectSummary
-			episode  sql.NullString
-			created  string
-			updated  string
-			lastOpen sql.NullString
-			latest   sql.NullString
-			modeType sql.NullString
+			s         domain.ProjectSummary
+			episode   sql.NullString
+			created   string
+			updated   string
+			lastOpen  sql.NullString
+			latest    sql.NullString
+			modeType  sql.NullString
+			languages string
+			materials string
 		)
 		if err := rows.Scan(&s.Seq, &s.ID, &s.Name, &s.EditVersion, &episode, &created, &updated, &lastOpen,
-			&s.AssetCount, &s.RunCount, &latest, &modeType, &s.TotalDurationMs, &s.WaitingResource); err != nil {
+			&s.AssetCount, &s.RunCount, &latest, &modeType, &s.TotalDurationMs, &s.WaitingResource,
+			&languages, &materials); err != nil {
 			return nil, fmt.Errorf("scan project summary: %w", err)
 		}
 		if episode.Valid {
 			s.EpisodeID = episode.String
 		}
 		s.ModeType = modeType.String
+		if err := unmarshalStringArray(languages, &s.Languages); err != nil {
+			return nil, fmt.Errorf("project %s languages: %w", s.ID, err)
+		}
+		if err := unmarshalStringArray(materials, &s.MaterialNames); err != nil {
+			return nil, fmt.Errorf("project %s materials: %w", s.ID, err)
+		}
 		if s.CreatedAt, err = parseTime(created); err != nil {
 			return nil, err
 		}
@@ -240,4 +256,17 @@ func (q *querier) DeleteProject(ctx context.Context, id domain.ID) error {
 		return fmt.Errorf("delete project: %w", err)
 	}
 	return affectedOne(res, domain.ErrNotFound)
+}
+
+func unmarshalStringArray(raw string, out *[]string) error {
+	if raw == "" || raw == "[]" {
+		*out = []string{}
+		return nil
+	}
+	var values []string
+	if err := json.Unmarshal([]byte(raw), &values); err != nil {
+		return err
+	}
+	*out = values
+	return nil
 }

@@ -531,3 +531,15 @@ test("failed run offers recreate and shows production failed", async ({ page }) 
   await recreate.click();
   await expect(page).toHaveURL(/#\/pipeline\/new$/);
 });
+
+test("searches projects by material file name", async ({ page }) => {
+  await page.goto("/#/projects");
+  const cards = page.locator(".project-grid article.recent-card");
+  const input = page.getByTestId("project-search-input");
+  await expect(cards).toHaveCount(3);
+
+  await input.fill("episode01");
+  await input.press("Enter");
+  await expect(cards).toHaveCount(1);
+  await expect(cards.first()).toContainText("星际译制 · 试播集");
+});

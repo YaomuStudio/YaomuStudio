@@ -647,6 +647,10 @@ type ProjectSummary struct {
 	// WaitingResource 表示最近一次 Run 的当前节点任务在等待执行器/资源；
 	// Run 本身仍是 RUNNING，UI 需要区分“运行中”和“等待资源”。
 	WaitingResource bool `json:"waiting_resource,omitempty"`
+	// Languages 是项目内字幕轨的目标/来源语言（去重），供项目列表搜索。
+	Languages []string `json:"languages,omitempty"`
+	// MaterialNames 是项目内素材文件名（去重），供项目列表搜索。
+	MaterialNames []string `json:"material_names,omitempty"`
 }
 
 // ExportRecord 是导出任务记录。
