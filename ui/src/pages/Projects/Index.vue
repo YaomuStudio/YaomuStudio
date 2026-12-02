@@ -154,6 +154,18 @@ const hasFacetFilters = computed(
 );
 const hasFilters = computed(() => hasSearch.value || hasFacetFilters.value);
 
+const visibleProjects = computed<ProjectSummary[]>(() =>
+  filteredProjects.value.slice(0, visibleLimit.value),
+);
+const hasMoreProjects = computed(() => filteredProjects.value.length > visibleLimit.value);
+
+function showMoreProjects(): void {
+  visibleLimit.value += PAGE_SIZE;
+}
+
+const PAGE_SIZE = 24;
+const visibleLimit = ref(PAGE_SIZE);
+
 const filteredProjects = computed<ProjectSummary[]>(() => {
   const query = normalizeSearch(searchQuery.value);
   return sortedProjects.value.filter((project) => {
@@ -182,6 +194,9 @@ const filteredProjects = computed<ProjectSummary[]>(() => {
 });
 
 watch(sortMode, (value) => saveSortMode(value));
+watch([searchQuery, typeFilter, statusFilter], () => {
+  visibleLimit.value = PAGE_SIZE;
+});
 
 function applySearch(): void {
   searchQuery.value = searchDraft.value.trim();
@@ -260,14 +275,17 @@ watch(
   },
 );
 
+async function retryLoad(): Promise<void> {
+  error.value = null;
+  try {
+    await projects.load();
+  } catch (value) {
+    error.value = fallbackErrorNotice(value, "projects.error.generic");
+  }
+}
+
 onMounted(() => {
-  void (async () => {
-    try {
-      await projects.load();
-    } catch (value) {
-      error.value = fallbackErrorNotice(value, "projects.error.generic");
-    }
-  })();
+  void retryLoad();
 });
 
 onBeforeUnmount(() => {
@@ -399,7 +417,14 @@ function openFolder(name: string): void {
     </PageHeader>
 
     <YmNotice v-if="noticeText" tone="success">{{ noticeText }}</YmNotice>
-    <YmNotice v-if="errorText" tone="error">{{ errorText }}</YmNotice>
+    <YmNotice v-if="errorText" tone="error" role="alert" data-testid="projects-error">
+      <bdi>{{ errorText }}</bdi>
+      <template #actions>
+        <YmButton size="sm" variant="secondary" icon="refresh" :loading="projects.loading" @click="retryLoad">
+          {{ t("common.retry") }}
+        </YmButton>
+      </template>
+    </YmNotice>
 
 
 
@@ -519,7 +544,7 @@ function openFolder(name: string): void {
     </YmEmpty>
     <div v-else class="project-grid" data-testid="project-list">
       <ProjectCard
-        v-for="project in filteredProjects"
+        v-for="project in visibleProjects"
         :key="project.id"
         :project="project"
         correction-available
@@ -528,6 +553,16 @@ function openFolder(name: string): void {
         @rename="requestRename(project)"
         @delete="requestDelete(project)"
       />
+    </div>
+    <div v-if="hasMoreProjects" class="list-more">
+      <YmButton
+        variant="secondary"
+        size="sm"
+        data-testid="project-show-more"
+        @click="showMoreProjects"
+      >
+        {{ t("projects.showMore") }}
+      </YmButton>
     </div>
 
     <YmDialog
@@ -866,5 +901,10 @@ function openFolder(name: string): void {
   height: 1px;
   margin: var(--space-4) 0 var(--space-3);
   background: var(--color-border);
+}
+.list-more {
+  display: flex;
+  justify-content: center;
+  margin-top: var(--space-3);
 }
 </style>

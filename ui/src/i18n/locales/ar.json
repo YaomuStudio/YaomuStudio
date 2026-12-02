@@ -392,6 +392,7 @@
   "projects.filter.status.failed": "فشل الإنتاج",
   "projects.search.placeholder": "ابحث بالاسم أو المعرّف",
   "projects.search.clear": "مسح البحث",
+  "projects.showMore": "عرض المزيد",
   "projects.search.count": "{shown} من {total} مشروع",
   "projects.search.emptyTitle": "لا توجد مشاريع مطابقة",
   "projects.search.emptyDesc": "لا يوجد مشروع يطابق «{query}». جرّب اسمًا أو معرّفًا آخر.",

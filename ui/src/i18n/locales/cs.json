@@ -392,6 +392,7 @@
   "projects.filter.status.failed": "Produkce selhala",
   "projects.search.placeholder": "Hledat podle názvu nebo ID",
   "projects.search.clear": "Vymazat hledání",
+  "projects.showMore": "Zobrazit více",
   "projects.search.count": "{shown} z {total} projektů",
   "projects.search.emptyTitle": "Žádné odpovídající projekty",
   "projects.search.emptyDesc": "Žádný projekt neodpovídá „{query}“. Zkuste jiný název nebo ID.",

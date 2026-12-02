@@ -392,6 +392,7 @@
   "projects.filter.status.failed": "失敗",
   "projects.search.placeholder": "依名稱或編號搜尋",
   "projects.search.clear": "清除搜尋",
+  "projects.showMore": "顯示更多",
   "projects.search.count": "{total} 個專案中的 {shown} 個",
   "projects.search.emptyTitle": "找不到符合的專案",
   "projects.search.emptyDesc": "沒有專案符合「{query}」。請嘗試其他名稱或編號。",

@@ -392,6 +392,7 @@
   "projects.filter.status.failed": "Сбой производства",
   "projects.search.placeholder": "Поиск по названию или ID",
   "projects.search.clear": "Очистить поиск",
+  "projects.showMore": "Показать ещё",
   "projects.search.count": "{shown} из {total} проектов",
   "projects.search.emptyTitle": "Нет подходящих проектов",
   "projects.search.emptyDesc": "Ни один проект не соответствует «{query}». Попробуйте другое название или ID.",

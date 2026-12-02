@@ -392,6 +392,7 @@
   "projects.filter.status.failed": "Збій виробництва",
   "projects.search.placeholder": "Пошук за назвою або ID",
   "projects.search.clear": "Очистити пошук",
+  "projects.showMore": "Показати більше",
   "projects.search.count": "{shown} з {total} проєктів",
   "projects.search.emptyTitle": "Немає відповідних проєктів",
   "projects.search.emptyDesc": "Жоден проєкт не відповідає «{query}». Спробуйте іншу назву або ID.",

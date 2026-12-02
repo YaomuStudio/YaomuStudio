@@ -392,6 +392,7 @@
   "projects.filter.status.failed": "Produksjon mislyktes",
   "projects.search.placeholder": "Søk etter navn eller ID",
   "projects.search.clear": "Tøm søk",
+  "projects.showMore": "Vis flere",
   "projects.search.count": "{shown} av {total} prosjekter",
   "projects.search.emptyTitle": "Ingen samsvarende prosjekter",
   "projects.search.emptyDesc": "Ingen prosjekter samsvarer med «{query}». Prøv et annet navn eller ID.",

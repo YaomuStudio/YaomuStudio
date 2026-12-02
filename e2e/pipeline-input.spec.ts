@@ -146,3 +146,29 @@ test("shows frozen historical run options without replacing form defaults", asyn
   await expect(adjust).toBeDisabled();
 });
 
+
+test("imports a large source file by reference without inlining content", async ({ page }) => {
+  const projectId = await createProject(page, "E2E large source");
+  await openPipelineForProject(page, projectId);
+
+  await page.evaluate(() => {
+    const control = (window as Window & { __yaomuMock?: Record<string, unknown> }).__yaomuMock;
+    if (control) control.importSizeBytes = 4.3 * 1024 ** 3;
+  });
+  await importSampleMedia(page);
+
+  const row = page.locator("li.asset").filter({ hasText: SAMPLE_MEDIA.name });
+  await expect(row).toContainText("4.3 GB");
+  const assetId = await row.getAttribute("data-asset-id");
+  expect(assetId).toBeTruthy();
+
+  const input = await page.evaluate(() => {
+    const control = (window as Window & { __yaomuMock?: { lastImportInput?: Record<string, unknown> } })
+      .__yaomuMock;
+    return control?.lastImportInput ?? null;
+  });
+  expect(input).not.toBeNull();
+  expect(input!.paths).toEqual([SAMPLE_MEDIA.name]);
+  expect(Object.keys(input!)).not.toContain("content");
+  expect(Object.keys(input!)).not.toContain("bytes");
+});

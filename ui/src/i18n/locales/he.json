@@ -392,6 +392,7 @@
   "projects.filter.status.failed": "ייצור נכשל",
   "projects.search.placeholder": "חיפוש לפי שם או מזהה",
   "projects.search.clear": "נקה חיפוש",
+  "projects.showMore": "הצג עוד",
   "projects.search.count": "{shown} מתוך {total} פרויקטים",
   "projects.search.emptyTitle": "אין פרויקטים תואמים",
   "projects.search.emptyDesc": "אין פרויקט שתואם ל„{query}“. נסו שם או מזהה אחר.",

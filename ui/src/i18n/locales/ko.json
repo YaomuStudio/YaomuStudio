@@ -392,6 +392,7 @@
   "projects.filter.status.failed": "제작 실패",
   "projects.search.placeholder": "이름 또는 ID로 검색",
   "projects.search.clear": "검색 지우기",
+  "projects.showMore": "더 보기",
   "projects.search.count": "전체 {total}개 프로젝트 중 {shown}개",
   "projects.search.emptyTitle": "일치하는 프로젝트가 없습니다",
   "projects.search.emptyDesc": "“{query}”와 일치하는 프로젝트가 없습니다. 다른 이름이나 ID를 사용해 보세요.",

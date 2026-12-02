@@ -392,6 +392,7 @@
   "projects.filter.status.failed": "Sản xuất thất bại",
   "projects.search.placeholder": "Tìm theo tên hoặc ID",
   "projects.search.clear": "Xóa tìm kiếm",
+  "projects.showMore": "Hiện thêm",
   "projects.search.count": "{shown} trong {total} dự án",
   "projects.search.emptyTitle": "Không có dự án phù hợp",
   "projects.search.emptyDesc": "Không có dự án nào khớp với “{query}”. Hãy thử tên hoặc ID khác.",
