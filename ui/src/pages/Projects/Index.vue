@@ -170,10 +170,14 @@ const filteredProjects = computed<ProjectSummary[]>(() => {
       return false;
     }
     if (!query) return true;
-    // 单串匹配；不按空格拆成多词 AND。
-    return [project.name, project.id, project.episodeId ?? ""].some((value) =>
-      normalizeSearch(value).includes(query),
-    );
+    // 单串匹配；不按空格拆成多词 AND。名称/编号之外，还匹配语言与素材文件名。
+    return [
+      project.name,
+      project.id,
+      project.episodeId ?? "",
+      ...(project.languages ?? []),
+      ...(project.materialNames ?? []),
+    ].some((value) => normalizeSearch(value).includes(query));
   });
 });
 

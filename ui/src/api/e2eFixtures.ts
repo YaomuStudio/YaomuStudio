@@ -1208,6 +1208,8 @@ const toSummary = (p: Project): ProjectSummary => ({
   waitingResource:
     mockControl()?.projectWaitingResourceFixtures?.[p.id] ??
     (p.runs.at(-1)?.status === "RUNNING" ? false : undefined),
+  languages: [...new Set(p.tracks.map((t) => t.language))],
+  materialNames: [...new Set(projectAssets(p).map((a) => a.name))],
 });
 
 function notFound(): ApiError {

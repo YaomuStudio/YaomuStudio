@@ -777,13 +777,15 @@ func (q *querier) ListTasksByStatus(ctx context.Context, status domain.TaskStatu
 // GetProjectSummary 返回单项目摘要（快照与项目列表共用口径）。
 func (q *querier) GetProjectSummary(ctx context.Context, projectID domain.ID) (domain.ProjectSummary, error) {
 	var (
-		summary  domain.ProjectSummary
-		episode  sql.NullString
-		created  string
-		updated  string
-		lastOpen sql.NullString
-		latest   sql.NullString
-		modeType sql.NullString
+		summary   domain.ProjectSummary
+		episode   sql.NullString
+		created   string
+		updated   string
+		lastOpen  sql.NullString
+		latest    sql.NullString
+		modeType  sql.NullString
+		languages string
+		materials string
 	)
 	row := q.db.QueryRowContext(ctx, `
 		SELECT p.seq, p.id, p.name, p.edit_version, p.episode_id, p.created_at, p.updated_at, p.last_opened_at,
@@ -800,17 +802,30 @@ func (q *querier) GetProjectSummary(ctx context.Context, projectID domain.ID) (d
 					SELECT r.id FROM workflow_runs r WHERE r.project_id = p.id
 					ORDER BY r.created_at DESC, r.id DESC LIMIT 1
 				)
+			)),
+			(SELECT COALESCE(json_group_array(language), '[]') FROM (
+				SELECT DISTINCT language FROM subtitle_tracks t WHERE t.project_id = p.id ORDER BY language
+			)),
+			(SELECT COALESCE(json_group_array(name), '[]') FROM (
+				SELECT name FROM assets a WHERE a.project_id = p.id ORDER BY a.imported_at DESC LIMIT 50
 			))
 		FROM projects p WHERE p.id = ?`, projectID)
 	if err := row.Scan(&summary.Seq, &summary.ID, &summary.Name, &summary.EditVersion, &episode,
 		&created, &updated, &lastOpen, &summary.AssetCount, &summary.RunCount,
-		&latest, &modeType, &summary.TotalDurationMs, &summary.WaitingResource); err != nil {
+		&latest, &modeType, &summary.TotalDurationMs, &summary.WaitingResource,
+		&languages, &materials); err != nil {
 		return domain.ProjectSummary{}, wrapNotFound(err)
 	}
 	if episode.Valid {
 		summary.EpisodeID = episode.String
 	}
 	summary.ModeType = modeType.String
+	if err := unmarshalStringArray(languages, &summary.Languages); err != nil {
+		return domain.ProjectSummary{}, fmt.Errorf("project languages: %w", err)
+	}
+	if err := unmarshalStringArray(materials, &summary.MaterialNames); err != nil {
+		return domain.ProjectSummary{}, fmt.Errorf("project materials: %w", err)
+	}
 	var err error
 	if summary.CreatedAt, err = parseTime(created); err != nil {
 		return domain.ProjectSummary{}, err

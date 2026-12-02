@@ -586,6 +586,10 @@ export interface ProjectSummary {
   totalDurationMs?: Millis;
   /** 最近一次 Run 的当前节点任务在等待执行器/资源；UI 用“等待资源”替代“运行中”。 */
   waitingResource?: boolean;
+  /** 项目内字幕轨语言（去重），供列表搜索。 */
+  languages?: string[];
+  /** 项目内素材文件名（去重），供列表搜索。 */
+  materialNames?: string[];
 }
 
 /** 第三方本机 API 统计（FR-SET-32，不含素材内容）。 */
