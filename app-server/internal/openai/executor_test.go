@@ -85,11 +85,11 @@ func TestExecutorWritesSRT(t *testing.T) {
 	}
 }
 
-func TestExecutorRejectsNonASR(t *testing.T) {
+func TestExecutorRejectsUnhandledAdapter(t *testing.T) {
 	executor := NewExecutor(New("", ""), asrRegistry())
 	req := execadapter.Request{
 		Workspace: "ws", ServerEpoch: 1, TaskID: "t1", StepID: "s1", Attempt: 1,
-		Adapter: execadapter.ComponentRef{ID: "translate", Digest: "d"},
+		Adapter: execadapter.ComponentRef{ID: "separate", Digest: "d"},
 	}
 	result := executor.Execute(context.Background(), req, nil, nil)
 	if result.Error == nil || result.Error.Code != string(domain.ErrorCodeInvalidRequest) {
@@ -137,7 +137,7 @@ func TestRouterFallsBackForNonASR(t *testing.T) {
 
 	req := execadapter.Request{
 		Workspace: "ws", ServerEpoch: 1, TaskID: "t1", StepID: "s1", Attempt: 1,
-		Adapter: execadapter.ComponentRef{ID: "translate"},
+		Adapter: execadapter.ComponentRef{ID: "separate"},
 	}
 	router.Execute(context.Background(), req, nil, nil)
 	if calls != 1 {
