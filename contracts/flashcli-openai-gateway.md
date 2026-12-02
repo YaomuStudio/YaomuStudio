@@ -1,98 +1,146 @@
 # FlashCLI OpenAI 网关契约 v1
 
-状态：设计基线，待模型规则补充。适用于 YaomuStudio 与 FlashCLI 本机模型网关之间的调用约定。
+状态：已按 FlashCLI `v1.0.13.20261202` 权威规范（`flashserver_gateway_scheduler_spec`、`bundle_serve_protocols` 及各能力分类标准）对齐。适用于 YaomuStudio 与 FlashCLI 本机模型网关（flashserver）之间的调用约定。
 
 ## 1. 定位
 
 - YaomuStudio 是 **FlashCLI OpenAI 模型端 + 业务适配层**。
-- FlashCLI 是独立模型网关（服务/守护进程），YaomuStudio 只连接，不负责进程生命周期。
-- 模型运行、权重下载/缓存/升级、WSL 镜像（Windows）由 FlashCLI 负责。
+- FlashCLI（flashserver）是独立本地模型网关/守护进程，YaomuStudio 只连接，不负责进程生命周期。
+- 模型运行、权重下载/缓存/升级、调度、WSL 镜像（Windows）由 flashserver 负责。
 - 具体模型适配规则（槽位映射、prompt、参数、结果解析、错误码）在 YaomuStudio 内。
 
 调用链：
 
 ```text
-YaomuStudio ── HTTP(127.0.0.1) ──> FlashCLI OpenAI 网关 ──> 模型
+YaomuStudio ── HTTP(127.0.0.1) ──> flashserver :8790 ──> 模型 serve 子进程（loopback）
 ```
 
-## 2. 传输
+## 2. 传输与端口
 
 - 协议：HTTP，回环地址 `127.0.0.1`。
-- 无 TLS、无 token。
-- 只允许本机回环；YaomuStudio 不得把网关地址暴露给局域网。
-- 固定端口：FlashCLI 侧固定，YaomuStudio 默认经环境变量覆盖：
+- 默认端口 **8790**（flashserver 网关）；flashserver 若端口被占用则启动失败，YaomuStudio 显示“模型服务不可用”。
+- 端口/地址经环境变量覆盖：
 
   ```text
-  FLASHCLI_OPENAI_BASE_URL=http://127.0.0.1:<port>
+  FLASHCLI_OPENAI_BASE_URL=http://127.0.0.1:8790
   ```
 
-  `port` 为 TBD，由 FlashCLI 提供；端口占用时 FlashCLI 启动失败，YaomuStudio 显示“模型服务不可用”。
+- flashserver 暴露两个命名空间：
+  - `/v1/*`：OpenAI 兼容网关（推理，应用只调用这里）。
+  - `/api/v1/*`：管理 API（模型列表/预载/卸载/调度/任务/设备；不承载推理）。
+- 子模型 serve 进程只绑定 loopback，端点从不暴露给应用。
 
-## 3. 端点
+## 3. 鉴权与安全
+
+- 回环隔离为第一道边界；flashserver 配置了 token 时，`/v1/*` 与 `/api/v1/*` 均需 `Authorization: Bearer <token>`（OpenAI SDK 风格）。
+- YaomuStudio 侧校验 Host/Origin，只接受本机回环；不把网关地址暴露给局域网。
+- 网关不得绑定 `0.0.0.0`；子进程端点绑定 loopback。
+- 请求/响应不得包含密钥；日志不得写 prompt、音频正文、模型输出。
+- 模型业务规则（prompt、参数、错误映射）在 YaomuStudio 侧，不进入 flashserver。
+
+## 4. 端点
+
+### 4.1 网关 `/v1/*`（OpenAI 兼容，能力门控）
 
 | 端点 | 用途 |
 |---|---|
-| `GET /health` | 网关存活 |
-| `GET /version` | FlashCLI 版本（用于兼容矩阵），TBD 若未提供则以 `/v1/models` 能力声明兜底 |
-| `GET /v1/models` | 模型列表与能力 |
-| `POST /v1/chat/completions` | 文本/翻译类调用，支持 `stream=false` 与 SSE `stream=true` |
-| `POST /v1/audio/transcriptions` | ASR；响应支持 `verbose_json`（含词级 `time_stamps`） |
-| `POST /v1/audio/speech` | TTS/语音合成；克隆配音允许扩展字段 `reference_text` / `instruct` / `language` / `quality_mode` |
-| `POST /v1/audio/separations` | 音频分离：`stems` 支持 `voice`/`ambience`，输入为 `file`/`audio_url`/`audio_path` 三选一，`output_format` 支持 `wav`/`mp3`，`output_directory` 必填 |
+| `GET /v1/models`、`GET /v1/models/{id}` | 模型列表与能力（主机拥有；Anthropic 形状在带 `anthropic-version` 时返回） |
+| `POST /v1/chat/completions` | 文本/翻译/多模态；`stream=false` 或 SSE `stream=true`（`data: [DONE]` 结束） |
+| `POST /v1/completions` | 文本补全 |
+| `POST /v1/responses`（+ 子路由） | Responses API |
+| `POST /v1/embeddings`、`POST /v1/moderations` | 向量/审核 |
+| `POST /v1/audio/transcriptions` | ASR；`verbose_json` 含词级 `words`（`{"word","start","end"}`，秒） |
+| `POST /v1/audio/translations` | 音频翻译 |
+| `POST /v1/audio/speech` | TTS/语音合成；`response_format` = mp3/opus/aac/flac/wav/pcm，返回原始音频字节 + 媒体类型 |
+| `POST /v1/images/*` | 图像生成/编辑/变体 |
+| `POST /v1/videos`（+ 子路由） | 视频生成与任务 |
+| `POST /v1/messages`、`POST /v1/messages/count_tokens` | Anthropic Messages |
+| `WS /v1/realtime` | 实时会话 |
 
-待确认：是否支持 `POST /v1/audio/translations`、embeddings。
+标准路由仅在模型声明对应能力时可用；未声明返回能力错误（不静默转发）。
 
-## 4. 鉴权与安全
+### 4.2 自定义路径 `/v1/*`（模型经 `register_routes` 注册，网关原样转发）
 
-- 无 token；依赖回环隔离。
-- YaomuStudio 侧校验 Host/Origin，只接受本机回环。
-- 网关不得绑定 `0.0.0.0`。
-- 请求/响应不得包含密钥；日志不得写 prompt、音频正文、模型输出。
+| 端点 | 用途 | 模型选择 |
+|---|---|---|
+| `POST /v1/ocr` | OCR 单/多图结构化结果 | `?model=` 查询 |
+| `POST /v1/ocr/batch` | OCR 批量多输出 | `?model=` 查询 |
+| `GET /v1/ocr/info` | OCR 能力/限制/运行状态 | `?model=` 查询 |
+| `POST /v1/video/erase` | 视频擦除（掩码引导修复）；`async` 时返回 202 + job | `?model=` 查询 |
+| `GET /v1/video/erase/jobs/{id}`、`…/files/{job}/{path}`、`…/info` | 擦除任务/产物 | `?model=` 查询 |
+| `POST /v1/audio/separations` | 音频分离（voice/ambience）；同步，`output_directory` 必填，正文不含 `model` | `?model=` 查询 |
 
-## 5. 权重与安装
+自定义路径不被能力门控；模型由 `?model=<namespace/model|ref>` 选择，网关转发前剥离该查询。
 
-- 权重由 FlashCLI 下载/缓存/升级。
-- YaomuStudio 在安装引导页或设置页触发下载并展示进度。
-- 下载进度协议 TBD（进度查询接口或 SSE 事件）。
+### 4.3 管理 `/api/v1/*`（仅安装引导/设置页使用，不承载推理）
+
+- `GET /api/v1/models`、`POST /api/v1/models/preload`、`POST /api/v1/models/unload`
+- `GET /api/v1/devices`、`GET /api/v1/scheduler`、`GET /api/v1/jobs/{id}`、`GET /api/v1/ws`
+- `GET/PATCH /api/v1/settings`、`GET/POST/DELETE /api/v1/apps/*`、`GET /api/v1/logs`
+
+## 5. 模型选择
+
+- 标准路由：正文 `model`（JSON）或 `multipart` 表单 `model` 字段；`GET /v1/models` 无选择。
+- 自定义路径：`?model=` 查询；正文可省略 `model`。
+- 取值：FlashHub `namespace/model` 或完整 bundle ref `owner/name:version`。flashserver 内部解析为具体 ref；`device_id` 从不暴露。
+- 正文与查询选择器并存时必须一致，否则 `400 model_conflict`。
+
+## 6. 权重与安装
+
+- 权重由 flashserver 下载/缓存/升级；`/api/v1/models/preload` 仅磁盘预载，`resident` 启停由调度器内部管理，应用不 start/stop 模型。
+- YaomuStudio 在安装引导页/设置页经 `/api/v1/*` 触发预载并展示进度（轮询 `GET /api/v1/jobs/{id}`）。
 - 卸载 YaomuStudio 不卸载 FlashCLI，权重保留。
 
-## 6. 版本兼容
+## 7. 错误码与重试
+
+网关复用 OpenAI 风格错误结构：
+
+```json
+{ "error": { "message": "...", "type": "...", "code": "..." } }
+```
+
+| HTTP | code | 语义 |
+|---|---|---|
+| 400 | `model_conflict` | 选择器冲突 |
+| 404 | `model_not_found` | 模型不存在 |
+| 409 | `model_busy` | 卸载/预载冲突（可 `wait_seconds` 或 `force`） |
+| 429 | `queue_full` | 队列满，带 `Retry-After` |
+| 501 | `capability_not_implemented` | 声明但主机未实现 |
+| 502/503 | `model_starting` / `model_preparing` | 模型启动中/预载中，带 `Retry-After` |
+| 503 | `no_placement`（`no_compatible_runtime` / `resource_exhausted`） | 无可调度资源 |
+
+- `model_preparing`：自动拉取不阻塞首请求，返回 503 + `Retry-After`（5–60s，策略见 flashserver 规范）+ `X-Flashcli-Preload-Job`；客户端重试。
+- `model_starting`：`Retry-After: 2`。
+- 5xx/429 由 YaomuStudio 适配层按 `Retry-After` 重试；错误码到 YaomuStudio 安全错误码的映射在 `model-adapter-rules` 内。
+- 能力错误：标准路由未声明能力时返回网关能力错误。
+
+## 8. 版本兼容
 
 - YaomuStudio ↔ FlashCLI 存在版本兼容矩阵。
-- YaomuStudio 通过 `GET /version`（或 `GET /v1/models` 能力声明）判断兼容性。
+- YaomuStudio 通过 `GET /v1/models` 能力声明（或管理 API）判断兼容性。
 - 不兼容时显示可读提示，不静默降级。
 
-## 7. 错误码
-
-- 复用 OpenAI 风格错误结构：
-
-  ```json
-  { "error": { "message": "...", "type": "...", "code": "..." } }
-  ```
-
-- 映射到 YaomuStudio 的安全错误码（TBD 按模型规则补充）。
-
-## 8. 模型适配（YaomuStudio 内）
+## 9. 模型适配（YaomuStudio 内）
 
 每个模型/槽位需提供：
 
-- 模型 ID
+- 模型 ID（`/v1/models` 真实 ID，规则唯一主键）与安装 ref
 - 槽位与能力
-- 请求构造（prompt、参数、音频格式）
-- 响应解析与校验
+- 请求构造（prompt、参数、音频/图像/视频/mask 媒体源）
+- 响应解析与校验（含音频返回编码）
 - 参数映射
 - 错误码转换
 - 上下文/并发限制
 
-规则由用户后续提供；适配器只写业务规则，不写通用 OpenAI 传输。
+规则是数据而非代码；适配器只写业务规则，不写通用 OpenAI 传输。详见 `model-adapter-rules.md`。
 
-## 9. 取消与流式
+## 10. 取消与流式
 
-- chat 支持 SSE，`data: [DONE]` 结束。
-- 取消以 HTTP 断开为信号；FlashCLI 应停止生成。
-- 超时/重试由 YaomuStudio 适配层控制。
+- chat/responses 支持 SSE，`data: [DONE]` 结束。
+- 取消以 HTTP 断开为信号；flashserver 释放租约、取消上游请求。
+- 视频擦除等长任务用 `async` + job 轮询；同步超时返回 504 且任务后台继续。
 
-## 10. 非目标
+## 11. 非目标
 
 - 不定义 FlashCLI 内部 CLI/安装参数。
 - 不定义 WSL 镜像内容与模型权重清单。

@@ -37,7 +37,18 @@
           "minItems": 1,
           "items": { "type": "string", "minLength": 1, "maxLength": 64 }
         },
-        "endpoint": { "enum": ["chat", "audio_transcription", "audio_speech", "audio_separation"] },
+        "endpoint": {
+          "enum": [
+            "chat",
+            "audio_transcription",
+            "audio_translation",
+            "audio_speech",
+            "ocr",
+            "ocr_batch",
+            "video_erase",
+            "audio_separations"
+          ]
+        },
         "request": { "$ref": "#/$defs/request" },
         "response": { "$ref": "#/$defs/response" },
         "limits": { "$ref": "#/$defs/limits" },
