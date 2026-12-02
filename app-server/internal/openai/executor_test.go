@@ -89,7 +89,7 @@ func TestExecutorRejectsUnhandledAdapter(t *testing.T) {
 	executor := NewExecutor(New("", ""), asrRegistry())
 	req := execadapter.Request{
 		Workspace: "ws", ServerEpoch: 1, TaskID: "t1", StepID: "s1", Attempt: 1,
-		Adapter: execadapter.ComponentRef{ID: "separate", Digest: "d"},
+		Adapter: execadapter.ComponentRef{ID: "flashcli", Digest: "d"},
 	}
 	result := executor.Execute(context.Background(), req, nil, nil)
 	if result.Error == nil || result.Error.Code != string(domain.ErrorCodeInvalidRequest) {
@@ -137,7 +137,7 @@ func TestRouterFallsBackForNonASR(t *testing.T) {
 
 	req := execadapter.Request{
 		Workspace: "ws", ServerEpoch: 1, TaskID: "t1", StepID: "s1", Attempt: 1,
-		Adapter: execadapter.ComponentRef{ID: "separate"},
+		Adapter: execadapter.ComponentRef{ID: "flashcli"},
 	}
 	router.Execute(context.Background(), req, nil, nil)
 	if calls != 1 {
@@ -244,5 +244,66 @@ func TestExecutorVoiceCloneSegment(t *testing.T) {
 	}
 	if string(data) != "RIFF-fake-audio" {
 		t.Fatalf("audio = %q", data)
+	}
+}
+
+func separationAdapter() modeladapter.Adapter {
+	return modeladapter.Adapter{
+		ID:       "separation.melband",
+		Slot:     "separation",
+		ModelID:  "xym/melband-roformer:1.0.10",
+		Endpoint: "audio_separations",
+		Request: modeladapter.RequestRule{
+			Parameters: map[string]any{
+				"audio_path":       "{{input}}",
+				"stems":            []any{"voice", "ambience"},
+				"output_format":    "wav",
+				"output_directory": "{{output_directory}}",
+			},
+		},
+		Response: modeladapter.ResponseRule{Type: "json", Fields: map[string]string{"stems": "output.stems"}},
+	}
+}
+
+func TestExecutorSeparate(t *testing.T) {
+	dir := t.TempDir()
+	outDir := filepath.Join(dir, "out")
+	_ = os.MkdirAll(outDir, 0o700)
+	_ = os.WriteFile(filepath.Join(outDir, "voice.wav"), []byte("VOICE"), 0o600)
+	_ = os.WriteFile(filepath.Join(outDir, "ambience.wav"), []byte("AMBIENCE-AUDIO"), 0o600)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/audio/separations" {
+			t.Fatalf("path = %q", r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"object":"audio.separation","status":"completed","output":{"stems":[{"type":"voice","format":"wav","path":"`+outDir+`/voice.wav"},{"type":"ambience","format":"wav","path":"`+outDir+`/ambience.wav"}]}}`)
+	}))
+	defer server.Close()
+
+	audioPath := filepath.Join(dir, "in.wav")
+	_ = os.WriteFile(audioPath, []byte("src"), 0o600)
+
+	registry := modeladapter.NewRegistry(modeladapter.Rules{Version: 1, Adapters: []modeladapter.Adapter{separationAdapter()}})
+	executor := NewExecutor(New(server.URL, ""), registry)
+	req := execadapter.Request{
+		Workspace: "ws", ServerEpoch: 1, TaskID: "t1", StepID: "s1", Attempt: 1,
+		Adapter:   execadapter.ComponentRef{ID: "separate"},
+		Params:    map[string]any{"input": audioPath},
+		OutputDir: outDir,
+	}
+	result := executor.Execute(context.Background(), req, nil, nil)
+	if result.Error != nil || result.TransportErr != nil {
+		t.Fatalf("result error = %+v / %v", result.Error, result.TransportErr)
+	}
+	if len(result.Outputs) != 2 {
+		t.Fatalf("outputs = %+v", result.Outputs)
+	}
+	roles := map[string]string{}
+	for _, out := range result.Outputs {
+		roles[out.RelPath] = out.Media["role"].(string)
+	}
+	if roles["voice.wav"] != "vocals" || roles["ambience.wav"] != "background" {
+		t.Fatalf("roles = %v", roles)
 	}
 }

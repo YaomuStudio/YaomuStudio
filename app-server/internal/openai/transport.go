@@ -208,7 +208,7 @@ func (c *Client) buildChat(adapter modeladapter.Adapter, values map[string]strin
 	if len(messages) > 0 {
 		payload["messages"] = messages
 	}
-	mergeParameters(payload, adapter.Request.Parameters)
+	mergeParameters(payload, adapter.Request.Parameters, values)
 	mergeExtra(payload, adapter.Request.Extra, values)
 	return c.buildJSON(adapter, values, payload)
 }
@@ -251,7 +251,7 @@ func (c *Client) speechBody(adapter modeladapter.Adapter, values map[string]stri
 		setIf("speed", s.Speed)
 		setIf("quality_mode", s.QualityMode)
 	}
-	mergeParameters(payload, adapter.Request.Parameters)
+	mergeParameters(payload, adapter.Request.Parameters, values)
 	mergeExtra(payload, adapter.Request.Extra, values)
 	return payload
 }
@@ -272,7 +272,7 @@ func (c *Client) customBody(adapter modeladapter.Adapter, values map[string]stri
 	if adapter.Request.Mask != "" {
 		payload["mask"] = expand(adapter.Request.Mask, values)
 	}
-	mergeParameters(payload, adapter.Request.Parameters)
+	mergeParameters(payload, adapter.Request.Parameters, values)
 	mergeExtra(payload, adapter.Request.Extra, values)
 	return payload
 }
@@ -280,7 +280,7 @@ func (c *Client) customBody(adapter modeladapter.Adapter, values map[string]stri
 // separationBody 构造 /v1/audio/separations 的 JSON 体（正文不含 model）。
 func (c *Client) separationBody(adapter modeladapter.Adapter, values map[string]string) map[string]any {
 	payload := map[string]any{}
-	mergeParameters(payload, adapter.Request.Parameters)
+	mergeParameters(payload, adapter.Request.Parameters, values)
 	mergeExtra(payload, adapter.Request.Extra, values)
 	return payload
 }
@@ -513,9 +513,13 @@ func expand(template string, values map[string]string) string {
 	return strings.NewReplacer(replacer...).Replace(template)
 }
 
-func mergeParameters(payload map[string]any, parameters map[string]any) {
+func mergeParameters(payload map[string]any, parameters map[string]any, values map[string]string) {
 	for key, value := range parameters {
-		payload[key] = value
+		if str, ok := value.(string); ok {
+			payload[key] = expand(str, values)
+		} else {
+			payload[key] = value
+		}
 	}
 }
 
