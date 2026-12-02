@@ -2732,6 +2732,16 @@ components:
           description: >-
             最近一次 Run 的当前节点任务是否在等待执行器/资源（可选）。
             缺省视为 false；客户端据此把“运行中”显示为“等待资源”。
+        languages:
+          type: array
+          items:
+            type: string
+          description: 项目内字幕轨语言（去重），供列表搜索。
+        material_names:
+          type: array
+          items:
+            type: string
+          description: 项目内素材文件名（去重，最多 50），供列表搜索。
 
     Project:
       type: object
