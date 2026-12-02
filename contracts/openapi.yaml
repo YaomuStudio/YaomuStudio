@@ -1649,7 +1649,7 @@ paths:
       operationId: listExports
       tags: [exports]
       summary: 导出记录列表
-      description: 返回导出任务记录（状态、格式与输出路径）；可按项目过滤。
+      description: 返回导出任务记录（状态、格式与输出路径）；不带 project_id 返回工作区全部导出，带则按项目过滤。
       parameters:
         - name: project_id
           in: query
