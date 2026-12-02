@@ -95,10 +95,16 @@ func (b *Bus) PublishLive(ev domain.DomainEvent) {
 	}
 }
 
-// pushLocked 按 seq 顺序入队；返回 false 表示订阅已被关闭。
+// pushLocked 按 seq 顺序入队；返回 false 表示订阅已被关闭（用于实时发布）。
+func (b *Bus) pushLocked(id int, ev domain.DomainEvent) bool {
+	return b.pushInternal(id, ev, nil)
+}
+
+// pushInternal 按 seq 顺序入队。blockCtx 非空时（补读历史）用阻塞发送提供
+// 背压，避免超过缓冲深度的存量把订阅撑爆；nil 时（实时发布）溢出即关闭订阅。
 //
 // 只有 enqueued+1 存在时才推进；先到的高 seq 暂存，直到缺口补齐。
-func (b *Bus) pushLocked(id int, ev domain.DomainEvent) bool {
+func (b *Bus) pushInternal(id int, ev domain.DomainEvent, blockCtx context.Context) bool {
 	sub, ok := b.subs[id]
 	if !ok {
 		return true
@@ -118,14 +124,22 @@ func (b *Bus) pushLocked(id int, ev domain.DomainEvent) bool {
 		if !ok {
 			return true
 		}
-		select {
-		case sub.ch <- next:
-			sub.enqueued++
-			delete(sub.pending, next.Seq)
-		default:
-			b.dropLocked(id)
-			return false
+		if blockCtx != nil {
+			select {
+			case sub.ch <- next:
+			case <-blockCtx.Done():
+				return true
+			}
+		} else {
+			select {
+			case sub.ch <- next:
+			default:
+				b.dropLocked(id)
+				return false
+			}
 		}
+		sub.enqueued++
+		delete(sub.pending, next.Seq)
 	}
 }
 
@@ -158,11 +172,11 @@ func (b *Bus) unsubscribe(id int) {
 	b.dropLocked(id)
 }
 
-// enqueueBacklog 把历史事件按序放入订阅缓冲。
-func (b *Bus) enqueueBacklog(id int, ev domain.DomainEvent) bool {
+// enqueueBacklog 把历史事件按序放入订阅缓冲；带背压，不因缓冲满而丢持久事件。
+func (b *Bus) enqueueBacklog(ctx context.Context, id int, ev domain.DomainEvent) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.pushLocked(id, ev)
+	return b.pushInternal(id, ev, ctx)
 }
 
 // CheckCursor 校验 afterSeq 是否仍在可回放范围内。
@@ -215,7 +229,7 @@ func (b *Bus) replayBacklog(ctx context.Context, id int, afterSeq, high int64) e
 				return fmt.Errorf("%w: event %d missing after cursor %d",
 					domain.ErrEventCursorExpired, cursor+1, cursor)
 			}
-			if !b.enqueueBacklog(id, ev) {
+			if !b.enqueueBacklog(ctx, id, ev) {
 				return nil
 			}
 			cursor = ev.Seq
