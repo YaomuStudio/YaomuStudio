@@ -1067,6 +1067,12 @@ func TestExports(t *testing.T) {
 	if len(empty) != 0 {
 		t.Fatalf("exports for missing project = %+v", empty)
 	}
+	// 不带 project_id 返回工作区全部导出（供全局导出中心使用）。
+	all := decodeInto[[]domain.ExportRecord](t,
+		env.expect(env.request(http.MethodGet, "/api/v1/exports", nil), http.StatusOK))
+	if len(all) != 2 {
+		t.Fatalf("global exports = %d, want 2", len(all))
+	}
 	// 引用未知项目的导出请求 → 400。
 	env.expect(env.request(http.MethodPost, "/api/v1/exports", map[string]any{
 		"project_id":       "missing",
