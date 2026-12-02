@@ -392,6 +392,7 @@
   "projects.filter.status.failed": "ผลิตไม่สำเร็จ",
   "projects.search.placeholder": "ค้นหาตามชื่อหรือ ID",
   "projects.search.clear": "ล้างการค้นหา",
+  "projects.showMore": "แสดงเพิ่มเติม",
   "projects.search.count": "{shown} จาก {total} โปรเจกต์",
   "projects.search.emptyTitle": "ไม่พบโปรเจกต์ที่ตรงกัน",
   "projects.search.emptyDesc": "ไม่มีโปรเจกต์ที่ตรงกับ “{query}” ลองชื่อหรือ ID อื่น",

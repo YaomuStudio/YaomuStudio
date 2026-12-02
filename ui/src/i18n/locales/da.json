@@ -392,6 +392,7 @@
   "projects.filter.status.failed": "Produktion mislykkedes",
   "projects.search.placeholder": "Søg efter navn eller id",
   "projects.search.clear": "Ryd søgning",
+  "projects.showMore": "Vis flere",
   "projects.search.count": "{shown} af {total} projekter",
   "projects.search.emptyTitle": "Ingen matchende projekter",
   "projects.search.emptyDesc": "Ingen projekter matcher “{query}”. Prøv et andet navn eller id.",

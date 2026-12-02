@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { seedMockControl, seedOnboardedSettings, seedProjectList, seedRunParams } from "./support";
+import { clearMockFault, seedMockControl, seedOnboardedSettings, seedMockFault, seedProjectList, seedRunParams } from "./support";
 
 async function chooseFilter(page: Page, filter: Locator, value: string): Promise<void> {
   await filter.locator(".ym-select__trigger").click();
@@ -542,4 +542,31 @@ test("searches projects by material file name", async ({ page }) => {
   await input.press("Enter");
   await expect(cards).toHaveCount(1);
   await expect(cards.first()).toContainText("星际译制 · 试播集");
+});
+
+test("shows an actionable load error that recovers after retry", async ({ page }) => {
+  await seedMockFault(page, "listProjects");
+  await page.goto("/#/projects");
+
+  const errorBox = page.getByTestId("projects-error");
+  await expect(errorBox).toBeVisible();
+  await expect(errorBox).toHaveAttribute("role", "alert");
+
+  await clearMockFault(page);
+  await errorBox.getByRole("button", { name: "Retry" }).click();
+  await expect(page.locator(".project-grid article.recent-card")).toHaveCount(3);
+});
+
+test("paginates a long project list with show more", async ({ page }) => {
+  await page.addInitScript(() => {
+    const scope = window as Window & { __yaomuMock?: Record<string, unknown> };
+    scope.__yaomuMock = { ...(scope.__yaomuMock ?? {}), projectListCount: 30 };
+  });
+  await page.goto("/#/projects");
+
+  const cards = page.locator(".project-grid article.recent-card");
+  await expect(cards).toHaveCount(24);
+  await page.getByTestId("project-show-more").click();
+  await expect(cards).toHaveCount(30);
+  await expect(page.getByTestId("project-show-more")).toHaveCount(0);
 });

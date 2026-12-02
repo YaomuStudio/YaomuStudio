@@ -392,6 +392,7 @@
   "projects.filter.status.failed": "उत्पादन विफल",
   "projects.search.placeholder": "नाम या ID से खोजें",
   "projects.search.clear": "खोज साफ़ करें",
+  "projects.showMore": "और दिखाएँ",
   "projects.search.count": "{total} में से {shown} प्रोजेक्ट",
   "projects.search.emptyTitle": "कोई मिलता प्रोजेक्ट नहीं",
   "projects.search.emptyDesc": "“{query}” से कोई प्रोजेक्ट नहीं मिलता। दूसरा नाम या ID आज़माएँ।",

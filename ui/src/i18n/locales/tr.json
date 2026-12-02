@@ -392,6 +392,7 @@
   "projects.filter.status.failed": "Üretim başarısız",
   "projects.search.placeholder": "Ada veya ID ile ara",
   "projects.search.clear": "Aramayı temizle",
+  "projects.showMore": "Daha fazla göster",
   "projects.search.count": "{total} projeden {shown} tanesi",
   "projects.search.emptyTitle": "Eşleşen proje yok",
   "projects.search.emptyDesc": "“{query}” ile eşleşen proje yok. Başka bir ad veya ID deneyin.",

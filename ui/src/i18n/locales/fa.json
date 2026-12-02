@@ -392,6 +392,7 @@
   "projects.filter.status.failed": "تولید ناموفق",
   "projects.search.placeholder": "جستجو بر اساس نام یا شناسه",
   "projects.search.clear": "پاک کردن جستجو",
+  "projects.showMore": "نمایش بیشتر",
   "projects.search.count": "{shown} از {total} پروژه",
   "projects.search.emptyTitle": "پروژه‌ای مطابق پیدا نشد",
   "projects.search.emptyDesc": "هیچ پروژه‌ای با «{query}» مطابقت ندارد. نام یا شناسه دیگری را امتحان کنید.",

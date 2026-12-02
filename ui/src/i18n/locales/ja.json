@@ -392,6 +392,7 @@
   "projects.filter.status.failed": "制作失敗",
   "projects.search.placeholder": "名前または ID で検索",
   "projects.search.clear": "検索をクリア",
+  "projects.showMore": "さらに表示",
   "projects.search.count": "{total} 件中 {shown} 件のプロジェクト",
   "projects.search.emptyTitle": "一致するプロジェクトがありません",
   "projects.search.emptyDesc": "「{query}」に一致するプロジェクトはありません。別の名前または ID をお試しください。",

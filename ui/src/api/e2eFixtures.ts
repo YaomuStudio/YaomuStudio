@@ -61,6 +61,7 @@ import {
   type ApproveReviewInput,
   type CreateWorkflowRunInput,
   type ExportRequest,
+  type ImportAssetsInput,
   type ImportSubtitleTrackInput,
   type SaveAssetInput,
   type YaoMuApi,
@@ -100,6 +101,8 @@ interface MockControl {
   seedExports?: ExportRecord[];
   /** 仅供 e2e 断言存储清理目标类别。 */
   lastCleanupCategory?: "models" | "cache";
+  /** 仅供 e2e 生成大量项目摘要，验证项目列表分页。 */
+  projectListCount?: number;
   /** 仅供 e2e 断言计算设备配置请求次数（locale/重渲染不得重发切换）。 */
   engineConfigCalls?: number;
   /** 仅供 e2e 断言任务重试/取消请求次数（locale/重渲染不得重发动作）。 */
@@ -177,6 +180,10 @@ interface MockControl {
   saveSubtitleFailure?: "conflict";
   /** 仅供 e2e 模拟“外部源文件已缺失”：导入时按文件名把这些资产标为 missing。 */
   missingImportNames?: string[];
+  /** 仅供 e2e 覆盖导入资产的 sizeBytes，验证大文件按引用（路径）而非内容内联。 */
+  importSizeBytes?: number;
+  /** 仅供 e2e 断言导入只传路径引用、不内联文件内容。 */
+  lastImportInput?: ImportAssetsInput;
   /** 仅供 e2e 断言最近一次重定位入参。 */
   lastRelocateInput?: { assetId: ID; path: string };
   /** 仅供 e2e 覆盖槽位准入状态；缺省使用默认 READY。生产构建不会读取。 */
@@ -1832,8 +1839,20 @@ export const fixtureApi: YaoMuApi = {
 
   async listProjects() {
     throwMockFault("listProjects");
-    const override = mockControl()?.projectListOverride;
+    const control = mockControl();
+    const override = control?.projectListOverride;
     if (override) return structuredClone(override);
+    const count = control?.projectListCount;
+    if (typeof count === "number" && count > 0) {
+      const base = toSummary(projects[0]);
+      return Array.from({ length: count }, (_, index) => ({
+        ...base,
+        seq: index + 1,
+        id: `proj-many-${index}`,
+        name: `Project ${index + 1}`,
+        episodeId: `ep-many-${index}`,
+      }));
+    }
     return projects.map(toSummary);
   },
   async getProject(projectId: ID) {
@@ -1921,6 +1940,7 @@ export const fixtureApi: YaoMuApi = {
   },
   async importAssets(input): Promise<AssetImportResult> {
     const control = mockControl();
+    if (control) control.lastImportInput = { ...input };
     const created: Asset[] = input.paths.map((path, i) => {
       const name = path.split("/").pop() ?? `asset-${i}`;
       const lower = name.toLowerCase();
@@ -1944,7 +1964,7 @@ export const fixtureApi: YaoMuApi = {
         role,
         name,
         path,
-        sizeBytes: (100 + i * 37) * 1024 ** 2,
+        sizeBytes: control?.importSizeBytes ?? (100 + i * 37) * 1024 ** 2,
         meta: type === "subtitle"
           ? undefined
           : {

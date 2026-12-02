@@ -392,6 +392,7 @@
   "projects.filter.status.failed": "Produksi gagal",
   "projects.search.placeholder": "Cari berdasarkan nama atau ID",
   "projects.search.clear": "Hapus pencarian",
+  "projects.showMore": "Tampilkan lebih banyak",
   "projects.search.count": "{shown} dari {total} proyek",
   "projects.search.emptyTitle": "Tidak ada proyek yang cocok",
   "projects.search.emptyDesc": "Tidak ada proyek yang cocok dengan “{query}”. Coba nama atau ID lain.",

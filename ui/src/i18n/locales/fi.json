@@ -392,6 +392,7 @@
   "projects.filter.status.failed": "Tuotanto epäonnistui",
   "projects.search.placeholder": "Hae nimen tai tunnuksen perusteella",
   "projects.search.clear": "Tyhjennä haku",
+  "projects.showMore": "Näytä lisää",
   "projects.search.count": "{shown} / {total} projektia",
   "projects.search.emptyTitle": "Ei vastaavia projekteja",
   "projects.search.emptyDesc": "Mikään projekti ei vastaa hakua “{query}”. Kokeile toista nimeä tai tunnusta.",

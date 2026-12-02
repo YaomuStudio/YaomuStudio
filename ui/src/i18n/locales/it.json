@@ -392,6 +392,7 @@
   "projects.filter.status.failed": "Produzione non riuscita",
   "projects.search.placeholder": "Cerca per nome o ID",
   "projects.search.clear": "Cancella ricerca",
+  "projects.showMore": "Mostra altro",
   "projects.search.count": "{shown} di {total} progetti",
   "projects.search.emptyTitle": "Nessun progetto corrispondente",
   "projects.search.emptyDesc": "Nessun progetto corrisponde a “{query}”. Prova un altro nome o ID.",

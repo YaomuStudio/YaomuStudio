@@ -392,6 +392,7 @@
   "projects.filter.status.failed": "Pengeluaran gagal",
   "projects.search.placeholder": "Cari mengikut nama atau ID",
   "projects.search.clear": "Kosongkan carian",
+  "projects.showMore": "Tunjukkan lagi",
   "projects.search.count": "{shown} daripada {total} projek",
   "projects.search.emptyTitle": "Tiada projek yang sepadan",
   "projects.search.emptyDesc": "Tiada projek sepadan dengan “{query}”. Cuba nama atau ID lain.",
