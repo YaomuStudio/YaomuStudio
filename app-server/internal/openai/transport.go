@@ -1,0 +1,569 @@
+// Package openai 实现 YaomuStudio 到 FlashCLI OpenAI 网关的 HTTP 传输层。
+//
+// 依据 contracts/flashcli-openai-gateway.md 与 contracts/model-adapter-rules.md：
+// 传输层只负责按 modeladapter.Adapter 规则构造 OpenAI/自定义路径请求、发送、
+// 解析响应、映射错误；业务规则（prompt、参数、槽位）仍由规则数据描述，不在本包内。
+package openai
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/YaomuStudio/YaomuStudio/app-server/internal/domain"
+	"github.com/YaomuStudio/YaomuStudio/app-server/internal/modeladapter"
+)
+
+// DefaultBaseURL 是 FlashCLI flashserver 网关的默认回环地址（见网关契约 §2）。
+const DefaultBaseURL = "http://127.0.0.1:8790"
+
+// endpointSpec 描述一个端点如何映射到 HTTP 请求。
+type endpointSpec struct {
+	path   string
+	method string
+	// modelInQuery 为真时模型选择器放在 `?model=` 查询（自定义路径，正文不含 model）。
+	modelInQuery bool
+	// multipart 为真时使用 multipart/form-data，否则 application/json。
+	multipart bool
+}
+
+var endpointSpecs = map[string]endpointSpec{
+	"chat":                {path: "/v1/chat/completions", method: http.MethodPost},
+	"audio_transcription": {path: "/v1/audio/transcriptions", method: http.MethodPost, multipart: true},
+	"audio_translation":   {path: "/v1/audio/translations", method: http.MethodPost, multipart: true},
+	"audio_speech":        {path: "/v1/audio/speech", method: http.MethodPost},
+	"ocr":                 {path: "/v1/ocr", method: http.MethodPost, modelInQuery: true},
+	"ocr_batch":           {path: "/v1/ocr/batch", method: http.MethodPost, modelInQuery: true},
+	"video_erase":         {path: "/v1/video/erase", method: http.MethodPost, modelInQuery: true},
+	"audio_separations":   {path: "/v1/audio/separations", method: http.MethodPost, modelInQuery: true},
+}
+
+// Client 是 OpenAI 网关的 HTTP 客户端。
+type Client struct {
+	baseURL    string
+	token      string
+	promptRoot string
+	http       *http.Client
+}
+
+// Option 配置 Client。
+type Option func(*Client)
+
+// WithPromptRoot 设置 system_prompt_file 相对路径的解析根目录。
+func WithPromptRoot(root string) Option {
+	return func(c *Client) { c.promptRoot = root }
+}
+
+// New 构造客户端；baseURL 为空时使用默认回环地址。
+func New(baseURL, token string, opts ...Option) *Client {
+	if baseURL == "" {
+		baseURL = DefaultBaseURL
+	}
+	c := &Client{
+		baseURL: strings.TrimRight(baseURL, "/"),
+		token:   token,
+		http:    &http.Client{},
+	}
+	for _, opt := range opts {
+		opt(c)
+	}
+	return c
+}
+
+// Input 是一次调用的已解析输入。
+type Input struct {
+	// Values 是占位符 `{{key}}` 的取值（如 segment.text、image.path、language）。
+	Values map[string]string
+	// Files 是 multipart 上传字段到本地文件路径的映射（如 file / video / mask）。
+	Files map[string]string
+}
+
+// CallResult 是解析后的响应。
+type CallResult struct {
+	// Text 是 response.type == "text" 时提取的文本。
+	Text string
+	// Object 是 response.type == "json" 时按 fields 提取的对象（无 fields 时为整体）。
+	Object map[string]any
+	// Audio 是 response.type == "audio" 时返回的原始字节。
+	Audio []byte
+	// MediaType 是音频响应的 Content-Type。
+	MediaType string
+}
+
+// CallError 是把 FlashCLI/OpenAI 错误映射到安全码后的错误。
+type CallError struct {
+	Code       domain.ErrorCode
+	MessageKey string
+	Retryable  bool
+	RetryAfter time.Duration
+	ActionIDs  []domain.ID
+}
+
+func (e *CallError) Error() string {
+	return fmt.Sprintf("%s: %s", e.Code, e.MessageKey)
+}
+
+// Invoke 按 adapter.Endpoint 分发并执行一次模型调用。
+func (c *Client) Invoke(ctx context.Context, adapter modeladapter.Adapter, in Input) (CallResult, error) {
+	spec, ok := endpointSpecs[adapter.Endpoint]
+	if !ok {
+		return CallResult{}, fmt.Errorf("openai: unsupported endpoint %q", adapter.Endpoint)
+	}
+	path := spec.path
+	if spec.modelInQuery {
+		q := url.Values{}
+		q.Set("model", adapter.ModelID)
+		path = path + "?" + q.Encode()
+	}
+	body, contentType, err := c.buildBody(adapter, spec, in)
+	if err != nil {
+		return CallResult{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, spec.method, c.baseURL+path, body)
+	if err != nil {
+		return CallResult{}, err
+	}
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return CallResult{}, &CallError{Code: domain.ErrorCodeCapabilityUnverified, MessageKey: "error.capability_unverified", Retryable: true}
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		return parseResponse(adapter.Response, resp)
+	}
+	return CallResult{}, mapError(adapter, resp)
+}
+
+// buildBody 依据端点和规则构造请求体。
+func (c *Client) buildBody(adapter modeladapter.Adapter, spec endpointSpec, in Input) (io.Reader, string, error) {
+	values := in.Values
+	if values == nil {
+		values = map[string]string{}
+	}
+	switch adapter.Endpoint {
+	case "chat":
+		return c.buildChat(adapter, values)
+	case "audio_speech":
+		return c.buildJSON(adapter, values, c.speechBody(adapter, values))
+	case "audio_transcription", "audio_translation":
+		return c.buildAudioMultipart(adapter, values, in.Files)
+	case "ocr", "ocr_batch":
+		return c.buildJSON(adapter, values, c.customBody(adapter, values))
+	case "video_erase":
+		return c.buildJSON(adapter, values, c.customBody(adapter, values))
+	case "audio_separations":
+		return c.buildJSON(adapter, values, c.separationBody(adapter, values))
+	default:
+		return nil, "", fmt.Errorf("openai: unsupported endpoint %q", adapter.Endpoint)
+	}
+}
+
+func (c *Client) buildJSON(adapter modeladapter.Adapter, values map[string]string, payload map[string]any) (io.Reader, string, error) {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return nil, "", err
+	}
+	return bytes.NewReader(raw), "application/json", nil
+}
+
+// chatBody 构造 /v1/chat/completions 的 JSON 体。
+func (c *Client) buildChat(adapter modeladapter.Adapter, values map[string]string) (io.Reader, string, error) {
+	payload := map[string]any{"model": adapter.ModelID}
+
+	messages := []map[string]any{}
+	if adapter.Request.SystemPrompt != "" {
+		messages = append(messages, map[string]any{"role": "system", "content": expand(adapter.Request.SystemPrompt, values)})
+	} else if adapter.Request.SystemPromptFile != "" {
+		prompt, err := c.readPrompt(expand(adapter.Request.SystemPromptFile, values))
+		if err != nil {
+			return nil, "", err
+		}
+		messages = append(messages, map[string]any{"role": "system", "content": prompt})
+	}
+
+	userContent, err := c.userContent(adapter, values)
+	if err != nil {
+		return nil, "", err
+	}
+	if userContent != nil {
+		messages = append(messages, map[string]any{"role": "user", "content": userContent})
+	}
+	if len(messages) > 0 {
+		payload["messages"] = messages
+	}
+	mergeParameters(payload, adapter.Request.Parameters)
+	mergeExtra(payload, adapter.Request.Extra, values)
+	return c.buildJSON(adapter, values, payload)
+}
+
+func (c *Client) userContent(adapter modeladapter.Adapter, values map[string]string) (any, error) {
+	if len(adapter.Request.Images) > 0 {
+		parts := []map[string]any{}
+		if adapter.Request.UserTemplate != "" {
+			parts = append(parts, map[string]any{"type": "text", "text": expand(adapter.Request.UserTemplate, values)})
+		}
+		for _, image := range adapter.Request.Images {
+			parts = append(parts, map[string]any{
+				"type":      "image_url",
+				"image_url": map[string]any{"url": expand(image, values)},
+			})
+		}
+		return parts, nil
+	}
+	if adapter.Request.UserTemplate != "" {
+		return expand(adapter.Request.UserTemplate, values), nil
+	}
+	return nil, nil
+}
+
+// speechBody 构造 /v1/audio/speech 的 JSON 体。
+func (c *Client) speechBody(adapter modeladapter.Adapter, values map[string]string) map[string]any {
+	payload := map[string]any{"model": adapter.ModelID}
+	if s := adapter.Request.Speech; s != nil {
+		setIf := func(key, val string) {
+			if val != "" {
+				payload[key] = expand(val, values)
+			}
+		}
+		setIf("input", s.Input)
+		setIf("voice", s.Voice)
+		setIf("reference_text", s.ReferenceText)
+		setIf("instruct", s.Instruct)
+		setIf("language", s.Language)
+		setIf("response_format", s.ResponseFormat)
+		setIf("speed", s.Speed)
+		setIf("quality_mode", s.QualityMode)
+	}
+	mergeParameters(payload, adapter.Request.Parameters)
+	mergeExtra(payload, adapter.Request.Extra, values)
+	return payload
+}
+
+// customBody 构造 OCR / 视频擦除等自定义路径的 JSON 体（正文不含 model）。
+func (c *Client) customBody(adapter modeladapter.Adapter, values map[string]string) map[string]any {
+	payload := map[string]any{}
+	if len(adapter.Request.Images) > 0 {
+		images := make([]string, 0, len(adapter.Request.Images))
+		for _, image := range adapter.Request.Images {
+			images = append(images, expand(image, values))
+		}
+		payload["images"] = images
+	}
+	if adapter.Request.Video != "" {
+		payload["video"] = expand(adapter.Request.Video, values)
+	}
+	if adapter.Request.Mask != "" {
+		payload["mask"] = expand(adapter.Request.Mask, values)
+	}
+	mergeParameters(payload, adapter.Request.Parameters)
+	mergeExtra(payload, adapter.Request.Extra, values)
+	return payload
+}
+
+// separationBody 构造 /v1/audio/separations 的 JSON 体（正文不含 model）。
+func (c *Client) separationBody(adapter modeladapter.Adapter, values map[string]string) map[string]any {
+	payload := map[string]any{}
+	mergeParameters(payload, adapter.Request.Parameters)
+	mergeExtra(payload, adapter.Request.Extra, values)
+	return payload
+}
+
+// buildAudioMultipart 构造转写/翻译的 multipart 体。
+func (c *Client) buildAudioMultipart(adapter modeladapter.Adapter, values map[string]string, files map[string]string) (io.Reader, string, error) {
+	filePath := files["file"]
+	if filePath == "" {
+		return nil, "", errors.New("openai: audio file required")
+	}
+	file, err := os.Open(filePath)
+	if err != nil {
+		return nil, "", fmt.Errorf("openai: open audio file: %w", err)
+	}
+	defer file.Close()
+
+	var buf bytes.Buffer
+	writer := multipart.NewWriter(&buf)
+	part, err := writer.CreateFormFile("file", filepath.Base(filePath))
+	if err != nil {
+		return nil, "", err
+	}
+	if _, err := io.Copy(part, file); err != nil {
+		return nil, "", err
+	}
+	_ = writer.WriteField("model", adapter.ModelID)
+	if adapter.Request.Audio != nil && adapter.Request.Audio.Language != "" {
+		_ = writer.WriteField("language", expand(adapter.Request.Audio.Language, values))
+	}
+	for key, value := range adapter.Request.Parameters {
+		_ = writer.WriteField(key, fmt.Sprintf("%v", value))
+	}
+	if err := writer.Close(); err != nil {
+		return nil, "", err
+	}
+	return &buf, writer.FormDataContentType(), nil
+}
+
+func (c *Client) readPrompt(path string) (string, error) {
+	if !filepath.IsAbs(path) && c.promptRoot != "" {
+		path = filepath.Join(c.promptRoot, path)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("openai: read prompt file: %w", err)
+	}
+	return string(raw), nil
+}
+
+// parseResponse 按 response 规则解析成功响应。
+func parseResponse(rule modeladapter.ResponseRule, resp *http.Response) (CallResult, error) {
+	switch rule.Type {
+	case "audio":
+		data, err := io.ReadAll(resp.Body)
+		if err != nil {
+			return CallResult{}, err
+		}
+		return CallResult{Audio: data, MediaType: resp.Header.Get("Content-Type")}, nil
+	case "text", "json":
+		raw, err := io.ReadAll(resp.Body)
+		if err != nil {
+			return CallResult{}, err
+		}
+		var doc any
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			return CallResult{}, fmt.Errorf("openai: decode response: %w", err)
+		}
+		if rule.Type == "text" {
+			value := extractPath(doc, rule.Path)
+			text := valueString(value)
+			if rule.Trim {
+				text = strings.TrimSpace(text)
+			}
+			return CallResult{Text: text}, nil
+		}
+		obj := map[string]any{}
+		if len(rule.Fields) > 0 {
+			for name, path := range rule.Fields {
+				obj[name] = extractPath(doc, path)
+			}
+		} else if rule.Path != "" {
+			if object, ok := extractPath(doc, rule.Path).(map[string]any); ok {
+				obj = object
+			}
+		} else if top, ok := doc.(map[string]any); ok {
+			obj = top
+		}
+		return CallResult{Object: obj}, nil
+	default:
+		return CallResult{}, fmt.Errorf("openai: unsupported response type %q", rule.Type)
+	}
+}
+
+// mapError 把错误响应映射到安全错误码。
+func mapError(adapter modeladapter.Adapter, resp *http.Response) error {
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
+	code := ""
+	var envelope struct {
+		Error struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+			Type    string `json:"type"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(raw, &envelope); err == nil {
+		code = envelope.Error.Code
+	}
+	if code == "" {
+		var flat struct {
+			Code string `json:"code"`
+		}
+		if err := json.Unmarshal(raw, &flat); err == nil {
+			code = flat.Code
+		}
+	}
+	if code == "" {
+		code = httpStatusFallbackCode(resp.StatusCode)
+	}
+
+	target := adapter.Errors[code]
+	if target == "" {
+		target = string(gatewayCode(code, resp.StatusCode))
+	}
+	info := errorInfo(domain.ErrorCode(target), resp.StatusCode)
+	info.RetryAfter = retryAfter(resp.Header)
+	return &CallError{
+		Code:       info.Code,
+		MessageKey: info.MessageKey,
+		Retryable:  info.Retryable || info.RetryAfter > 0,
+		RetryAfter: info.RetryAfter,
+	}
+}
+
+// gatewayCode 是内置的网关错误码 → 安全码映射（adapter.Errors 优先）。
+func gatewayCode(code string, status int) domain.ErrorCode {
+	switch code {
+	case "model_not_found":
+		return domain.ErrorCodeModelNotInstalled
+	case "invalid_api_key":
+		return domain.ErrorCodeLocalAuthRequired
+	case "invalid_request_error", "model_conflict":
+		return domain.ErrorCodeInvalidRequest
+	case "queue_full", "no_placement", "no_compatible_runtime", "resource_exhausted", "model_busy", "rate_limit_error":
+		return domain.ErrorCodeResourceExhausted
+	case "model_preparing", "model_starting", "capability_not_implemented", "server_error", "internal_error", "not_ready", "server_busy":
+		return domain.ErrorCodeCapabilityUnverified
+	default:
+		if status == http.StatusNotFound {
+			return domain.ErrorCodeNotFound
+		}
+		if status == http.StatusUnauthorized || status == http.StatusForbidden {
+			return domain.ErrorCodeLocalAccessDenied
+		}
+		return domain.ErrorCodeCapabilityUnverified
+	}
+}
+
+func httpStatusFallbackCode(status int) string {
+	switch status {
+	case http.StatusBadRequest:
+		return "invalid_request_error"
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return "invalid_api_key"
+	case http.StatusNotFound:
+		return "model_not_found"
+	case http.StatusTooManyRequests:
+		return "queue_full"
+	default:
+		return "server_error"
+	}
+}
+
+type mappedInfo struct {
+	Code       domain.ErrorCode
+	MessageKey string
+	Retryable  bool
+	RetryAfter time.Duration
+}
+
+func errorInfo(code domain.ErrorCode, status int) mappedInfo {
+	info := mappedInfo{Code: code, MessageKey: "error.unknown"}
+	switch code {
+	case domain.ErrorCodeModelNotInstalled:
+		info.MessageKey = "error.model_not_installed"
+	case domain.ErrorCodeInvalidRequest:
+		info.MessageKey = "error.invalid_request"
+	case domain.ErrorCodeResourceExhausted:
+		info.MessageKey = "error.resource_exhausted"
+		info.Retryable = true
+	case domain.ErrorCodeLocalAuthRequired:
+		info.MessageKey = "error.local_auth_required"
+	case domain.ErrorCodeLocalAccessDenied:
+		info.MessageKey = "error.local_access_denied"
+	case domain.ErrorCodeNotFound:
+		info.MessageKey = "error.not_found"
+	case domain.ErrorCodeCapabilityUnverified:
+		info.MessageKey = "error.capability_unverified"
+	}
+	if status == http.StatusTooManyRequests || status == http.StatusServiceUnavailable {
+		info.Retryable = true
+	}
+	return info
+}
+
+func retryAfter(header http.Header) time.Duration {
+	raw := header.Get("Retry-After")
+	if raw == "" {
+		return 0
+	}
+	if sec, err := strconv.Atoi(raw); err == nil && sec >= 0 {
+		return time.Duration(sec) * time.Second
+	}
+	if t, err := http.ParseTime(raw); err == nil {
+		if d := time.Until(t); d > 0 {
+			return d
+		}
+	}
+	return 0
+}
+
+// expand 替换模板中的 `{{key}}` 占位符；未知键保持原样。
+func expand(template string, values map[string]string) string {
+	if template == "" || len(values) == 0 {
+		return template
+	}
+	replacer := make([]string, 0, len(values)*2)
+	for key, value := range values {
+		replacer = append(replacer, "{{"+key+"}}", value)
+	}
+	return strings.NewReplacer(replacer...).Replace(template)
+}
+
+func mergeParameters(payload map[string]any, parameters map[string]any) {
+	for key, value := range parameters {
+		payload[key] = value
+	}
+}
+
+func mergeExtra(payload map[string]any, extra map[string]any, values map[string]string) {
+	for key, value := range extra {
+		if str, ok := value.(string); ok {
+			payload[key] = expand(str, values)
+		} else {
+			payload[key] = value
+		}
+	}
+}
+
+// extractPath 支持 a.b 与数组下标 a.0 的取值路径。
+func extractPath(doc any, path string) any {
+	if path == "" {
+		return doc
+	}
+	segments := strings.Split(path, ".")
+	var current any = doc
+	for _, segment := range segments {
+		switch node := current.(type) {
+		case map[string]any:
+			current = node[segment]
+		case []any:
+			index, err := strconv.Atoi(segment)
+			if err != nil || index < 0 || index >= len(node) {
+				return nil
+			}
+			current = node[index]
+		default:
+			return nil
+		}
+	}
+	return current
+}
+
+func valueString(value any) string {
+	switch v := value.(type) {
+	case string:
+		return v
+	case nil:
+		return ""
+	default:
+		raw, err := json.Marshal(v)
+		if err != nil {
+			return fmt.Sprintf("%v", v)
+		}
+		return string(raw)
+	}
+}

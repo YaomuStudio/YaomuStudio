@@ -37,11 +37,16 @@ type Adapter struct {
 
 // RequestRule 描述请求构造。
 type RequestRule struct {
-	SystemPrompt string         `json:"system_prompt,omitempty"`
-	UserTemplate string         `json:"user_template,omitempty"`
-	Parameters   map[string]any `json:"parameters,omitempty"`
-	Audio        *AudioRule     `json:"audio,omitempty"`
-	Speech       *SpeechRule    `json:"speech,omitempty"`
+	SystemPrompt     string         `json:"system_prompt,omitempty"`
+	SystemPromptFile string         `json:"system_prompt_file,omitempty"`
+	UserTemplate     string         `json:"user_template,omitempty"`
+	Parameters       map[string]any `json:"parameters,omitempty"`
+	Audio            *AudioRule     `json:"audio,omitempty"`
+	Speech           *SpeechRule    `json:"speech,omitempty"`
+	Images           []string       `json:"images,omitempty"`
+	Video            string         `json:"video,omitempty"`
+	Mask             string         `json:"mask,omitempty"`
+	Extra            map[string]any `json:"extra,omitempty"`
 }
 
 // SpeechRule 描述 audio_speech（TTS / 克隆配音）请求构造。
@@ -87,7 +92,14 @@ type Chunk struct {
 }
 
 var validEndpoints = map[string]bool{
-	"chat": true, "audio_transcription": true, "audio_speech": true, "audio_separation": true,
+	"chat":                true,
+	"audio_transcription": true,
+	"audio_translation":   true,
+	"audio_speech":        true,
+	"ocr":                 true,
+	"ocr_batch":           true,
+	"video_erase":         true,
+	"audio_separations":   true,
 }
 
 var validResponseTypes = map[string]bool{

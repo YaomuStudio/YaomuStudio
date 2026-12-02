@@ -41,7 +41,7 @@
 | `adapters[].model_ref` | 安装用 bundle ref（如 `asr/qwen3_asr:1.0.2`） |
 | `adapters[].model_aliases` | `/v1/models` 可能返回的别名（不参与安装） |
 | `adapters[].capabilities` | 该模型支持的能力（transcription / speech / chat / …） |
-| `adapters[].endpoint` | OpenAI 端点：chat / audio_transcription / audio_speech |
+| `adapters[].endpoint` | 端点：标准路由 chat / audio_transcription / audio_translation / audio_speech；自定义路径 ocr / ocr_batch / video_erase / audio_separations（模型经 `?model=` 查询选择，正文不含 `model`） |
 | `adapters[].request` | 请求构造规则 |
 | `adapters[].response` | 响应解析规则 |
 | `adapters[].limits` | 上下文、并发、超时、分块限制 |
@@ -87,7 +87,7 @@
 
 - `type`：text / json / audio。
 - `path`：从响应中取值的路径，支持 `a.b` 与数组下标 `a.0`。
-- `audio_encoding`：`type=audio` 时的返回方式，`base64` / `binary` / `path`。
+- `audio_encoding`：`type=audio` 时的返回方式，`base64` / `binary` / `path`。FlashCLI `/v1/audio/speech` 直接返回原始音频字节（带 `Content-Type`，由 `response_format` 决定 mp3/opus/aac/flac/wav/pcm），用 `binary`。
 - `fields`：json 类型响应按字段提取，如 ASR 的 `{"language":"language","text":"text","words":"words"}`。
 - ASR `words[]` 采用 OpenAI `verbose_json` 语义：`{"word","start","end"}`（秒）；语言为 ISO-639-1。
 - `trim`：是否去除首尾空白。

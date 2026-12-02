@@ -14,7 +14,7 @@
         "audio": {
           "format": "wav",
           "sample_rate": 16000,
-          "language": ""
+          "language": "{{language}}"
         },
         "parameters": {
           "response_format": "verbose_json",
@@ -74,7 +74,7 @@
       },
       "response": {
         "type": "audio",
-        "audio_encoding": "base64"
+        "audio_encoding": "binary"
       },
       "limits": {
         "context_window": 1,
@@ -108,7 +108,7 @@
         "ocr",
         "multimodal"
       ],
-      "endpoint": "chat",
+      "endpoint": "ocr",
       "request": {
         "images": [
           "{{image.path}}"
@@ -153,7 +153,7 @@
         "video_inpainting",
         "subtitle_erase"
       ],
-      "endpoint": "chat",
+      "endpoint": "video_erase",
       "request": {
         "video": "{{video.source}}",
         "mask": "{{mask.source}}",
@@ -238,7 +238,7 @@
       "capabilities": [
         "speech_separation"
       ],
-      "endpoint": "audio_separation",
+      "endpoint": "audio_separations",
       "request": {
         "audio": {
           "format": "wav"

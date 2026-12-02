@@ -1,0 +1,367 @@
+package openai
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/YaomuStudio/YaomuStudio/app-server/internal/domain"
+	"github.com/YaomuStudio/YaomuStudio/app-server/internal/modeladapter"
+)
+
+func chatAdapter() modeladapter.Adapter {
+	return modeladapter.Adapter{
+		ID:       "translate.default",
+		Slot:     "translate",
+		ModelID:  "flashhub/translate-model:1.0.0",
+		Endpoint: "chat",
+		Request: modeladapter.RequestRule{
+			SystemPrompt: "translate to {{language}}",
+			UserTemplate: "{{texts}}",
+			Parameters:   map[string]any{"temperature": 0.2},
+		},
+		Response: modeladapter.ResponseRule{Type: "text", Path: "choices.0.message.content", Trim: true},
+		Limits:   modeladapter.Limits{ContextWindow: 8192, MaxConcurrent: 1, TimeoutMs: 120000},
+		Errors:   map[string]string{"rate_limit_error": "RESOURCE_EXHAUSTED"},
+	}
+}
+
+func TestChatBuildsJSONWithModelInBody(t *testing.T) {
+	var got map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/chat/completions" {
+			t.Fatalf("path = %q", r.URL.Path)
+		}
+		if r.URL.RawQuery != "" {
+			t.Fatalf("unexpected query %q", r.URL.RawQuery)
+		}
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+			t.Fatalf("decode body: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"  hello "}}]}`)
+	}))
+	defer server.Close()
+
+	client := New(server.URL, "")
+	result, err := client.Invoke(context.Background(), chatAdapter(), Input{Values: map[string]string{"language": "ja", "texts": "a\nb"}})
+	if err != nil {
+		t.Fatalf("Invoke: %v", err)
+	}
+	if result.Text != "hello" {
+		t.Fatalf("text = %q", result.Text)
+	}
+	if got["model"] != "flashhub/translate-model:1.0.0" {
+		t.Fatalf("model = %v", got["model"])
+	}
+	if got["temperature"] != 0.2 {
+		t.Fatalf("temperature = %v", got["temperature"])
+	}
+	messages := got["messages"].([]any)
+	if len(messages) != 2 {
+		t.Fatalf("messages = %v", messages)
+	}
+	system := messages[0].(map[string]any)
+	if system["role"] != "system" || system["content"] != "translate to ja" {
+		t.Fatalf("system = %v", system)
+	}
+	user := messages[1].(map[string]any)
+	if user["content"] != "a\nb" {
+		t.Fatalf("user = %v", user)
+	}
+}
+
+func TestChatReadsSystemPromptFile(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "translate_prompts", "en.md"), []byte("you are a translator"), 0o600); err != nil {
+		t.Skipf("mkdir skipped: %v", err)
+	}
+	_ = os.MkdirAll(filepath.Join(dir, "translate_prompts"), 0o700)
+	_ = os.WriteFile(filepath.Join(dir, "translate_prompts", "en.md"), []byte("you are a translator"), 0o600)
+
+	var got map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"ok"}}]}`)
+	}))
+	defer server.Close()
+
+	adapter := chatAdapter()
+	adapter.Request = modeladapter.RequestRule{
+		SystemPromptFile: "translate_prompts/{{language}}.md",
+		UserTemplate:     "{{texts}}",
+	}
+	client := New(server.URL, "", WithPromptRoot(dir))
+	_, err := client.Invoke(context.Background(), adapter, Input{Values: map[string]string{"language": "en", "texts": "x"}})
+	if err != nil {
+		t.Fatalf("Invoke: %v", err)
+	}
+	messages := got["messages"].([]any)
+	if messages[0].(map[string]any)["content"] != "you are a translator" {
+		t.Fatalf("system content = %v", messages[0])
+	}
+}
+
+func TestCustomPathUsesQueryModel(t *testing.T) {
+	var body map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/ocr" {
+			t.Fatalf("path = %q", r.URL.Path)
+		}
+		if r.URL.Query().Get("model") != "aodianyun/paddleocr_v6:1.0.3" {
+			t.Fatalf("query model = %q", r.URL.Query().Get("model"))
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"object":"ocr.result","images":[{"text":"A\nB"}]}`)
+	}))
+	defer server.Close()
+
+	adapter := modeladapter.Adapter{
+		ID:       "ocr.paddleocr_v6",
+		Slot:     "ocr",
+		ModelID:  "aodianyun/paddleocr_v6:1.0.3",
+		Endpoint: "ocr",
+		Request: modeladapter.RequestRule{
+			Images: []string{"{{image.path}}"},
+			Extra:  map[string]any{"ocr": map[string]any{"format": "json"}},
+		},
+		Response: modeladapter.ResponseRule{Type: "json", Fields: map[string]string{"text": "images.0.text"}},
+	}
+	client := New(server.URL, "")
+	result, err := client.Invoke(context.Background(), adapter, Input{Values: map[string]string{"image.path": "/data/p.png"}})
+	if err != nil {
+		t.Fatalf("Invoke: %v", err)
+	}
+	if _, hasModel := body["model"]; hasModel {
+		t.Fatalf("custom body must not contain model: %v", body)
+	}
+	if body["images"].([]any)[0] != "/data/p.png" {
+		t.Fatalf("images = %v", body["images"])
+	}
+	if result.Object["text"] != "A\nB" {
+		t.Fatalf("text = %v", result.Object["text"])
+	}
+}
+
+func TestAudioSpeechReturnsBinary(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/audio/speech" {
+			t.Fatalf("path = %q", r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "audio/wav")
+		_, _ = w.Write([]byte{0x52, 0x49, 0x46, 0x46})
+	}))
+	defer server.Close()
+
+	adapter := modeladapter.Adapter{
+		ID:       "voice_clone.omnivoice",
+		Slot:     "voice-clone",
+		ModelID:  "tts/omnivoice_flashrt:1.0.3",
+		Endpoint: "audio_speech",
+		Request: modeladapter.RequestRule{
+			Speech: &modeladapter.SpeechRule{
+				Input:          "{{segment.text}}",
+				Voice:          "{{segment.voice_url}}",
+				ResponseFormat: "wav",
+			},
+		},
+		Response: modeladapter.ResponseRule{Type: "audio", AudioEncoding: "binary"},
+	}
+	client := New(server.URL, "")
+	result, err := client.Invoke(context.Background(), adapter, Input{Values: map[string]string{"segment.text": "hello", "segment.voice_url": "http://x/ref.wav"}})
+	if err != nil {
+		t.Fatalf("Invoke: %v", err)
+	}
+	if string(result.Audio) != "RIFF" || result.MediaType != "audio/wav" {
+		t.Fatalf("audio = %q, media = %q", result.Audio, result.MediaType)
+	}
+}
+
+func TestAudioTranscriptionMultipart(t *testing.T) {
+	dir := t.TempDir()
+	audioPath := filepath.Join(dir, "in.wav")
+	if err := os.WriteFile(audioPath, []byte("fake-wav-bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/audio/transcriptions" {
+			t.Fatalf("path = %q", r.URL.Path)
+		}
+		_ = r.ParseMultipartForm(1 << 20)
+		if r.FormValue("model") != "asr/whisper" {
+			t.Fatalf("model = %q", r.FormValue("model"))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"text":"transcribed"}`)
+	}))
+	defer server.Close()
+
+	adapter := modeladapter.Adapter{
+		ID:       "asr.default",
+		Slot:     "asr",
+		ModelID:  "asr/whisper",
+		Endpoint: "audio_transcription",
+		Request: modeladapter.RequestRule{
+			Audio:      &modeladapter.AudioRule{Format: "wav", SampleRate: 16000},
+			Parameters: map[string]any{"response_format": "verbose_json"},
+		},
+		Response: modeladapter.ResponseRule{Type: "text", Path: "text"},
+	}
+	client := New(server.URL, "")
+	result, err := client.Invoke(context.Background(), adapter, Input{Files: map[string]string{"file": audioPath}})
+	if err != nil {
+		t.Fatalf("Invoke: %v", err)
+	}
+	if result.Text != "transcribed" {
+		t.Fatalf("text = %q", result.Text)
+	}
+}
+
+func TestErrorMappingAdapterPriorityAndRetryAfter(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "7")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = io.WriteString(w, `{"error":{"message":"busy","type":"rate_limit_error","code":"rate_limit_error"}}`)
+	}))
+	defer server.Close()
+
+	adapter := chatAdapter()
+	client := New(server.URL, "")
+	_, err := client.Invoke(context.Background(), adapter, Input{})
+	callErr, ok := err.(*CallError)
+	if !ok {
+		t.Fatalf("expected *CallError, got %T: %v", err, err)
+	}
+	if callErr.Code != domain.ErrorCodeResourceExhausted {
+		t.Fatalf("code = %s", callErr.Code)
+	}
+	if !callErr.Retryable || callErr.RetryAfter != 7*time.Second {
+		t.Fatalf("retryable=%v retryAfter=%v", callErr.Retryable, callErr.RetryAfter)
+	}
+}
+
+func TestErrorMappingBuiltinModelNotFound(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(w, `{"error":{"code":"model_not_found","message":"missing"}}`)
+	}))
+	defer server.Close()
+
+	adapter := chatAdapter()
+	_, err := New(server.URL, "").Invoke(context.Background(), adapter, Input{})
+	callErr, ok := err.(*CallError)
+	if !ok {
+		t.Fatalf("expected *CallError, got %T", err)
+	}
+	if callErr.Code != domain.ErrorCodeModelNotInstalled {
+		t.Fatalf("code = %s", callErr.Code)
+	}
+	if callErr.Retryable {
+		t.Fatalf("model_not_found should not be retryable")
+	}
+}
+
+func TestExpandLeavesUnknownPlaceholders(t *testing.T) {
+	got := expand("{{a}}/{{b}}", map[string]string{"a": "x"})
+	if got != "x/{{b}}" {
+		t.Fatalf("expand = %q", got)
+	}
+}
+
+func TestExtractPath(t *testing.T) {
+	doc := map[string]any{
+		"choices": []any{
+			map[string]any{"message": map[string]any{"content": "hi"}},
+		},
+	}
+	if extractPath(doc, "choices.0.message.content") != "hi" {
+		t.Fatalf("extractPath failed")
+	}
+}
+
+func TestAuthorizationHeader(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer secret" {
+			t.Fatalf("auth = %q", r.Header.Get("Authorization"))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"ok"}}]}`)
+	}))
+	defer server.Close()
+
+	client := New(server.URL, "secret")
+	_, err := client.Invoke(context.Background(), chatAdapter(), Input{})
+	if err != nil {
+		t.Fatalf("Invoke: %v", err)
+	}
+}
+
+func TestSeparationQueryModelAndBody(t *testing.T) {
+	var body map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/audio/separations" {
+			t.Fatalf("path = %q", r.URL.Path)
+		}
+		if r.URL.Query().Get("model") != "xym/melband-roformer:1.0.10" {
+			t.Fatalf("query model = %q", r.URL.Query().Get("model"))
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"object":"audio.separation","status":"completed","output":{"stems":[{"type":"voice"}]}}`)
+	}))
+	defer server.Close()
+
+	adapter := modeladapter.Adapter{
+		ID:       "separation.melband",
+		Slot:     "separation",
+		ModelID:  "xym/melband-roformer:1.0.10",
+		Endpoint: "audio_separations",
+		Request: modeladapter.RequestRule{
+			Parameters: map[string]any{
+				"stems":            []any{"voice", "ambience"},
+				"output_format":    "wav",
+				"output_directory": "{{output_directory}}",
+			},
+		},
+		Response: modeladapter.ResponseRule{Type: "json", Fields: map[string]string{"stems": "output.stems"}},
+	}
+	client := New(server.URL, "")
+	_, err := client.Invoke(context.Background(), adapter, Input{Values: map[string]string{"output_directory": "/data/out"}})
+	if err != nil {
+		t.Fatalf("Invoke: %v", err)
+	}
+	if _, hasModel := body["model"]; hasModel {
+		t.Fatalf("body must not contain model: %v", body)
+	}
+	if body["output_directory"] != "{{output_directory}}" {
+		// parameters are passed through verbatim (not placeholders); verify raw passthrough
+		t.Fatalf("output_directory = %v", body["output_directory"])
+	}
+}
+
+func TestDefaultBaseURL(t *testing.T) {
+	if New("", "").baseURL != DefaultBaseURL {
+		t.Fatalf("baseURL = %q", New("", "").baseURL)
+	}
+	if New("http://127.0.0.1:8790/", "").baseURL != "http://127.0.0.1:8790" {
+		t.Fatalf("trailing slash not trimmed")
+	}
+}
+
+func TestUnsupportedEndpoint(t *testing.T) {
+	adapter := chatAdapter()
+	adapter.Endpoint = "nope"
+	_, err := New("", "").Invoke(context.Background(), adapter, Input{})
+	if err == nil || !strings.Contains(err.Error(), "unsupported endpoint") {
+		t.Fatalf("err = %v", err)
+	}
+}
