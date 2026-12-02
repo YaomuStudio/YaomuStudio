@@ -5,6 +5,7 @@ import logoAnimUrl from "@/assets/logo-anim.svg";
 import logoStaticUrl from "@/assets/logo.svg";
 import YmIcon from "@/components/ui/YmIcon.vue";
 import NotificationCenter from "@/components/NotificationCenter.vue";
+import ExportCenter from "@/components/ExportCenter.vue";
 import UpdateIndicator from "./UpdateIndicator.vue";
 
 defineProps<{ sidebarOpen: boolean }>();
@@ -84,6 +85,7 @@ function toggleMaximize(): void {
 
     <div class="topbar__right">
       <UpdateIndicator />
+      <ExportCenter />
       <NotificationCenter />
       <div v-if="isLinuxDesktop" class="topbar__wincaps" role="group" :aria-label="t('app.name')">
         <button class="wincap" type="button" aria-label="Minimize" @click="minimizeApp">

@@ -96,6 +96,8 @@ interface MockControl {
   saveAssetFailure?: boolean;
   /** 仅供 e2e 断言导出请求次数（locale/重渲染不得重发导出）。 */
   exportCalls?: number;
+  /** 仅供 e2e 预置导出记录，验证全局导出中心。 */
+  seedExports?: ExportRecord[];
   /** 仅供 e2e 断言计算设备配置请求次数（locale/重渲染不得重发切换）。 */
   engineConfigCalls?: number;
   /** 仅供 e2e 断言任务重试/取消请求次数（locale/重渲染不得重发动作）。 */
@@ -2986,8 +2988,14 @@ export const fixtureApi: YaoMuApi = {
     return structuredClone(record);
   },
   async listExports(projectId) {
+    const control = mockControl();
+    if (control?.seedExports) {
+      return control.seedExports
+        .filter((record) => !projectId || record.projectId === projectId)
+        .map((record) => structuredClone(record));
+    }
     return exportRecords
-      .filter((record) => record.projectId === projectId)
+      .filter((record) => !projectId || record.projectId === projectId)
       .map((record) => structuredClone(record));
   },
 
