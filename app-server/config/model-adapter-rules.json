@@ -63,11 +63,10 @@
       "endpoint": "audio_speech",
       "request": {
         "speech": {
-          "input": "{{segment.text}}",
-          "voice": "{{segment.voice_url}}",
-          "reference_text": "{{segment.ref_text}}",
-          "instruct": "{{language.instruct}}",
-          "language": "{{language.base}}",
+          "input": "{{text}}",
+          "voice": "{{voice_path}}",
+          "reference_text": "{{original_text}}",
+          "language": "{{language}}",
           "response_format": "wav",
           "quality_mode": "off"
         }

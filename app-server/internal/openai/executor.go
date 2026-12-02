@@ -14,12 +14,33 @@ import (
 
 // 与 scheduler.adapterForTask 的适配器 ID 对齐；只有这些槽位由本执行器处理。
 const (
-	asrAdapterID       = "asr"
-	translateAdapterID = "translate"
+	asrAdapterID        = "asr"
+	translateAdapterID  = "translate"
+	voiceCloneAdapterID = "voice_clone"
 )
 
 // asrOutputName 是 04 节点产物契约要求的唯一 UTF-8 SRT 文件名。
 const asrOutputName = "source.srt"
+
+// voiceCloneOutputName 是 07 句级克隆的默认产物名。
+const voiceCloneOutputName = "candidate.wav"
+
+// isHandled 判断该请求是否由本执行器承接。
+// voice_clone 只承接句级重抽（text 存在且非脚本整轨）；整轨/脚本仍回落 Runner。
+func isHandled(adapterID string, params map[string]any) bool {
+	switch adapterID {
+	case asrAdapterID, translateAdapterID:
+		return true
+	case voiceCloneAdapterID:
+		if op, _ := params["op"].(string); op == "script" {
+			return false
+		}
+		_, hasText := params["text"].(string)
+		return hasText
+	default:
+		return false
+	}
+}
 
 // Executor 用 OpenAI 网关执行 asr / translate 槽位，实现 scheduler.Executor 接口。
 // 其余适配器由 Router 回落到进程 Runner。
@@ -33,16 +54,13 @@ func NewExecutor(client *Client, registry *modeladapter.Registry) *Executor {
 	return &Executor{client: client, registry: registry}
 }
 
-// handledAdapters 是本执行器承接的槽位集合。
-var handledAdapters = map[string]bool{asrAdapterID: true, translateAdapterID: true}
-
 // Execute 按适配器分发到对应数据链路；返回的 Result 绑定必须与请求一致。
 func (e *Executor) Execute(ctx context.Context, req execadapter.Request, progress execadapter.ProgressFunc, logf execadapter.LogFunc) execadapter.Result {
 	binding := execadapter.Binding{
 		Workspace: req.Workspace, ServerEpoch: req.ServerEpoch,
 		TaskID: req.TaskID, StepID: req.StepID, Attempt: req.Attempt,
 	}
-	if !handledAdapters[req.Adapter.ID] {
+	if !isHandled(req.Adapter.ID, req.Params) {
 		return execadapter.Result{
 			Error:     &execadapter.ExecError{Code: string(domain.ErrorCodeInvalidRequest), Message: "adapter not handled", Retryable: false},
 			Binding:   binding,
@@ -54,6 +72,8 @@ func (e *Executor) Execute(ctx context.Context, req execadapter.Request, progres
 		return e.executeASR(ctx, req, binding, progress, logf)
 	case translateAdapterID:
 		return e.executeTranslate(ctx, req, binding, progress, logf)
+	case voiceCloneAdapterID:
+		return e.executeVoiceClone(ctx, req, binding, progress, logf)
 	default:
 		return execadapter.Result{
 			Error:     &execadapter.ExecError{Code: string(domain.ErrorCodeInvalidRequest), Message: "adapter not handled", Retryable: false},
@@ -115,6 +135,50 @@ func (e *Executor) executeTranslate(ctx context.Context, req execadapter.Request
 	return execadapter.Result{Binding: binding, OutputDir: req.OutputDir, Outputs: []execadapter.Output{{RelPath: translateOutputName, SizeBytes: int64(len(srt))}}}
 }
 
+func (e *Executor) executeVoiceClone(ctx context.Context, req execadapter.Request, binding execadapter.Binding, progress execadapter.ProgressFunc, logf execadapter.LogFunc) execadapter.Result {
+	adapter, ok := e.adapterForSlot("voice-clone")
+	if !ok {
+		return execadapter.Result{Error: &execadapter.ExecError{Code: string(domain.ErrorCodeCapabilityUnverified), Message: "no voice_clone adapter rule", Retryable: false}, Binding: binding, OutputDir: req.OutputDir}
+	}
+	text, _ := req.Params["text"].(string)
+	if strings.TrimSpace(text) == "" {
+		return execadapter.Result{Error: &execadapter.ExecError{Code: string(domain.ErrorCodeInvalidRequest), Message: "voice clone text missing", Retryable: false}, Binding: binding, OutputDir: req.OutputDir}
+	}
+	outName := voiceCloneOutputName
+	if name, _ := req.Params["out"].(string); strings.TrimSpace(name) != "" {
+		outName = filepath.Base(name)
+	}
+	values := stringValues(req.Params)
+	if logf != nil {
+		logf("runner", "voice clone via flashcli gateway", 1)
+	}
+	result, err := e.client.Invoke(ctx, adapter, Input{Values: values})
+	if err != nil {
+		return execadapter.Result{Error: callFailure(err), Binding: binding, OutputDir: req.OutputDir}
+	}
+	if len(result.Audio) == 0 {
+		return execadapter.Result{Error: &execadapter.ExecError{Code: string(domain.ErrorCodeCapabilityUnverified), Message: "voice clone returned no audio", Retryable: false}, Binding: binding, OutputDir: req.OutputDir}
+	}
+	if err := writeBytes(req.OutputDir, outName, result.Audio); err != nil {
+		return execadapter.Result{Error: &execadapter.ExecError{Code: string(domain.ErrorCodeWorkerExited), Message: "write clone audio failed", Retryable: false}, Binding: binding, OutputDir: req.OutputDir}
+	}
+	if progress != nil {
+		progress("voice_clone", 1, 1)
+	}
+	return execadapter.Result{Binding: binding, OutputDir: req.OutputDir, Outputs: []execadapter.Output{{RelPath: outName, SizeBytes: int64(len(result.Audio))}}}
+}
+
+// stringValues 只取字符串参数作为占位符取值（跳过时间窗/版本等非字符串键）。
+func stringValues(params map[string]any) map[string]string {
+	values := make(map[string]string, len(params))
+	for key, value := range params {
+		if s, ok := value.(string); ok {
+			values[key] = s
+		}
+	}
+	return values
+}
+
 func (e *Executor) adapterForSlot(slot string) (modeladapter.Adapter, bool) {
 	adapters := e.registry.ListForSlot(slot)
 	if len(adapters) == 0 {
@@ -131,6 +195,16 @@ func writeOutput(dir, name, content string) error {
 		return err
 	}
 	return os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600)
+}
+
+func writeBytes(dir, name string, data []byte) error {
+	if dir == "" {
+		return fmt.Errorf("output dir empty")
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, name), data, 0o600)
 }
 
 // callFailure 把传输层错误映射为执行器安全错误（Code 直接是领域错误码）。
@@ -159,7 +233,7 @@ func NewRouter(http *Executor, fallback Fallback) *Router {
 
 // Execute 实现 scheduler.Executor 接口。
 func (r *Router) Execute(ctx context.Context, req execadapter.Request, progress execadapter.ProgressFunc, logf execadapter.LogFunc) execadapter.Result {
-	if handledAdapters[req.Adapter.ID] {
+	if isHandled(req.Adapter.ID, req.Params) {
 		return r.http.Execute(ctx, req, progress, logf)
 	}
 	if r.fallback == nil {

@@ -176,3 +176,73 @@ func TestRouterRoutesASRToHTTP(t *testing.T) {
 		t.Fatalf("outputs = %+v", result.Outputs)
 	}
 }
+
+func voiceCloneAdapter() modeladapter.Adapter {
+	return modeladapter.Adapter{
+		ID:       "voice_clone.omnivoice",
+		Slot:     "voice-clone",
+		ModelID:  "tts/omnivoice_flashrt:1.0.3",
+		Endpoint: "audio_speech",
+		Request: modeladapter.RequestRule{
+			Speech: &modeladapter.SpeechRule{
+				Input:          "{{text}}",
+				Voice:          "{{voice_path}}",
+				ReferenceText:  "{{original_text}}",
+				Language:       "{{language}}",
+				ResponseFormat: "wav",
+				QualityMode:    "off",
+			},
+		},
+		Response: modeladapter.ResponseRule{Type: "audio", AudioEncoding: "binary"},
+	}
+}
+
+func TestIsHandledVoiceClone(t *testing.T) {
+	if !isHandled("voice_clone", map[string]any{"text": "x"}) {
+		t.Fatal("segment clone should be handled")
+	}
+	if isHandled("voice_clone", map[string]any{"op": "script"}) {
+		t.Fatal("script clone should not be handled")
+	}
+	if isHandled("voice_clone", map[string]any{}) {
+		t.Fatal("full-dub (no text) should not be handled")
+	}
+}
+
+func TestExecutorVoiceCloneSegment(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/audio/speech" {
+			t.Fatalf("path = %q", r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "audio/wav")
+		_, _ = w.Write([]byte("RIFF-fake-audio"))
+	}))
+	defer server.Close()
+
+	dir := t.TempDir()
+	registry := modeladapter.NewRegistry(modeladapter.Rules{Version: 1, Adapters: []modeladapter.Adapter{voiceCloneAdapter()}})
+	executor := NewExecutor(New(server.URL, ""), registry)
+	req := execadapter.Request{
+		Workspace: "ws", ServerEpoch: 1, TaskID: "t1", StepID: "s1", Attempt: 1,
+		Adapter:   execadapter.ComponentRef{ID: "voice_clone"},
+		Params: map[string]any{
+			"text": "你好", "voice_path": "/v/ref.wav", "original_text": "hello",
+			"language": "zh-CN", "out": "candidate.wav", "start_ms": 0, "end_ms": 1000,
+		},
+		OutputDir: filepath.Join(dir, "out"),
+	}
+	result := executor.Execute(context.Background(), req, nil, nil)
+	if result.Error != nil || result.TransportErr != nil {
+		t.Fatalf("result error = %+v / %v", result.Error, result.TransportErr)
+	}
+	if len(result.Outputs) != 1 || result.Outputs[0].RelPath != "candidate.wav" {
+		t.Fatalf("outputs = %+v", result.Outputs)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "out", "candidate.wav"))
+	if err != nil {
+		t.Fatalf("read audio: %v", err)
+	}
+	if string(data) != "RIFF-fake-audio" {
+		t.Fatalf("audio = %q", data)
+	}
+}
