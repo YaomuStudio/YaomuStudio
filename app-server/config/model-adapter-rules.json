@@ -111,18 +111,13 @@
       "request": {
         "images": [
           "{{image.path}}"
-        ],
-        "extra": {
-          "ocr": {
-            "format": "json"
-          }
-        }
+        ]
       },
       "response": {
         "type": "json",
         "fields": {
-          "text": "choices.0.message.content",
-          "ocr": "ocr"
+          "text": "text",
+          "images": "images"
         },
         "trim": true
       },
