@@ -317,6 +317,10 @@ interface Window {
       onError(cb: (message: string) => void): () => void;
     };
     api: YaomuBridgeApi;
+    /** 本机 CPU/GPU 采样；旧 preload 没有时不显示状态栏指标。 */
+    systemMetrics?: {
+      onChanged(callback: (snapshot: unknown) => void): () => void;
+    };
     /** 宿主初始化/就绪桥；旧 preload 没有该对象时按原加载路径，不等待、不落 mock。 */
     runtime?: YaomuRuntimeBridge;
   };
