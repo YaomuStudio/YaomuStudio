@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import { inject } from "vue";
+
+const fieldId = inject<string | undefined>("ymFieldId", undefined);
+
 withDefaults(
   defineProps<{ modelValue: string; rows?: number; placeholder?: string; disabled?: boolean }>(),
   { rows: 4, disabled: false, placeholder: "" },
@@ -13,6 +17,7 @@ function onInput(e: Event): void {
 <template>
   <textarea
     class="ym-textarea"
+    :id="fieldId"
     :value="modelValue"
     :rows="rows"
     :placeholder="placeholder"

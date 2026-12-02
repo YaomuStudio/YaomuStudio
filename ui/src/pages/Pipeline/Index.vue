@@ -2801,100 +2801,122 @@ onBeforeUnmount(() => {
             <YmTabs
               :model-value="resultTab"
               :tabs="resultTabs"
+              id-prefix="pipeline-result"
               @update:model-value="setResultTab"
             />
 
-            <SubtitleEditor
-              v-if="resultTab === 'editor'"
-              :rows="editorRows"
-              :drafts="drafts"
-              :errors="rowErrors"
-              :selected-id="selectedSegmentId"
-              :dirty="dirty"
-              :saving="busy"
-              :has-track="translationTrack !== undefined"
-              :language-label="translationLanguageLabel"
-              :duration-label="durationLabel"
-              :playing-id="playingSegmentId"
-              :auditionable="auditionableSegments"
-              :actions="segmentActions"
-              @update:text="onSegmentText"
-              @update:time="onSegmentTime"
-              @select="selectSegment"
-              @audition="auditionSegment"
-              @merge="onMergeSegment"
-              @split="onSplitSegment"
-              @save="saveCorrections"
-            />
-
-            <CandidatePanel
-              v-else-if="resultTab === 'candidates'"
-              :rows="editorRows"
-              :selected-id="selectedSegmentId"
-              :candidates="selectedCandidateList"
-              :loading="candidateLoading"
-              :selected-candidate-id="selectedCandidateId"
-              :language-label="translationLanguageLabel"
-              :error="candidateErrorText"
-              :playing-candidate-id="playingCandidateId"
-              @select-segment="selectSegment"
-              @regenerate="regenerateCandidates"
-              @choose="chooseCandidate"
-              @audition="auditionCandidate"
-            />
-
-            <div v-else class="delivery-stack">
-              <DeliveryPanel
-                :track-choice="trackChoice"
-                :confirmed="deliveryConfirmedValue"
-                :review-status="nodeState('08_mix').status"
-                :preview-available="previewAsset !== null"
-                :preview-loading="previewLoading"
-                :playing="deliveryPlaying"
-                :blocked-reason="deliveryConfirmBlockedHint || undefined"
-                :review-hint="deliveryReviewHint || undefined"
-                @update:track-choice="setTrackChoice"
-                @update:confirmed="setDeliveryConfirmed"
-                @preview="playDelivery"
-              >
-                <template #player>
-                  <AssetPlayer
-                    v-if="playerSource"
-                    :source="playerSource"
-                    :playing="playback.playing"
-                    visible
-                    :aria-label="t('pipeline.delivery.previewAria')"
-                    @update:playing="playback.playing = $event"
-                    @update:current-ms="playback.currentMs = $event"
-                    @error="onPlaybackError"
-                  />
-                  <template v-else>
-                    <YmIcon name="film" :size="40" />
-                    <p class="preview-fallback">{{ t("pipeline.delivery.previewHint") }}</p>
-                  </template>
-                </template>
-              </DeliveryPanel>
-              <ExportPanel
-                :kind="exportKind"
-                :language="exportLanguage"
-                :language-options="exportLanguageOptions"
-                :output-dir="outputDir"
-                :naming-template="namingTemplate"
-                :naming-preview="namingPreview"
-                :format-label="exportFormatLabel"
-                :exporting="exporting"
-                :record="exportRecord"
-                :can-export="canExport"
-                :blocked-hint="exportBlockedHint"
-                :bilingual="bilingualSubtitleExport"
-                :bilingual-available="bilingualAvailable"
-                @update:kind="setExportKind"
-                @update:bilingual="setBilingualSubtitleExport"
-                @update:language="setExportLanguage"
-                @update:naming-template="setNamingTemplate"
-                @export="startExport"
-                @open-folder="openExportDirectory"
+            <div
+              id="pipeline-result-panel-editor"
+              role="tabpanel"
+              aria-labelledby="pipeline-result-tab-editor"
+              :hidden="resultTab !== 'editor'"
+            >
+              <SubtitleEditor
+                v-if="resultTab === 'editor'"
+                :rows="editorRows"
+                :drafts="drafts"
+                :errors="rowErrors"
+                :selected-id="selectedSegmentId"
+                :dirty="dirty"
+                :saving="busy"
+                :has-track="translationTrack !== undefined"
+                :language-label="translationLanguageLabel"
+                :duration-label="durationLabel"
+                :playing-id="playingSegmentId"
+                :auditionable="auditionableSegments"
+                :actions="segmentActions"
+                @update:text="onSegmentText"
+                @update:time="onSegmentTime"
+                @select="selectSegment"
+                @audition="auditionSegment"
+                @merge="onMergeSegment"
+                @split="onSplitSegment"
+                @save="saveCorrections"
               />
+            </div>
+
+            <div
+              id="pipeline-result-panel-candidates"
+              role="tabpanel"
+              aria-labelledby="pipeline-result-tab-candidates"
+              :hidden="resultTab !== 'candidates'"
+            >
+              <CandidatePanel
+                v-if="resultTab === 'candidates'"
+                :rows="editorRows"
+                :selected-id="selectedSegmentId"
+                :candidates="selectedCandidateList"
+                :loading="candidateLoading"
+                :selected-candidate-id="selectedCandidateId"
+                :language-label="translationLanguageLabel"
+                :error="candidateErrorText"
+                :playing-candidate-id="playingCandidateId"
+                @select-segment="selectSegment"
+                @regenerate="regenerateCandidates"
+                @choose="chooseCandidate"
+                @audition="auditionCandidate"
+              />
+            </div>
+
+            <div
+              id="pipeline-result-panel-delivery"
+              role="tabpanel"
+              aria-labelledby="pipeline-result-tab-delivery"
+              :hidden="resultTab !== 'delivery'"
+            >
+              <div v-if="resultTab === 'delivery'" class="delivery-stack">
+                <DeliveryPanel
+                  :track-choice="trackChoice"
+                  :confirmed="deliveryConfirmedValue"
+                  :review-status="nodeState('08_mix').status"
+                  :preview-available="previewAsset !== null"
+                  :preview-loading="previewLoading"
+                  :playing="deliveryPlaying"
+                  :blocked-reason="deliveryConfirmBlockedHint || undefined"
+                  :review-hint="deliveryReviewHint || undefined"
+                  @update:track-choice="setTrackChoice"
+                  @update:confirmed="setDeliveryConfirmed"
+                  @preview="playDelivery"
+                >
+                  <template #player>
+                    <AssetPlayer
+                      v-if="playerSource"
+                      :source="playerSource"
+                      :playing="playback.playing"
+                      visible
+                      :aria-label="t('pipeline.delivery.previewAria')"
+                      @update:playing="playback.playing = $event"
+                      @update:current-ms="playback.currentMs = $event"
+                      @error="onPlaybackError"
+                    />
+                    <template v-else>
+                      <YmIcon name="film" :size="40" />
+                      <p class="preview-fallback">{{ t("pipeline.delivery.previewHint") }}</p>
+                    </template>
+                  </template>
+                </DeliveryPanel>
+                <ExportPanel
+                  :kind="exportKind"
+                  :language="exportLanguage"
+                  :language-options="exportLanguageOptions"
+                  :output-dir="outputDir"
+                  :naming-template="namingTemplate"
+                  :naming-preview="namingPreview"
+                  :format-label="exportFormatLabel"
+                  :exporting="exporting"
+                  :record="exportRecord"
+                  :can-export="canExport"
+                  :blocked-hint="exportBlockedHint"
+                  :bilingual="bilingualSubtitleExport"
+                  :bilingual-available="bilingualAvailable"
+                  @update:kind="setExportKind"
+                  @update:bilingual="setBilingualSubtitleExport"
+                  @update:language="setExportLanguage"
+                  @update:naming-template="setNamingTemplate"
+                  @export="startExport"
+                  @open-folder="openExportDirectory"
+                />
+              </div>
             </div>
 
             <!-- 06/07 只出声不展示控件；交付页签在 DeliveryPanel 内展示可见播放器。 -->

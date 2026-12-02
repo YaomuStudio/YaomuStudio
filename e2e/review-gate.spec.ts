@@ -448,7 +448,7 @@ test("keeps a non-primary delivery row approval in the current context", async (
   ];
   await seedReviewFixtures(page, fixtures);
   await openDelivery(page);
-  await page.getByRole("tab", { name: "Subtitles" }).click();
+  await page.getByRole("radio", { name: "Subtitles" }).click();
 
   const secondary = gateCard(page, "delivery-sub-secondary");
   await secondary.getByRole("button", { name: "Approve" }).click();
@@ -588,7 +588,7 @@ test("does not guess when the selected export has no matching current binding", 
   ];
   await seedReviewFixtures(page, fixtures);
   await openDelivery(page);
-  await page.getByRole("tab", { name: "Subtitles" }).click();
+  await page.getByRole("radio", { name: "Subtitles" }).click();
 
   await expect(page.getByTestId("delivery-unmatched-hint")).toBeVisible();
   const confirm = confirmCheckbox(page);

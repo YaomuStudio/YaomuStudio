@@ -81,7 +81,7 @@ test("shows the startup panel before first ready and ignores a late older snapsh
   expect(await readBusinessCalls(page)).toEqual([]);
 
   // ready 前本地主题控件可用。
-  await panel.getByRole("tab", { name: "Dark" }).click();
+  await panel.getByRole("radio", { name: "Dark" }).click();
   await expect
     .poll(() => page.evaluate(() => document.documentElement.dataset.theme))
     .toBe("dark");
