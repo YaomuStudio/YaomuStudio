@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import { inject } from "vue";
+
+const fieldId = inject<string | undefined>("ymFieldId", undefined);
+
 withDefaults(
   defineProps<{
     modelValue: string;
@@ -18,6 +22,7 @@ function onInput(e: Event): void {
 <template>
   <input
     class="ym-input"
+    :id="fieldId"
     :type="type"
     :value="modelValue"
     :placeholder="placeholder"

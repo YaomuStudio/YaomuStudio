@@ -14,9 +14,9 @@ test("confirms delivery review and queues an export record", async ({ page }) =>
   await expect(page.getByRole("heading", { name: "Delivery review" })).toBeVisible();
 
   // A/B 收敛为“原声 / 最终混音”；没有后端依据的 dubbed/mixed 选项不出现。
-  await expect(page.getByRole("tab", { name: "Original audio", exact: true })).toBeVisible();
-  await expect(page.getByRole("tab", { name: "Final mix", exact: true })).toBeVisible();
-  await expect(page.getByRole("tab", { name: "Dubbed audio", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("radio", { name: "Original audio", exact: true })).toBeVisible();
+  await expect(page.getByRole("radio", { name: "Final mix", exact: true })).toBeVisible();
+  await expect(page.getByRole("radio", { name: "Dubbed audio", exact: true })).toHaveCount(0);
   await expect(page.getByText(/No final mix preview yet/)).toBeVisible();
 
   // 无交付放行时导出被阻断；勾选确认会绑定 Core 门槛摘要并放行。
@@ -50,7 +50,7 @@ test("exports bilingual subtitles and sends the flag to Core", async ({ page }) 
   // 视频导出不显示双语选项。
   await expect(page.getByText("Bilingual subtitles", { exact: true })).toHaveCount(0);
 
-  await page.getByRole("tab", { name: "Subtitles" }).click();
+  await page.getByRole("radio", { name: "Subtitles" }).click();
   const bilingual = page.getByText("Include original + translation lines", { exact: true });
   await expect(bilingual).toBeVisible();
   await bilingual.click();

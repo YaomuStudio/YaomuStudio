@@ -1,23 +1,66 @@
 <script setup lang="ts">
+import { useId } from "vue";
+
 export interface SegmentOption {
   value: string;
   label: string;
 }
 
-defineProps<{ modelValue: string; options: SegmentOption[] }>();
+const props = defineProps<{
+  modelValue: string;
+  options: SegmentOption[];
+  ariaLabel?: string;
+}>();
 const emit = defineEmits<{ (e: "update:modelValue", v: string): void }>();
+
+const baseId = useId();
+const itemId = (value: string): string => `${baseId}-item-${value}`;
+
+function focusItem(value: string): void {
+  document.getElementById(itemId(value))?.focus();
+}
+
+function onKeydown(event: KeyboardEvent): void {
+  const index = props.options.findIndex((o) => o.value === props.modelValue);
+  if (index < 0) return;
+  let next: number | undefined;
+  switch (event.key) {
+    case "ArrowRight":
+    case "ArrowDown":
+      next = (index + 1) % props.options.length;
+      break;
+    case "ArrowLeft":
+    case "ArrowUp":
+      next = (index - 1 + props.options.length) % props.options.length;
+      break;
+    case "Home":
+      next = 0;
+      break;
+    case "End":
+      next = props.options.length - 1;
+      break;
+    default:
+      return;
+  }
+  event.preventDefault();
+  const target = props.options[next];
+  emit("update:modelValue", target.value);
+  focusItem(target.value);
+}
 </script>
 
 <template>
-  <div class="ym-segmented" role="tablist">
+  <div class="ym-segmented" role="radiogroup" :aria-label="ariaLabel" @keydown="onKeydown">
     <button
       v-for="o in options"
       :key="o.value"
+      :id="itemId(o.value)"
       type="button"
       class="ym-segmented__item"
       :class="{ 'is-active': modelValue === o.value }"
-      role="tab"
-      :aria-selected="modelValue === o.value"
+      role="radio"
+      :aria-checked="modelValue === o.value"
+      :tabindex="modelValue === o.value ? 0 : -1"
       @click="emit('update:modelValue', o.value)"
     >
       {{ o.label }}

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref } from "vue";
+import { computed, inject, nextTick, onBeforeUnmount, ref } from "vue";
 import { t } from "@/i18n";
 import YmIcon from "./YmIcon.vue";
 
@@ -7,6 +7,8 @@ export interface SelectOption {
   value: string;
   label: string;
 }
+
+const fieldId = inject<string | undefined>("ymFieldId", undefined);
 
 const props = withDefaults(
   defineProps<{
@@ -143,6 +145,7 @@ onBeforeUnmount(() => {
       :aria-controls="`ym-select-menu-${id}`"
       :aria-activedescendant="activeIndex >= 0 ? `ym-select-option-${id}-${activeIndex}` : undefined"
       :aria-label="ariaLabel || undefined"
+      :aria-labelledby="ariaLabel ? undefined : fieldId"
       aria-haspopup="listbox"
       @click="toggle"
       @keydown="onKeydown"

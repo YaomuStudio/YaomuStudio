@@ -1,10 +1,15 @@
 <script setup lang="ts">
+import { provide, useId } from "vue";
+
 defineProps<{ label?: string; hint?: string; error?: string; required?: boolean }>();
+
+const fieldId = useId();
+provide("ymFieldId", fieldId);
 </script>
 
 <template>
   <div class="ym-field">
-    <label v-if="label" class="ym-field__label">
+    <label v-if="label" class="ym-field__label" :for="fieldId">
       {{ label }}<span v-if="required" class="ym-field__req" aria-hidden="true">*</span>
     </label>
     <slot />
