@@ -68,8 +68,9 @@ interface LanguageOption {
 }
 
 const AUDIO_EXTENSIONS = [".mp3", ".wav", ".aac", ".flac", ".m4a"];
-// docs/business-parity.md §6：繁体 zh-tw 与菲律宾 tl 的最终 code 待后端确认（未决）。
-const PENDING_CODES = new Set(["zh-tw", "tl"]);
+// docs/business-parity.md §6：菲律宾 tl 的最终 code 待后端确认（未决）。
+// zh-tw 已确认后端支持（flashserver ASR），从待定清单移除。
+const PENDING_CODES = new Set(["tl"]);
 // ASR+OCR 使用 OCR ∩ ASR 交集；提交 ISO 639-1 码。
 const ASR_OCR_CODES = ["zh", "zh-tw", "en", "ja"];
 const OCR_FOR_ISO: Record<string, "chinese" | "chinese_traditional" | "english" | "japanese"> = {
