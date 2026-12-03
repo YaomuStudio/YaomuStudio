@@ -95,6 +95,13 @@ rm -rf "$out/runner_src"/*.egg-info
 find "$out/runner_src" -type d -iname '__pycache__' -prune -exec rm -rf {} + 2>/dev/null || true
 find "$out/runner_src" -type f \( -iname '*.pyc' -o -iname '*.pyo' \) -delete 2>/dev/null || true
 
+# 模型适配规则 + 翻译提示词：随包进 resources/core/config，供 Core 走 OpenAI 网关。
+echo "[build-core] copy model adapter rules + translate prompts -> $out/config"
+rm -rf "$out/config"
+mkdir -p "$out/config"
+cp "$root/app-server/config/model-adapter-rules.json" "$out/config/"
+cp -R "$root/app-server/config/translate_prompts" "$out/config/"
+
 # 随包 Runner 资源清单：版本 + 逐文件 SHA-256，供 Main 异步校验。
 rm -f "$out/runner-manifest.json"
 echo "[build-core] generate runner manifest -> $out/runner-manifest.json"
@@ -196,6 +203,22 @@ else
     bash "$root/scripts/fetch-python-standalone.sh" --target "$target_os-$arch" --out "$out/python"
   else
     rm -rf "$out/python"
+  fi
+fi
+
+# flashcli（OpenAI 网关 / flashserver）：Windows 带桌面安装器（含 WSL 全套），
+# Linux 带原生二进制；macOS 无模型执行不带。
+bundle_flashserver="${BUNDLE_FLASHSERVER:-1}"
+if [ "$bundle_flashserver" = "1" ]; then
+  fs_target=""
+  case "$target_os/$arch" in
+    linux/x64) fs_target="linux-amd64" ;;
+    linux/arm64) fs_target="linux-arm64" ;;
+    win32/x64) fs_target="win32-x64" ;;
+  esac
+  if [ -n "$fs_target" ]; then
+    echo "[build-core] bundle flashcli (latest) -> $out"
+    bash "$root/scripts/fetch-flashserver.sh" --target "$fs_target" --out "$out"
   fi
 fi
 

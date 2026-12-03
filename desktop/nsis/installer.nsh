@@ -219,6 +219,17 @@
 ; removed; fresh non-update installs start onboarding, manual install-over and
 ; updates preserve the existing state.
 !macro customInstall
+  ; 静默运行随包 flashcli 安装器（启用 WSL2 + 注册 flashserver_ubuntu distro +
+  ; 安装 Linux payload + 启动 flashserver systemd 服务）。
+  ; 退出码：0 就绪 / 2 错误 / 3 需要重启（重启后再装）。
+  ; 注意：flashcli 安装器需要管理员权限；静默标志 /S 为 NSIS 约定，真机需确认。
+  ${If} ${FileExists} "$INSTDIR\resources\core\flashcli-desktop-setup-windows-amd64.exe"
+    DetailPrint "Running FlashCLI installer (silent)…"
+    nsExec::ExecToLog '"$INSTDIR\resources\core\flashcli-desktop-setup-windows-amd64.exe" /S'
+    Pop $0
+    DetailPrint "FlashCLI installer exit code: $0"
+  ${EndIf}
+
   ${IfNot} ${isUpdated}
     ${If} $yaomuHadExistingInstall != "1"
       ${If} $installMode == "all"

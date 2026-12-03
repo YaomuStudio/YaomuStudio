@@ -393,6 +393,29 @@ function resolveReleaseEnv(): NodeJS.ProcessEnv {
   return { YAOMU_RELEASE_BASE_URLS: "https://flashhub-cdn.aodianyun.com/" };
 }
 
+/**
+ * OpenAI 网关（flashserver）环境：Core 据此把 asr/translate/tts/separation 走
+ * /v1/*，而非旧 Runner。FLASHCLI_OPENAI_BASE_URL 可显式覆盖（置空禁用）；
+ * 规则文件随包进 resources/core/config，开发态指向仓库源码。
+ */
+function resolveOpenAIGatewayEnv(): NodeJS.ProcessEnv {
+  const baseUrl =
+    process.env.FLASHCLI_OPENAI_BASE_URL === undefined
+      ? "http://127.0.0.1:8790"
+      : process.env.FLASHCLI_OPENAI_BASE_URL;
+  const rulesPath = app.isPackaged
+    ? path.join(process.resourcesPath, "core", "config", "model-adapter-rules.json")
+    : path.join(app.getAppPath(), "..", "app-server", "config", "model-adapter-rules.json");
+  const env: NodeJS.ProcessEnv = {
+    FLASHCLI_OPENAI_BASE_URL: baseUrl,
+    YAOMU_MODEL_ADAPTER_RULES: rulesPath,
+  };
+  if (process.env.FLASHCLI_OPENAI_TOKEN) {
+    env.FLASHCLI_OPENAI_TOKEN = process.env.FLASHCLI_OPENAI_TOKEN;
+  }
+  return env;
+}
+
 function applyCoreConnection(): void {
   events.setConnection(runtime?.getConnection() ?? null);
 }
@@ -479,6 +502,7 @@ function createRuntimeController(dataDir: string): RuntimeController {
       }
       runtimeEnv = {
         ...resolveReleaseEnv(),
+        ...resolveOpenAIGatewayEnv(),
         ...hostRuntime.env,
         ...resolveWslRunnerEnv({
           tools: wslPreparation.tools,
