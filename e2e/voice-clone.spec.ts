@@ -5,6 +5,8 @@ import {
   SAMPLE_TRANSLATED_SRT,
   seedMockControl,
   seedOnboardedSettings,
+  toggleSwitch,
+  untoggleSwitch,
 } from "./support";
 
 interface RunInputProbe {
@@ -166,7 +168,7 @@ test("keeps duration adjustment unavailable and shows frozen run options", async
   await expect(validate).not.toBeChecked();
 
   // 时间戳校验仍可切换，并传入实际选择。
-  await validate.check({ force: true });
+  await toggleSwitch(page, "Validate subtitle timestamps");
   await createRun(page);
   await expect(page.getByText("full-zh-CN.wav")).toBeVisible();
 
@@ -179,16 +181,14 @@ test("keeps duration adjustment unavailable and shows frozen run options", async
   await expect(frozen.locator('[data-option="validateTimestamps"]')).toContainText("On");
   await expect(frozen.locator('[data-option="adjustDuration"]')).toContainText("Off");
 
-  await validate.uncheck({ force: true });
+  await untoggleSwitch(page, "Validate subtitle timestamps");
   await expect(frozen.locator('[data-option="validateTimestamps"]')).toContainText("On");
 });
 
 test("rejects out-of-range timestamps only while validation is enabled", async ({ page }) => {
   await openClone(page);
   await setMockValue(page, "cloneTimelineIssue", "out_of_range");
-  await page
-    .getByRole("checkbox", { name: "Validate subtitle timestamps" })
-    .check({ force: true });
+  await toggleSwitch(page, "Validate subtitle timestamps");
 
   await createRun(page);
   await expect(
@@ -198,9 +198,7 @@ test("rejects out-of-range timestamps only while validation is enabled", async (
   ).toBeVisible();
   expect(await probe<RunInputProbe>(page, "lastRunInput")).toBeNull();
 
-  await page
-    .getByRole("checkbox", { name: "Validate subtitle timestamps" })
-    .uncheck({ force: true });
+  await untoggleSwitch(page, "Validate subtitle timestamps");
   await createRun(page);
   await expect(page.getByText("full-zh-CN.wav")).toBeVisible();
 
