@@ -197,8 +197,10 @@ func run() error {
 	// 进程 Runner。未设置时保持现状，不改变现有执行链。
 	var schedExecutor scheduler.Executor = holder
 	if baseURL := strings.TrimSpace(os.Getenv("FLASHCLI_OPENAI_BASE_URL")); baseURL != "" {
-		if rules, err := modeladapter.Load(os.Getenv("YAOMU_MODEL_ADAPTER_RULES")); err == nil {
-			client := openai.New(baseURL, os.Getenv("FLASHCLI_OPENAI_TOKEN"))
+		rulesPath := os.Getenv("YAOMU_MODEL_ADAPTER_RULES")
+		if rules, err := modeladapter.Load(rulesPath); err == nil {
+			// 翻译提示词 translate_prompts/ 与规则文件同目录；相对路径据此解析。
+			client := openai.New(baseURL, os.Getenv("FLASHCLI_OPENAI_TOKEN"), openai.WithPromptRoot(filepath.Dir(rulesPath)))
 			schedExecutor = openai.NewRouter(openai.NewExecutor(client, modeladapter.NewRegistry(rules)), holder)
 			logger.Info("core", "core.flashcli_openai_enabled", map[string]any{"base_url": baseURL})
 		} else {

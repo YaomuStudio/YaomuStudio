@@ -364,3 +364,35 @@ func TestUnsupportedEndpoint(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestAudioTranscriptionArrayParamsUseBrackets(t *testing.T) {
+	dir := t.TempDir()
+	audioPath := filepath.Join(dir, "in.wav")
+	_ = os.WriteFile(audioPath, []byte("fake"), 0o600)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseMultipartForm(1 << 20)
+		if got := r.MultipartForm.Value["timestamp_granularities[]"]; len(got) != 1 || got[0] != "segment" {
+			t.Fatalf("timestamp_granularities[] = %v", got)
+		}
+		if r.FormValue("timestamp_granularities") != "" {
+			t.Fatalf("unexpected non-bracket field")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"text":"hi","segments":[{"start":0.0,"end":1.0,"text":"hi"}]}`)
+	}))
+	defer server.Close()
+
+	adapter := modeladapter.Adapter{
+		ID: "asr.qwen3", Slot: "asr", ModelID: "aodianyun/qwen3-asr-1.7b", Endpoint: "audio_transcription",
+		Request: modeladapter.RequestRule{
+			Audio:      &modeladapter.AudioRule{Format: "wav", SampleRate: 16000},
+			Parameters: map[string]any{"response_format": "verbose_json", "timestamp_granularities": []any{"segment"}},
+		},
+		Response: modeladapter.ResponseRule{Type: "json", Fields: map[string]string{"text": "text", "segments": "segments"}},
+	}
+	_, err := New(server.URL, "").Invoke(context.Background(), adapter, Input{Files: map[string]string{"file": audioPath}})
+	if err != nil {
+		t.Fatalf("Invoke: %v", err)
+	}
+}

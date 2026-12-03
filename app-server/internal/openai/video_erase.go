@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"strings"
 
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/domain"
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/modeladapter"
@@ -59,8 +61,13 @@ func parseVideoErase(object map[string]any) (VideoEraseResult, error) {
 
 // DownloadFile 从网关下载一个产物（如 /v1/video/erase/files/<job>/output.mp4）。
 //
-// path 是响应的相对产物路径；自定义路径下载需带 ?model= 选择器。
+// path 是响应的相对产物路径；自定义路径下载需带 ?model= 选择器（网关契约 §6.4）。
 func (c *Client) DownloadFile(ctx context.Context, adapter modeladapter.Adapter, path string) ([]byte, error) {
+	if !strings.Contains(path, "?") {
+		q := url.Values{}
+		q.Set("model", adapter.ModelID)
+		path = path + "?" + q.Encode()
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path, nil)
 	if err != nil {
 		return nil, err
