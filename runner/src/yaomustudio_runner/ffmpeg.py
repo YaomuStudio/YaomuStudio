@@ -880,56 +880,63 @@ class FfmpegAdapter:
             self._run(op, argv, timeout_s=600.0)
         elif op == "video_merge":
             _reject_unknown(params, _VIDEO_MERGE_PARAM_KEYS)
-            video_src = _require_param(params, "video_src")
-            audio_inputs = _parse_audio_inputs(params.get("audio_inputs", []))
             out_rel = _require_relative_output(params.get("out"))
             output = _resolve_output_path(output_dir, out_rel)
-            subtitle = _optional_str(params, "subtitle")
-            style = _optional_mapping(params, "style")
-            try:
-                argv = build_video_merge_argv(
-                    video_src,
-                    audio_inputs,
-                    output,
-                    self._paths.ffmpeg,
-                    subtitle_path=subtitle,
-                    style=style,
-                    video_codec=_optional_choice(params, "video_codec", _BURN_VIDEO_CODECS, "h264"),
-                    crf=_optional_int(params, "crf"),
-                    preset=_optional_choice(params, "preset", _FFMPEG_PRESETS, "medium"),
-                    audio_codec=_optional_choice(params, "audio_codec", _MERGE_AUDIO_CODECS, "aac"),
-                    audio_bitrate_kbps=_optional_int(params, "audio_bitrate_kbps"),
-                    sample_rate=_optional_int(params, "sample_rate"),
-                    overwrite=_optional_bool(params, "overwrite"),
-                )
-            except ValueError as exc:
-                raise MediaToolInvalidParams(str(exc)) from exc
-            self._run("video_merge", argv, timeout_s=3600.0)
+            if self._try_mlstools_video_merge(request, params, output_dir):
+                # mlstools 已生成成片（无模型，应用内媒体工具）；跳过 ffmpeg 原生路径。
+                pass
+            else:
+                video_src = _require_param(params, "video_src")
+                audio_inputs = _parse_audio_inputs(params.get("audio_inputs", []))
+                subtitle = _optional_str(params, "subtitle")
+                style = _optional_mapping(params, "style")
+                try:
+                    argv = build_video_merge_argv(
+                        video_src,
+                        audio_inputs,
+                        output,
+                        self._paths.ffmpeg,
+                        subtitle_path=subtitle,
+                        style=style,
+                        video_codec=_optional_choice(params, "video_codec", _BURN_VIDEO_CODECS, "h264"),
+                        crf=_optional_int(params, "crf"),
+                        preset=_optional_choice(params, "preset", _FFMPEG_PRESETS, "medium"),
+                        audio_codec=_optional_choice(params, "audio_codec", _MERGE_AUDIO_CODECS, "aac"),
+                        audio_bitrate_kbps=_optional_int(params, "audio_bitrate_kbps"),
+                        sample_rate=_optional_int(params, "sample_rate"),
+                        overwrite=_optional_bool(params, "overwrite"),
+                    )
+                except ValueError as exc:
+                    raise MediaToolInvalidParams(str(exc)) from exc
+                self._run("video_merge", argv, timeout_s=3600.0)
         elif op == "burn_subtitles":
             _reject_unknown(params, _BURN_PARAM_KEYS)
-            input_path = _require_param(params, "input")
-            subtitle = _require_param(params, "subtitle")
             out_rel = _require_relative_output(params.get("out"))
             output = _resolve_output_path(output_dir, out_rel)
-            try:
-                argv = build_burn_subtitles_argv(
-                    input_path,
-                    subtitle,
-                    output,
-                    self._paths.ffmpeg,
-                    style=_optional_mapping(params, "style"),
-                    start_ms=_optional_int(params, "start_ms"),
-                    end_ms=_optional_int(params, "end_ms"),
-                    video_codec=_optional_choice(params, "video_codec", _BURN_VIDEO_CODECS, "h264"),
-                    crf=_optional_int(params, "crf"),
-                    preset=_optional_choice(params, "preset", _FFMPEG_PRESETS, "medium"),
-                    audio_codec=_optional_choice(params, "audio_codec", _AUDIO_CODECS, "aac"),
-                    audio_bitrate_kbps=_optional_int(params, "audio_bitrate_kbps"),
-                    overwrite=_optional_bool(params, "overwrite"),
-                )
-            except ValueError as exc:
-                raise MediaToolInvalidParams(str(exc)) from exc
-            self._run("burn_subtitles", argv, timeout_s=3600.0)
+            if self._try_mlstools_video_merge(request, params, output_dir):
+                pass
+            else:
+                input_path = _require_param(params, "input")
+                subtitle = _require_param(params, "subtitle")
+                try:
+                    argv = build_burn_subtitles_argv(
+                        input_path,
+                        subtitle,
+                        output,
+                        self._paths.ffmpeg,
+                        style=_optional_mapping(params, "style"),
+                        start_ms=_optional_int(params, "start_ms"),
+                        end_ms=_optional_int(params, "end_ms"),
+                        video_codec=_optional_choice(params, "video_codec", _BURN_VIDEO_CODECS, "h264"),
+                        crf=_optional_int(params, "crf"),
+                        preset=_optional_choice(params, "preset", _FFMPEG_PRESETS, "medium"),
+                        audio_codec=_optional_choice(params, "audio_codec", _AUDIO_CODECS, "aac"),
+                        audio_bitrate_kbps=_optional_int(params, "audio_bitrate_kbps"),
+                        overwrite=_optional_bool(params, "overwrite"),
+                    )
+                except ValueError as exc:
+                    raise MediaToolInvalidParams(str(exc)) from exc
+                self._run("burn_subtitles", argv, timeout_s=3600.0)
         elif op == "transcode":
             _reject_unknown(params, _TRANSCODE_PARAM_KEYS)
             input_path = _require_param(params, "input")
@@ -958,6 +965,33 @@ class FfmpegAdapter:
         if media:
             entry["media"] = media
         return {"outputs": [entry]}
+
+    def _try_mlstools_video_merge(
+        self,
+        request: ExecutionRequest,
+        params: Mapping[str, Any],
+        output_dir: str,
+    ) -> bool:
+        """注入 MLSTOOLS_BIN 时把成片/烧字幕委托给应用内 mlstools；否则回退 ffmpeg。
+
+        返回 True 表示 mlstools 已生成 output；未注入 mlstools 时返回 False。
+        mlstools 自身失败（CapabilityError）向上抛出，不静默回退。
+        """
+
+        from .mix import MlstoolsVideoMerge, MixRuntimeUnavailable, resolve_mlstools_bin
+
+        try:
+            resolve_mlstools_bin()
+        except MixRuntimeUnavailable:
+            return False
+        MlstoolsVideoMerge().run(
+            params,
+            task_id=request.task_id,
+            output_dir=output_dir,
+            ffmpeg_bin=self._paths.ffmpeg or "",
+            cancel_event=self._cancel_event,
+        )
+        return True
 
     def _media_metadata(self, path: str) -> dict[str, Any] | None:
         """尽力探测产物媒体属性；ffprobe 缺失或失败时省略，不伪造。"""

@@ -990,8 +990,6 @@ const (
 	translateAdapterDigest  = "mlstools-subtitle-v1"
 	asrAdapterID            = "asr"
 	asrAdapterDigest        = "asr-flashcli-v1"
-	mixAdapterID            = "mlstools_mix"
-	mixAdapterDigest        = "mlstools-video-merge-v1"
 )
 
 func componentRef(lock *domain.ReleaseRef, fallbackID string) execadapter.ComponentRef {
@@ -1065,13 +1063,7 @@ func taskAssemblesCloneAudio(task domain.Task) bool {
 // ModelLock 只作模型引用，不决定 adapter.id。
 func adapterForTask(task domain.Task) (adapter, runtime, model execadapter.ComponentRef) {
 	model = componentRef(task.ModelLock, "model")
-	// 08 混片走 mlstools video_merge（带 libass 的成片/烧字幕）；导出与句级配音
-	// 拼轨仍走受控 ffmpeg。
-	if task.NodeKey == domain.NodeKeyMix {
-		ref := execadapter.ComponentRef{ID: mixAdapterID, Digest: mixAdapterDigest}
-		return ref, ref, model
-	}
-	if task.Kind == domain.TaskKindExport || taskAssemblesCloneAudio(task) {
+	if task.Kind == domain.TaskKindExport || task.NodeKey == domain.NodeKeyMix || taskAssemblesCloneAudio(task) {
 		ref := execadapter.ComponentRef{ID: ffmpegAdapterID, Digest: ffmpegAdapterDigest}
 		return ref, ref, model
 	}

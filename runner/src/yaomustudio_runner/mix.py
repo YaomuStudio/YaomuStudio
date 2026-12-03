@@ -1,12 +1,12 @@
-"""成品合成 Adapter（节点 08，mlstools ``video_merge``）。
+"""应用内媒体工具：mlstools ``video_merge``（节点 08 混合成片 / 烧字幕）。
+
+混合成片**无模型**，属于应用内媒体管线：由受控 ffmpeg 适配器（``FfmpegAdapter``）
+在 ``op in (video_merge, burn_subtitles)`` 且注入 ``MLSTOOLS_BIN`` 时委托给本模块，
+否则回退 ffmpeg 原生烧字幕。本模块不是模型适配器，不参与 describe/probe 槽位注册。
 
 契约以 mlstools 1.0.x 的 ``--tool video_merge`` 为准：argv 固定
 ``--tool video_merge --input <json>``（内联 JSON），不构造文档外参数。
 成功判定以 ``TASK_RESULT_INFO:{"code":0,...}`` 与产物存在/非空为准。
-
-与 ffmpeg 原生 ``video_merge``/``burn_subtitles`` 的关系：Core 把 08 混片节点
-路由到本适配器（adapter_id=mlstools_mix）；``MLSTOOLS_BIN`` 未注入时本适配器
-describe 报 not-ready，执行报可读失败，不静默回退 ffmpeg（保持单一事实来源）。
 
 映射（Core 计划 → vm.json）：
 - ``video_src`` / ``input`` → ``video_url``
@@ -34,14 +34,12 @@ from .capability_common import (
     CapabilityError,
     CapabilityFailed,
     CapabilityInvalidParams,
-    artifact_entry,
     reject_unknown,
     require_existing_input_path,
     resolve_output_path,
 )
 from .executor import isolated_process_kwargs, terminate_process_tree
-from .ffmpeg import AudioMixInput, build_mix_argv, resolve_execution_tools
-from .protocol import ExecutionRequest
+from .ffmpeg import AudioMixInput, build_mix_argv
 from .translate import _RESULT_MARKER, _TailBuffer, _drain, _task_result_code
 
 LOGGER = logging.getLogger("yaomustudio_runner.mix")
@@ -49,7 +47,6 @@ LOGGER = logging.getLogger("yaomustudio_runner.mix")
 ENV_MLSTOOLS_BIN = "MLSTOOLS_BIN"
 DEFAULT_TIMEOUT_S = 4 * 3600
 MAX_TIMEOUT_S = 24 * 3600
-_CAPTURE_CHUNK = 8192
 HEARTBEAT_INTERVAL_S = 10.0
 
 _PARAM_KEYS = frozenset(
@@ -128,11 +125,7 @@ def _parse_audio_inputs(value: object) -> list[AudioMixInput]:
 
 
 def _subtitle_entry(subtitle_path: str, overlay_type: str) -> dict[str, Any]:
-    return {
-        "url": subtitle_path,
-        "overlay": True,
-        "overlay_type": overlay_type,
-    }
+    return {"url": subtitle_path, "overlay": True, "overlay_type": overlay_type}
 
 
 def _build_payload(
@@ -178,8 +171,8 @@ def _start_heartbeat(
     return thread
 
 
-class MixAdapter:
-    adapter_id = "mlstools_mix"
+class MlstoolsVideoMerge:
+    """应用内媒体工具：把 Core 混片计划映射为 vm.json 并调用 mlstools。"""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -190,26 +183,19 @@ class MixAdapter:
     def last_argv(self) -> tuple[str, ...] | None:
         return self._last_argv
 
-    def describe(self) -> Mapping[str, Any]:
-        try:
-            resolve_mlstools_bin()
-            return {"id": self.adapter_id, "ready": True, "executors": ["mlstools"]}
-        except CapabilityError as exc:
-            return {"id": self.adapter_id, "ready": False, "reason": exc.code}
-
-    def probe(self, params: Mapping[str, Any] | None = None) -> Mapping[str, Any]:
-        del params
-        resolve_mlstools_bin()
-        return {"ok": True, "executor": "mlstools"}
-
-    def execute(
+    def run(
         self,
-        request: ExecutionRequest,
+        params: Mapping[str, Any],
         *,
+        task_id: str,
+        output_dir: str,
+        ffmpeg_bin: str,
         cancel_event: threading.Event | None = None,
         log: Callable[[str, str], None] | None = None,
-    ) -> dict[str, Any]:
-        params = dict(request.params)
+    ) -> str:
+        """执行一次成片合成；返回产物绝对路径。失败抛 Capability 系列错误。"""
+
+        params = dict(params)
         op = params.get("op")
         if op == "burn_subtitles":
             reject_unknown(params, _BURN_PARAM_KEYS, label="mix params")
@@ -230,45 +216,47 @@ class MixAdapter:
             raise CapabilityInvalidParams("out 必须是非空相对路径")
 
         mlstools_bin = resolve_mlstools_bin()
-        os.makedirs(request.output_dir, exist_ok=True)
-        output_abs = resolve_output_path(request.output_dir, out_rel)
+        os.makedirs(output_dir, exist_ok=True)
+        output_abs = resolve_output_path(output_dir, out_rel)
 
         voice_url: str | None = None
         ambience: AudioMixInput | None = None
         if audio_items:
             voice, ambience = _split_voice_ambience(audio_items, video_url)
             if len(voice) == 1 and voice[0].start_ms == 0:
-                # 单一零起点配音轨直接引用，避免无谓重编码。
                 voice_url = voice[0].path
             elif voice:
-                tools = resolve_execution_tools()
-                if tools.ffmpeg is None:
+                if not ffmpeg_bin:
                     raise MixRuntimeUnavailable("未注入 FFMPEG_BIN：无法预混配音轨")
-                voice_abs = os.path.join(request.output_dir, _VOICE_TRACK_NAME)
+                voice_abs = os.path.join(output_dir, _VOICE_TRACK_NAME)
                 argv_voice = build_mix_argv(
                     voice,
                     voice_abs,
-                    tools.ffmpeg,
+                    ffmpeg_bin,
                     audio_codec="pcm_s16le",
                     overwrite=True,
                 )
                 self._run_ffmpeg(argv_voice, cancel_event or threading.Event())
                 voice_url = voice_abs
 
-        payload = _build_payload(video_url, voice_url, ambience, subtitle_path, output_abs, overlay_type)
+        payload = _build_payload(
+            video_url, voice_url, ambience, subtitle_path, output_abs, overlay_type
+        )
         argv = [mlstools_bin, "--tool", "video_merge", "--input", json.dumps(payload, ensure_ascii=False)]
         with self._lock:
             self._cancel_event = cancel_event or threading.Event()
             active_cancel = self._cancel_event
             self._last_argv = tuple(argv)
 
-        LOGGER.info("mix mlstools 启动 task=%s op=%s", request.task_id, op)
+        LOGGER.info("mix mlstools 启动 task=%s op=%s", task_id, op)
         if log is not None:
             log("runner", "启动 mlstools 视频合成")
         heartbeat_stop = threading.Event()
         heartbeat = _start_heartbeat(log, heartbeat_stop)
         try:
-            exit_code, stdout_tail = self._run_mlstools(argv, cancel_event=active_cancel, timeout_s=DEFAULT_TIMEOUT_S)
+            exit_code, stdout_tail = self._run_mlstools(
+                argv, cancel_event=active_cancel, timeout_s=DEFAULT_TIMEOUT_S
+            )
         finally:
             heartbeat_stop.set()
             if heartbeat is not None:
@@ -283,11 +271,10 @@ class MixAdapter:
             detail = f"（{code}）" if code else ""
             raise CapabilityFailed(f"mlstools 未生成有效成片{detail}")
 
-        size = os.path.getsize(output_abs)
         if log is not None:
             log("runner", "mlstools 视频合成完成")
-        LOGGER.info("mix mlstools 完成 task=%s output_bytes=%s", request.task_id, size)
-        return {"outputs": [artifact_entry(out_rel, output_abs)], "executor": "mlstools"}
+        LOGGER.info("mix mlstools 完成 task=%s output_bytes=%s", task_id, os.path.getsize(output_abs))
+        return output_abs
 
     def cancel(self, *, term_grace_s: float = 1.0, kill_grace_s: float = 5.0) -> bool:
         del term_grace_s, kill_grace_s
@@ -298,6 +285,7 @@ class MixAdapter:
     def _run_ffmpeg(self, argv: list[str], cancel_event: threading.Event) -> None:
         """预混配音轨；沿用受控 ffmpeg 进程语义，失败可读。"""
 
+        del cancel_event
         try:
             proc = subprocess.Popen(
                 argv,
@@ -310,10 +298,9 @@ class MixAdapter:
             )
         except (FileNotFoundError, PermissionError, OSError) as exc:
             raise MixRuntimeUnavailable("无法启动 ffmpeg 预混配音轨") from exc
-        stdout = proc.communicate()[0]
+        proc.communicate()
         if proc.returncode != 0:
             raise CapabilityFailed(f"ffmpeg 预混配音轨失败（退出码 {proc.returncode}）")
-        del stdout
 
     def _run_mlstools(
         self,

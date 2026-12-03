@@ -222,5 +222,31 @@ if [ "$bundle_flashserver" = "1" ]; then
   fi
 fi
 
+# mlstools（混合成片 video_merge）：从调用方提供的发行包暂存二进制与字体。
+# MLSTOOLS_LINUX / MLSTOOLS_WIN 指向解压后包内的二进制文件；未设置则跳过。
+# Linux 二进制用于 Windows 的 WSL 混片，Windows exe 用于原生混片；字体跨平台共用。
+stage_mlstools() {
+  src="$1"
+  dest="$2"
+  if [ -z "$src" ] || [ ! -f "$src" ]; then
+    return 0
+  fi
+  mkdir -p "$(dirname "$dest")"
+  cp -L "$src" "$dest"
+  chmod +x "$dest" 2>/dev/null || true
+  local font_dir
+  font_dir="$(dirname "$src")/font"
+  if [ -d "$font_dir" ]; then
+    rm -rf "$(dirname "$dest")/font"
+    cp -a "$font_dir" "$(dirname "$dest")/font"
+  fi
+}
+if [ "$target_os" = "win32" ]; then
+  stage_mlstools "${MLSTOOLS_LINUX:-}" "$out/mlstools/mlstools"
+  stage_mlstools "${MLSTOOLS_WIN:-}" "$out/mlstools/mlstools.exe"
+else
+  stage_mlstools "${MLSTOOLS_LINUX:-}" "$out/mlstools/mlstools"
+fi
+
 echo "[build-core] done:"
 ls -l "$out"

@@ -1,4 +1,4 @@
-"""成品合成 Adapter：mlstools video_merge argv、vm.json 映射与产物校验。"""
+"""应用内媒体工具：mlstools video_merge 的 vm.json 映射与产物校验。"""
 
 from __future__ import annotations
 
@@ -12,29 +12,12 @@ from unittest import mock
 
 import _helpers  # noqa: F401
 
-from yaomustudio_runner.mix import MixAdapter
-from yaomustudio_runner.protocol import ComponentRef, ExecutionRequest
+from yaomustudio_runner.mix import MlstoolsVideoMerge
 
 SRT = "1\n00:00:00,000 --> 00:00:01,000\n你好\n\n"
 
 
-def _execution_request(output_dir: str, params: dict) -> ExecutionRequest:
-    return ExecutionRequest(
-        workspace="ws-1",
-        server_epoch="epoch-1",
-        task_id="task-mix",
-        step_id="08_mix",
-        attempt=1,
-        model=ComponentRef("mock-mix", "mock"),
-        adapter=ComponentRef("mlstools_mix", "mlstools-video-merge-v1"),
-        runtime=ComponentRef("mlstools_mix", "mlstools-video-merge-v1"),
-        params=params,
-        input_asset_ids=("rev-1",),
-        output_dir=output_dir,
-    )
-
-
-class MixAdapterTests(unittest.TestCase):
+class MlstoolsVideoMergeTests(unittest.TestCase):
     def setUp(self) -> None:
         self._temp = tempfile.TemporaryDirectory()
         self.addCleanup(self._temp.cleanup)
@@ -45,7 +28,7 @@ class MixAdapterTests(unittest.TestCase):
         self.video.write_bytes(b"v")
         self.srt = self.root / "sub.srt"
         self.srt.write_text(SRT, encoding="utf-8")
-        self.adapter = MixAdapter()
+        self.runner = MlstoolsVideoMerge()
 
     def _write_fake_mlstools(self, *, exit_code: int = 0) -> Path:
         source = (
@@ -71,20 +54,24 @@ class MixAdapterTests(unittest.TestCase):
         os.chmod(script, 0o755)
         return script
 
-    def _run(self, script: Path, params: dict):
+    def _run(self, script: Path, params: dict) -> str:
         with mock.patch.dict(os.environ, {"MLSTOOLS_BIN": str(script)}, clear=False):
-            return self.adapter.execute(
-                _execution_request(str(self.output_dir), params)
+            return self.runner.run(
+                params,
+                task_id="task-mix",
+                output_dir=str(self.output_dir),
+                ffmpeg_bin="",
+                cancel_event=None,
             )
 
     def test_burn_subtitles_maps_video_and_subtitle(self) -> None:
         script = self._write_fake_mlstools()
-        result = self._run(
+        output_abs = self._run(
             script,
             {"op": "burn_subtitles", "input": str(self.video), "subtitle": str(self.srt), "out": "out.mp4"},
         )
-        self.assertEqual(result["executor"], "mlstools")
-        argv = self.adapter.last_argv
+        self.assertTrue(output_abs.endswith("out.mp4"))
+        argv = self.runner.last_argv
         self.assertEqual(argv[1:4], ("--tool", "video_merge", "--input"))
         payload = json.loads(argv[4])
         self.assertEqual(payload["video_url"], str(self.video.resolve()))
@@ -109,7 +96,7 @@ class MixAdapterTests(unittest.TestCase):
                 "out": "out.mp4",
             },
         )
-        payload = json.loads(self.adapter.last_argv[4])
+        payload = json.loads(self.runner.last_argv[4])
         self.assertEqual(payload["voice_audio"]["url"], str(voice))
         # 背景轨等于视频源：不重复作为 ambience_audio 外传
         self.assertNotIn("ambience_audio", payload)
@@ -118,10 +105,11 @@ class MixAdapterTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("MLSTOOLS_BIN", None)
             with self.assertRaises(Exception) as ctx:
-                self.adapter.execute(
-                    _execution_request(
-                        str(self.output_dir),
-                        {"op": "burn_subtitles", "input": str(self.video), "subtitle": str(self.srt), "out": "out.mp4"},
-                    )
+                self.runner.run(
+                    {"op": "burn_subtitles", "input": str(self.video), "subtitle": str(self.srt), "out": "out.mp4"},
+                    task_id="task-mix",
+                    output_dir=str(self.output_dir),
+                    ffmpeg_bin="",
+                    cancel_event=None,
                 )
         self.assertEqual(ctx.exception.code, "MEDIA_TOOL_UNAVAILABLE")
