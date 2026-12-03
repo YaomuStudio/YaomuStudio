@@ -310,12 +310,29 @@ func (c *Client) buildAudioMultipart(adapter modeladapter.Adapter, values map[st
 		_ = writer.WriteField("language", expand(adapter.Request.Audio.Language, values))
 	}
 	for key, value := range adapter.Request.Parameters {
-		_ = writer.WriteField(key, fmt.Sprintf("%v", value))
+		writeMultipartField(writer, key, value)
 	}
 	if err := writer.Close(); err != nil {
 		return nil, "", err
 	}
 	return &buf, writer.FormDataContentType(), nil
+}
+
+// writeMultipartField 写一个 multipart 字段；数组按带方括号的重复字段
+// （`key[]=value`）编码，与 flashserver 契约一致。
+func writeMultipartField(writer *multipart.Writer, key string, value any) {
+	switch v := value.(type) {
+	case []any:
+		for _, item := range v {
+			_ = writer.WriteField(key+"[]", fmt.Sprintf("%v", item))
+		}
+	case []string:
+		for _, item := range v {
+			_ = writer.WriteField(key+"[]", item)
+		}
+	default:
+		_ = writer.WriteField(key, fmt.Sprintf("%v", value))
+	}
 }
 
 func (c *Client) readPrompt(path string) (string, error) {
@@ -420,11 +437,22 @@ func gatewayCode(code string, status int) domain.ErrorCode {
 		return domain.ErrorCodeModelNotInstalled
 	case "invalid_api_key":
 		return domain.ErrorCodeLocalAuthRequired
-	case "invalid_request_error", "model_conflict":
+	case "invalid_request_error", "model_conflict", "model_required", "invalid_model",
+		"unsupported_parameter", "invalid_json", "invalid_multipart", "method_not_allowed",
+		"request_too_large", "audio_too_long", "invalid_input", "unsupported_audio_format",
+		"unsupported_stem", "file_not_found", "video_required", "mask_required",
+		"invalid_video", "invalid_image", "invalid_archive", "image_required",
+		"invalid_image_source", "image_not_found", "unsupported_image_type",
+		"too_many_images", "batch_too_large", "duplicate_id":
 		return domain.ErrorCodeInvalidRequest
-	case "queue_full", "no_placement", "no_compatible_runtime", "resource_exhausted", "model_busy", "rate_limit_error":
+	case "queue_full", "no_placement", "no_compatible_runtime", "resource_exhausted",
+		"model_busy", "rate_limit_error", "model_overloaded":
 		return domain.ErrorCodeResourceExhausted
-	case "model_preparing", "model_starting", "capability_not_implemented", "server_error", "internal_error", "not_ready", "server_busy":
+	case "unsupported_capability", "model_not_servable", "capability_not_implemented",
+		"custom_websocket_unsupported", "model_start_failed", "proxy_error",
+		"catalog_unavailable", "model_preparing", "model_starting", "server_error",
+		"internal_error", "inference_failed", "separation_failed", "not_ready",
+		"server_busy", "unsupported_separation_capability":
 		return domain.ErrorCodeCapabilityUnverified
 	default:
 		if status == http.StatusNotFound {
@@ -439,7 +467,7 @@ func gatewayCode(code string, status int) domain.ErrorCode {
 
 func httpStatusFallbackCode(status int) string {
 	switch status {
-	case http.StatusBadRequest:
+	case http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusUnprocessableEntity:
 		return "invalid_request_error"
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return "invalid_api_key"

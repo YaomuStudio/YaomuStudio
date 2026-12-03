@@ -64,6 +64,9 @@ func TestDownloadFile(t *testing.T) {
 		if r.URL.Path != "/v1/video/erase/files/erase-1/output.mp4" {
 			t.Fatalf("path = %q", r.URL.Path)
 		}
+		if r.URL.Query().Get("model") != "minimax_remover" {
+			t.Fatalf("query model = %q", r.URL.Query().Get("model"))
+		}
 		w.Header().Set("Content-Type", "video/mp4")
 		_, _ = w.Write([]byte("fake-mp4"))
 	}))
