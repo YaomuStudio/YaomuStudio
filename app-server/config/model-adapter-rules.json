@@ -53,7 +53,7 @@
     {
       "id": "voice_clone.omnivoice",
       "slot": "voice-clone",
-      "model_id": "aodianyun/omnivoice",
+      "model_id": "k2-fsa/OmniVoice",
       "capabilities": [
         "speech",
         "high_sentiment_clone",
@@ -95,12 +95,12 @@
       "aliases": [
         "tts"
       ],
-      "model_ref": "aodianyun/omnivoice"
+      "model_ref": "k2-fsa/OmniVoice"
     },
     {
       "id": "ocr.paddleocr_v6",
       "slot": "ocr",
-      "model_id": "aodianyun/paddleocr_v6",
+      "model_id": "baidu/PP-OCRv6",
       "capabilities": [
         "ocr",
         "multimodal"
@@ -135,12 +135,12 @@
         "internal_error": "CAPABILITY_UNVERIFIED",
         "invalid_api_key": "LOCAL_AUTH_REQUIRED"
       },
-      "model_ref": "aodianyun/paddleocr_v6"
+      "model_ref": "baidu/PP-OCRv6"
     },
     {
       "id": "subtitle_erase.minimax_remover",
       "slot": "subtitle-erase",
-      "model_id": "aodianyun/MiniMax-Remover",
+      "model_id": "zibojia/minimax-remover",
       "capabilities": [
         "video_inpainting",
         "subtitle_erase"
@@ -186,7 +186,7 @@
         "internal_error": "CAPABILITY_UNVERIFIED",
         "invalid_api_key": "LOCAL_AUTH_REQUIRED"
       },
-      "model_ref": "aodianyun/MiniMax-Remover"
+      "model_ref": "zibojia/minimax-remover"
     },
     {
       "id": "translate.default",
@@ -224,7 +224,7 @@
     {
       "id": "separation.melband",
       "slot": "separation",
-      "model_id": "aodianyun/audio-separator",
+      "model_id": "cpadyun/melband-roformer",
       "capabilities": [
         "speech_separation"
       ],
@@ -270,7 +270,7 @@
         "server_error": "CAPABILITY_UNVERIFIED",
         "invalid_api_key": "LOCAL_AUTH_REQUIRED"
       },
-      "model_ref": "aodianyun/audio-separator"
+      "model_ref": "cpadyun/melband-roformer"
     }
   ]
 }
