@@ -107,6 +107,7 @@ const messages: AreaMessages = {
     "models.gateway.notReachable":
       "The local engine is not connected. Showing slot definitions only.",
     "models.gateway.loadFailed": "Could not load model status.",
+    "models.gateway.jobFailed": "Preload failed",
     "models.gateway.empty": "No model slots are available.",
     "models.gateway.preload.absent": "Not downloaded",
     "models.gateway.preload.preloading": "Downloading…",
@@ -219,6 +220,7 @@ const messages: AreaMessages = {
     "models.gateway.needed": "来自你刚才使用的功能。",
     "models.gateway.notReachable": "本地引擎未连接，仅显示槽位定义。",
     "models.gateway.loadFailed": "加载模型状态失败。",
+    "models.gateway.jobFailed": "预载失败",
     "models.gateway.empty": "暂无模型槽位。",
     "models.gateway.preload.absent": "未下载",
     "models.gateway.preload.preloading": "下载中…",

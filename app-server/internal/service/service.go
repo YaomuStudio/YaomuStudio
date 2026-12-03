@@ -116,6 +116,9 @@ type Service struct {
 	canceler     TaskCanceler
 	modelGateway *modelgateway.Client
 	modelSlots   []ModelSlot
+	// modelJobs 记录每个槽位最近一次预载 job id，用于回传 job 状态与具体错误。
+	modelJobsMu sync.Mutex
+	modelJobs   map[string]string
 
 	installMu sync.Mutex
 	installs  map[domain.ID]context.CancelFunc
@@ -195,6 +198,7 @@ func New(opts Options) *Service {
 		verifyFiles:  verifyInstallationFiles,
 		modelGateway: opts.ModelGateway,
 		modelSlots:   opts.ModelSlots,
+		modelJobs:    make(map[string]string),
 	}
 	return s
 }

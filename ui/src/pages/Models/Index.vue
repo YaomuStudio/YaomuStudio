@@ -8,6 +8,7 @@ import type {
   ModelGatewayView,
   ModelPreloadState,
   ModelResidentState,
+  ModelSlotView,
 } from "@/domain/types";
 import YmBadge from "@/components/ui/YmBadge.vue";
 import YmButton from "@/components/ui/YmButton.vue";
@@ -101,11 +102,31 @@ function isTransient(state: ModelGatewayView | null): boolean {
   );
 }
 
+function hasActiveJob(state: ModelGatewayView | null): boolean {
+  return !!state?.slots.some((slot) => slot.jobState === "running");
+}
+
+function isSlotBusy(slot: ModelSlotView): boolean {
+  return (
+    slot.preload === "preloading" ||
+    slot.preload === "unloading" ||
+    slot.jobState === "running"
+  );
+}
+
 let pollTimer: ReturnType<typeof setInterval> | undefined;
+// 点击预载后强制轮询一段时间：flashserver 注册 job 有延迟，立即刷新可能仍是 absent。
+let forcedPollUntil = 0;
 
 function syncPolling(): void {
-  if (isTransient(view.value)) {
-    if (!pollTimer) pollTimer = setInterval(load, 4000);
+  if (view.value?.slots.some((slot) => slot.jobState === "failed")) {
+    // 已拿到失败结果（错误已展示），停止强制轮询。
+    forcedPollUntil = 0;
+  }
+  const needPoll =
+    isTransient(view.value) || hasActiveJob(view.value) || Date.now() < forcedPollUntil;
+  if (needPoll) {
+    if (!pollTimer) pollTimer = setInterval(load, 3000);
   } else if (pollTimer) {
     clearInterval(pollTimer);
     pollTimer = undefined;
@@ -128,6 +149,7 @@ async function load(): Promise<void> {
 async function runSlot(slot: string, action: "preload" | "unload"): Promise<void> {
   busySlot.value = slot;
   errorText.value = "";
+  forcedPollUntil = Date.now() + 120_000;
   try {
     if (action === "preload") {
       await api.preloadModelSlot(slot);
@@ -209,15 +231,13 @@ onBeforeUnmount(() => {
             <dd>{{ slot.activeRequests }}</dd>
           </div>
         </dl>
+        <p v-if="slot.jobError" class="slot__error">
+          <strong>{{ t("models.gateway.jobFailed") }}</strong>
+          <bdi>{{ slot.jobError }}</bdi>
+        </p>
         <div class="slot__actions">
-          <YmButton
-            v-if="slot.preload === 'absent'"
-            size="sm"
-            :loading="busySlot === slot.slot"
-            :disabled="busySlot !== null && busySlot !== slot.slot"
-            @click="runSlot(slot.slot, 'preload')"
-          >
-            {{ t("models.gateway.preload") }}
+          <YmButton v-if="isSlotBusy(slot)" variant="secondary" size="sm" loading disabled>
+            {{ t("models.gateway.preload.preloading") }}
           </YmButton>
           <YmButton
             v-else-if="slot.preload === 'preloaded'"
@@ -229,8 +249,14 @@ onBeforeUnmount(() => {
           >
             {{ t("models.gateway.unload") }}
           </YmButton>
-          <YmButton v-else variant="secondary" size="sm" loading disabled>
-            {{ preloadLabel(slot.preload) }}
+          <YmButton
+            v-else
+            size="sm"
+            :loading="busySlot === slot.slot"
+            :disabled="busySlot !== null && busySlot !== slot.slot"
+            @click="runSlot(slot.slot, 'preload')"
+          >
+            {{ slot.jobState === "failed" ? t("common.retry") : t("models.gateway.preload") }}
           </YmButton>
         </div>
       </article>
@@ -281,6 +307,20 @@ onBeforeUnmount(() => {
   color: var(--color-primary);
   font-size: var(--font-size-xs);
   font-weight: 500;
+}
+.slot__error {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-error-soft);
+  color: var(--color-error-strong);
+  font-size: var(--font-size-xs);
+  word-break: break-word;
+}
+.slot__error strong {
+  font-weight: 600;
 }
 .slot__head {
   display: flex;

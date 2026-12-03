@@ -75,6 +75,27 @@ func TestClientListPreloadUnload(t *testing.T) {
 	}
 }
 
+func TestClientJob(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/jobs/preload-59" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id": "preload-59", "type": "preload", "state": "failed",
+			"error": "ELF inspector installation failed: apt-get update failed: exit status 100",
+		})
+	}))
+	defer srv.Close()
+	job, err := New(srv.URL, "").Job(context.Background(), "preload-59")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job.State != "failed" || !strings.Contains(job.Error, "apt-get update failed") {
+		t.Fatalf("unexpected job: %+v", job)
+	}
+}
+
 func TestClientError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "model not found", http.StatusNotFound)

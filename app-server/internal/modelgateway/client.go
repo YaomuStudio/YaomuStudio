@@ -44,6 +44,23 @@ type PreloadResult struct {
 	State          string `json:"state"`
 }
 
+// JobEvent is one progress event of a preload/download job.
+type JobEvent struct {
+	Time    string `json:"time"`
+	Phase   string `json:"phase"`
+	Message string `json:"message"`
+}
+
+// Job is the GET /api/v1/jobs/{id} response. State is running/done/failed.
+type Job struct {
+	ID     string     `json:"id"`
+	Type   string     `json:"type"`
+	Ref    string     `json:"ref"`
+	State  string     `json:"state"`
+	Error  string     `json:"error"`
+	Events []JobEvent `json:"events"`
+}
+
 // Client is a flashserver management API client.
 type Client struct {
 	baseURL string
@@ -81,6 +98,15 @@ func (c *Client) Preload(ctx context.Context, ref string) (PreloadResult, error)
 // Unload asks flashserver to unload a resolved ref.
 func (c *Client) Unload(ctx context.Context, ref string, force bool) error {
 	return c.do(ctx, http.MethodPost, "/api/v1/models/unload", map[string]any{"ref": ref, "force": force}, nil)
+}
+
+// Job fetches a preload/download job's state and its exact error message.
+func (c *Client) Job(ctx context.Context, id string) (Job, error) {
+	var out Job
+	if err := c.do(ctx, http.MethodGet, "/api/v1/jobs/"+id, nil, &out); err != nil {
+		return Job{}, err
+	}
+	return out, nil
 }
 
 func (c *Client) do(ctx context.Context, method, path string, reqBody, out any) error {

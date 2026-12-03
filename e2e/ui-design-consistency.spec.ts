@@ -159,6 +159,22 @@ test("models page lists six gateway slots with preload and unload actions", asyn
   await expect(clone.getByRole("button", { name: "Preload" })).toBeVisible();
 });
 
+test("models page surfaces the specific preload job error and offers retry", async ({ page }) => {
+  await seedOnboardedSettings(page);
+  await page.addInitScript(() => {
+    (window as Window & { __yaomuMock?: Record<string, unknown> }).__yaomuMock = {
+      modelPreloadError: "ELF inspector installation failed: apt-get update failed: exit status 100",
+    };
+  });
+  await page.goto("/#/settings/models");
+  const clone = modelCard(page, "Voice clone");
+  await clone.getByRole("button", { name: "Preload" }).click();
+
+  await expect(clone.getByText("Preload failed")).toBeVisible();
+  await expect(clone.getByText("apt-get update failed", { exact: false })).toBeVisible();
+  await expect(clone.getByRole("button", { name: "Retry" })).toBeVisible();
+});
+
 test("a ready entry shows no setup notice and no recovery action", async ({ page }) => {
   await seedOnboardedSettings(page);
   await page.goto("/#/tools/separate");

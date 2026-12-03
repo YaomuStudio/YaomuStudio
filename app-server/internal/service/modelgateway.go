@@ -34,6 +34,10 @@ type ModelSlotView struct {
 	BundleCached   bool     `json:"bundleCached"`
 	WeightsCached  bool     `json:"weightsCached"`
 	Capabilities   []string `json:"capabilities"`
+	// 最近一次预载 job 的状态与接口原始错误（失败时透传给界面）。
+	JobID    string `json:"jobId,omitempty"`
+	JobState string `json:"jobState,omitempty"`
+	JobError string `json:"jobError,omitempty"`
 }
 
 // ModelGatewayView 是模型页聚合结果。
@@ -77,9 +81,34 @@ func (s *Service) ModelGateway(ctx context.Context) ModelGatewayView {
 			item.BundleCached = m.BundleCached
 			item.WeightsCached = m.WeightsCached
 		}
+		if jobID := s.modelJobID(def.Slot); jobID != "" {
+			item.JobID = jobID
+			if s.modelGateway != nil {
+				if job, err := s.modelGateway.Job(ctx, jobID); err == nil {
+					item.JobState = job.State
+					item.JobError = job.Error
+				}
+			}
+		}
 		view.Slots = append(view.Slots, item)
 	}
 	return view
+}
+
+func (s *Service) modelJobID(slot string) string {
+	s.modelJobsMu.Lock()
+	defer s.modelJobsMu.Unlock()
+	return s.modelJobs[slot]
+}
+
+func (s *Service) setModelJobID(slot, jobID string) {
+	s.modelJobsMu.Lock()
+	defer s.modelJobsMu.Unlock()
+	if jobID == "" {
+		delete(s.modelJobs, slot)
+		return
+	}
+	s.modelJobs[slot] = jobID
 }
 
 // PreloadModelSlot 以槽位配置的 ref（回退 model_id）触发 flashserver 预载。
@@ -95,9 +124,12 @@ func (s *Service) PreloadModelSlot(ctx context.Context, slot string) (ModelSlotV
 	if ref == "" {
 		ref = def.ModelID
 	}
-	if _, err := s.modelGateway.Preload(ctx, ref); err != nil {
+	res, err := s.modelGateway.Preload(ctx, ref)
+	if err != nil {
 		return ModelSlotView{}, err
 	}
+	// 记录 job id：预载异步执行，失败原因需通过 job 状态回传给界面。
+	s.setModelJobID(slot, res.JobID)
 	return findSlotView(s.ModelGateway(ctx), slot), nil
 }
 
@@ -121,6 +153,7 @@ func (s *Service) UnloadModelSlot(ctx context.Context, slot string, force bool) 
 	if err := s.modelGateway.Unload(ctx, m.Ref, force); err != nil {
 		return ModelSlotView{}, err
 	}
+	s.setModelJobID(slot, "")
 	return findSlotView(s.ModelGateway(ctx), slot), nil
 }
 
