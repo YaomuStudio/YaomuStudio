@@ -35,6 +35,7 @@ import (
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/localapi"
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/logging"
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/modeladapter"
+	"github.com/YaomuStudio/YaomuStudio/app-server/internal/modelgateway"
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/openai"
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/releasecatalog"
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/scheduler"
@@ -139,6 +140,35 @@ func run() error {
 		})
 	}
 
+	// OpenAI 网关：设置 FLASHCLI_OPENAI_BASE_URL 后，模型执行改走 flashserver，
+	// 模型页也通过同一网关读取预载/驻留状态。规则只加载一次，供执行器与模型页共用。
+	openaiBaseURL := strings.TrimSpace(os.Getenv("FLASHCLI_OPENAI_BASE_URL"))
+	var (
+		adapterRules       modeladapter.Rules
+		adapterRulesOK     bool
+		modelGatewayClient *modelgateway.Client
+		modelSlots         []service.ModelSlot
+	)
+	if openaiBaseURL != "" {
+		rulesPath := os.Getenv("YAOMU_MODEL_ADAPTER_RULES")
+		if rules, err := modeladapter.Load(rulesPath); err == nil {
+			adapterRules = rules
+			adapterRulesOK = true
+			modelGatewayClient = modelgateway.New(openaiBaseURL, os.Getenv("FLASHCLI_OPENAI_TOKEN"))
+			for _, a := range rules.Adapters {
+				modelSlots = append(modelSlots, service.ModelSlot{
+					Slot:         a.Slot,
+					ModelID:      a.ModelID,
+					ModelRef:     a.ModelRef,
+					Aliases:      a.ModelAliases,
+					Capabilities: a.Capabilities,
+				})
+			}
+		} else {
+			logger.Warn("core", "core.model_adapter_rules_unavailable", map[string]any{"error": err.Error()})
+		}
+	}
+
 	svc := service.New(service.Options{
 		Store:       st,
 		Bus:         bus,
@@ -174,7 +204,9 @@ func run() error {
 		Downloader: downloader.New(downloader.Options{
 			Prefixes: releasePrefixes,
 		}),
-		HeavySlots: heavySlots,
+		HeavySlots:   heavySlots,
+		ModelGateway: modelGatewayClient,
+		ModelSlots:   modelSlots,
 		// Core 自动创建/推进八节点任务；关闭时保留手动 POST /tasks 路径。
 		PipelineOrchestration: true,
 	})
@@ -196,16 +228,12 @@ func run() error {
 	// 改走 FlashCLI flashserver 的 /v1/audio/transcriptions，其余适配器仍回落
 	// 进程 Runner。未设置时保持现状，不改变现有执行链。
 	var schedExecutor scheduler.Executor = holder
-	if baseURL := strings.TrimSpace(os.Getenv("FLASHCLI_OPENAI_BASE_URL")); baseURL != "" {
+	if openaiBaseURL != "" && adapterRulesOK {
+		// 翻译提示词 translate_prompts/ 与规则文件同目录；相对路径据此解析。
 		rulesPath := os.Getenv("YAOMU_MODEL_ADAPTER_RULES")
-		if rules, err := modeladapter.Load(rulesPath); err == nil {
-			// 翻译提示词 translate_prompts/ 与规则文件同目录；相对路径据此解析。
-			client := openai.New(baseURL, os.Getenv("FLASHCLI_OPENAI_TOKEN"), openai.WithPromptRoot(filepath.Dir(rulesPath)))
-			schedExecutor = openai.NewRouter(openai.NewExecutor(client, modeladapter.NewRegistry(rules)), holder)
-			logger.Info("core", "core.flashcli_openai_enabled", map[string]any{"base_url": baseURL})
-		} else {
-			logger.Warn("core", "core.model_adapter_rules_unavailable", map[string]any{"error": err.Error()})
-		}
+		client := openai.New(openaiBaseURL, os.Getenv("FLASHCLI_OPENAI_TOKEN"), openai.WithPromptRoot(filepath.Dir(rulesPath)))
+		schedExecutor = openai.NewRouter(openai.NewExecutor(client, modeladapter.NewRegistry(adapterRules)), holder)
+		logger.Info("core", "core.flashcli_openai_enabled", map[string]any{"base_url": openaiBaseURL})
 	}
 
 	sched := scheduler.New(scheduler.Options{

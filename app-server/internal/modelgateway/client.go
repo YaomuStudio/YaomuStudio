@@ -1,0 +1,152 @@
+// Package modelgateway talks to the local flashserver management API
+// (/api/v1/models) to expose model preload/resident state and to trigger
+// preload/unload. It is a thin transport layer: it carries no business policy
+// and never guesses a ref — callers pass the ref/id to preload.
+package modelgateway
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+)
+
+const maxBody = 4 << 20
+
+// Model is one entry of GET /api/v1/models models[].
+type Model struct {
+	Ref            string   `json:"ref"`
+	CacheKey       string   `json:"cache_key"`
+	Preload        string   `json:"preload"`
+	Resident       string   `json:"resident"`
+	ActiveRequests int      `json:"active_requests"`
+	BundleCached   bool     `json:"bundle_cached"`
+	WeightsCached  bool     `json:"weights_cached"`
+	Capabilities   []string `json:"capabilities"`
+}
+
+// List is the GET /api/v1/models response.
+type List struct {
+	Models []Model  `json:"models"`
+	Loaded []string `json:"loaded"`
+}
+
+// PreloadResult is the POST /api/v1/models/preload response.
+type PreloadResult struct {
+	JobID          string `json:"job_id"`
+	Preload        string `json:"preload"`
+	Ref            string `json:"ref"`
+	RequestedModel string `json:"requested_model"`
+	State          string `json:"state"`
+}
+
+// Client is a flashserver management API client.
+type Client struct {
+	baseURL string
+	token   string
+	http    *http.Client
+}
+
+// New returns a client rooted at baseURL (e.g. http://127.0.0.1:8790).
+func New(baseURL, token string) *Client {
+	return &Client{
+		baseURL: strings.TrimRight(strings.TrimSpace(baseURL), "/"),
+		token:   strings.TrimSpace(token),
+		http:    &http.Client{Timeout: 30 * time.Second},
+	}
+}
+
+// List fetches cached/resident models.
+func (c *Client) List(ctx context.Context) (List, error) {
+	var out List
+	if err := c.do(ctx, http.MethodGet, "/api/v1/models", nil, &out); err != nil {
+		return List{}, err
+	}
+	return out, nil
+}
+
+// Preload asks flashserver to preload ref (catalog id or bundle ref).
+func (c *Client) Preload(ctx context.Context, ref string) (PreloadResult, error) {
+	var out PreloadResult
+	if err := c.do(ctx, http.MethodPost, "/api/v1/models/preload", map[string]string{"ref": ref}, &out); err != nil {
+		return PreloadResult{}, err
+	}
+	return out, nil
+}
+
+// Unload asks flashserver to unload a resolved ref.
+func (c *Client) Unload(ctx context.Context, ref string, force bool) error {
+	return c.do(ctx, http.MethodPost, "/api/v1/models/unload", map[string]any{"ref": ref, "force": force}, nil)
+}
+
+func (c *Client) do(ctx context.Context, method, path string, reqBody, out any) error {
+	var body io.Reader
+	if reqBody != nil {
+		b, err := json.Marshal(reqBody)
+		if err != nil {
+			return err
+		}
+		body = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, body)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Accept", "application/json")
+	if reqBody != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+		req.Header.Set("X-Flashcli-Token", c.token)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return fmt.Errorf("model gateway %s %s: %w", method, path, err)
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, maxBody))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return &Error{Method: method, Path: path, Status: resp.StatusCode, Body: strings.TrimSpace(string(data))}
+	}
+	if out != nil && len(data) > 0 {
+		if err := json.Unmarshal(data, out); err != nil {
+			return fmt.Errorf("model gateway %s %s: decode: %w", method, path, err)
+		}
+	}
+	return nil
+}
+
+// Error is a non-2xx management API response.
+type Error struct {
+	Method string
+	Path   string
+	Status int
+	Body   string
+}
+
+func (e *Error) Error() string {
+	b := e.Body
+	if len(b) > 400 {
+		b = b[:400]
+	}
+	return fmt.Sprintf("model gateway %s %s: status %d: %s", e.Method, e.Path, e.Status, b)
+}
+
+// Slug normalizes a model reference (bundle ref or catalog id) to its bare
+// slug so a resolved ref such as "xym/Qwen3-ASR-1.0:1.0.3" matches a catalog id
+// such as "Qwen/Qwen3-ASR-1.0".
+func Slug(ref string) string {
+	ref = strings.ToLower(strings.TrimSpace(ref))
+	if i := strings.LastIndexByte(ref, ':'); i >= 0 {
+		ref = ref[:i]
+	}
+	if i := strings.LastIndexByte(ref, '/'); i >= 0 {
+		ref = ref[i+1:]
+	}
+	return ref
+}
