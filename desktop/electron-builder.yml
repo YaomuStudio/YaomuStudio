@@ -65,6 +65,9 @@ win:
 
 nsis:
   oneClick: false
+  # 随包 flashcli 安装器需要管理员权限（启用 WSL2/注册 distro/加防火墙），
+  # 因此整体按 per-machine 提权安装到 Program Files。
+  perMachine: true
   allowToChangeInstallationDirectory: true
   # 统一 include 入口：安装期重置引导状态；卸载时提供两个默认关闭的
   # “个人数据/模型”选项，由随包 helper 执行受限清理。模板不得自行删除
