@@ -2,6 +2,7 @@ package openai
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -101,7 +102,7 @@ func TestExecutorMapsGatewayError(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Retry-After", "5")
 		w.WriteHeader(http.StatusServiceUnavailable)
-		_, _ = io.WriteString(w, `{"error":{"code":"model_preparing","message":"preloading"}}`)
+		_, _ = io.WriteString(w, `{"error":{"code":"server_busy","message":"queue full"}}`)
 	}))
 	defer server.Close()
 
@@ -123,7 +124,7 @@ func TestExecutorMapsGatewayError(t *testing.T) {
 		t.Fatalf("code = %s", result.Error.Code)
 	}
 	if !result.Error.Retryable {
-		t.Fatal("model_preparing should be retryable")
+		t.Fatal("server_busy should be retryable")
 	}
 }
 
@@ -209,24 +210,29 @@ func TestIsHandledVoiceClone(t *testing.T) {
 }
 
 func TestExecutorVoiceCloneSegment(t *testing.T) {
+	var sentReference string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/audio/speech" {
 			t.Fatalf("path = %q", r.URL.Path)
 		}
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		sentReference, _ = body["reference_audio"].(string)
 		w.Header().Set("Content-Type", "audio/wav")
 		_, _ = w.Write([]byte("RIFF-fake-audio"))
 	}))
 	defer server.Close()
 
 	dir := t.TempDir()
+	refWAV := makePCMWAV(t, 16000, 1, 2.0)
 	registry := modeladapter.NewRegistry(modeladapter.Rules{Version: 1, Adapters: []modeladapter.Adapter{voiceCloneAdapter()}})
 	executor := NewExecutor(New(server.URL, ""), registry)
 	req := execadapter.Request{
 		Workspace: "ws", ServerEpoch: 1, TaskID: "t1", StepID: "s1", Attempt: 1,
 		Adapter:   execadapter.ComponentRef{ID: "voice_clone"},
 		Params: map[string]any{
-			"text": "你好", "voice_path": "/v/ref.wav", "original_text": "hello",
-			"language": "zh-CN", "out": "candidate.wav", "start_ms": 0, "end_ms": 1000,
+			"text": "你好", "voice_path": refWAV, "original_text": "hello",
+			"language": "zh-CN", "out": "candidate.wav", "start_ms": int64(0), "end_ms": int64(1000),
 		},
 		OutputDir: filepath.Join(dir, "out"),
 	}
@@ -243,6 +249,10 @@ func TestExecutorVoiceCloneSegment(t *testing.T) {
 	}
 	if string(data) != "RIFF-fake-audio" {
 		t.Fatalf("audio = %q", data)
+	}
+	// 参考音频应是切片后的 ref-slice.wav，而非完整 voice_path。
+	if sentReference == refWAV || filepath.Base(sentReference) != "ref-slice.wav" {
+		t.Fatalf("reference_audio = %q, want ref-slice.wav", sentReference)
 	}
 }
 
