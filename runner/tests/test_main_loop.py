@@ -407,7 +407,7 @@ class FfmpegRoutingTests(unittest.TestCase):
         adapters = frames[0].payload["data"]["adapters"]
         self.assertEqual(
             [item["id"] for item in adapters],
-            ["flashcli", "ffmpeg", "separate", "voice_clone", "translate", "asr"],
+            ["flashcli", "ffmpeg", "separate", "voice_clone", "translate", "asr", "mlstools_mix"],
         )
         self.assertTrue(adapters[1]["ready"])
         self.assertTrue(adapters[2]["ready"])

@@ -123,7 +123,7 @@ class NoGuessedFlagsAcrossRunnerTests(unittest.TestCase):
                 if unknown:
                     offenders[path.name] = unknown
                 continue
-            if path.name == "translate.py":
+            if path.name in ("translate.py", "mix.py"):
                 unknown = sorted(set(matches) - _ADMITTED_MLSTOOLS_FLAGS)
                 if unknown:
                     offenders[path.name] = unknown
