@@ -121,6 +121,10 @@ const api = {
   revokeLocalApiToken: () => invoke<unknown>("revokeLocalApiToken"),
   getEngineConfig: (slot: string) => invoke<unknown>("getEngineConfig", slot),
   setEngineConfig: (slot: string, input: unknown) => invoke<unknown>("setEngineConfig", slot, input),
+  getModelGateway: () => invoke<unknown>("getModelGateway"),
+  preloadModelSlot: (slot: string) => invoke<unknown>("preloadModelSlot", slot),
+  unloadModelSlot: (slot: string, force?: boolean) =>
+    invoke<unknown>("unloadModelSlot", slot, force),
 
   // 项目
   listProjects: () => invoke<unknown>("listProjects"),

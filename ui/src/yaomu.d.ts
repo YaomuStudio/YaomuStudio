@@ -162,6 +162,9 @@ interface YaomuBridgeApi {
   revokeLocalApiToken(): Promise<YaomuBridgeResult<unknown>>;
   getEngineConfig(slot: string): Promise<YaomuBridgeResult<unknown>>;
   setEngineConfig(slot: string, input: unknown): Promise<YaomuBridgeResult<unknown>>;
+  getModelGateway(): Promise<YaomuBridgeResult<unknown>>;
+  preloadModelSlot(slot: string): Promise<YaomuBridgeResult<unknown>>;
+  unloadModelSlot(slot: string, force?: boolean): Promise<YaomuBridgeResult<unknown>>;
 
   // 项目
   listProjects(): Promise<YaomuBridgeResult<unknown>>;

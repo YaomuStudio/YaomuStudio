@@ -31,6 +31,9 @@ const unavailableMethods = {
   revokeLocalApiToken: rejectNotReady,
   getEngineConfig: rejectNotReady,
   setEngineConfig: rejectNotReady,
+  getModelGateway: rejectNotReady,
+  preloadModelSlot: rejectNotReady,
+  unloadModelSlot: rejectNotReady,
 
   // 项目
   listProjects: rejectNotReady,
