@@ -1615,6 +1615,7 @@
   "models.gateway.needed": "Needed by the feature you came from.",
   "models.gateway.notReachable": "The local engine is not connected. Showing slot definitions only.",
   "models.gateway.loadFailed": "Could not load model status.",
+  "models.gateway.jobFailed": "Preload failed",
   "models.gateway.empty": "No model slots are available.",
   "models.gateway.preload.absent": "Not downloaded",
   "models.gateway.preload.preloading": "Downloading…",

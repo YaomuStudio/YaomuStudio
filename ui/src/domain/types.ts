@@ -473,6 +473,10 @@ export interface ModelSlotView {
   bundleCached: boolean;
   weightsCached: boolean;
   capabilities: string[];
+  /** 最近一次预载 job 的状态与 flashserver 返回的具体错误。 */
+  jobId?: string;
+  jobState?: string;
+  jobError?: string;
 }
 
 /** 模型网关聚合视图：网关不可达时 reachable=false，仍返回槽位定义。 */

@@ -118,6 +118,8 @@ interface MockControl {
   environmentCalls?: number;
   /** 仅供 e2e 模拟环境检查以未知错误失败（验证不暴露原始 Error.message）。 */
   environmentFailure?: boolean;
+  /** 仅供 e2e 模拟预载 job 失败，返回该具体接口错误。 */
+  modelPreloadError?: string;
   /** 仅供 e2e 断言 SRT 导入轨入参。 */
   lastImportTrackInput?: ImportSubtitleTrackInput;
   /** 仅供 e2e 断言多文件导入（克隆）。 */
@@ -1857,15 +1859,26 @@ export const fixtureApi: YaoMuApi = {
   async preloadModelSlot(slot) {
     const item = modelGatewayState.slots.find((entry) => entry.slot === slot);
     if (!item) throw invalidRequest();
-    item.preload = "preloaded";
-    item.bundleCached = true;
-    item.weightsCached = true;
+    const failure = mockControl()?.modelPreloadError;
+    if (typeof failure === "string" && failure.length > 0) {
+      item.preload = "absent";
+      item.jobState = "failed";
+      item.jobError = failure;
+    } else {
+      item.preload = "preloaded";
+      item.bundleCached = true;
+      item.weightsCached = true;
+      item.jobState = "done";
+      item.jobError = undefined;
+    }
     return clone(item);
   },
   async unloadModelSlot(slot) {
     const item = modelGatewayState.slots.find((entry) => entry.slot === slot);
     if (!item) throw invalidRequest();
     item.resident = "stopped";
+    item.jobState = undefined;
+    item.jobError = undefined;
     return clone(item);
   },
 

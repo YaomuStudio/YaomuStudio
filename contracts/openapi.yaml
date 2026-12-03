@@ -2437,6 +2437,15 @@ components:
           type: array
           items:
             type: string
+        jobId:
+          type: string
+          description: 最近一次预载 job id
+        jobState:
+          type: string
+          description: job 状态（running/done/failed）
+        jobError:
+          type: string
+          description: job 失败时 flashserver 返回的具体接口错误
 
     ModelGatewaySlotRequest:
       type: object

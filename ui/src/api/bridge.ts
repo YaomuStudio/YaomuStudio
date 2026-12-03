@@ -842,6 +842,9 @@ function mapModelSlotView(value: unknown): ModelSlotView {
     capabilities: asArray(raw.capabilities)
       .map((item) => str(item))
       .filter((item) => item.length > 0),
+    jobId: optStr(raw.jobId),
+    jobState: optStr(raw.jobState),
+    jobError: optStr(raw.jobError),
   };
 }
 
