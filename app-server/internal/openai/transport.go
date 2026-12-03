@@ -243,13 +243,12 @@ func (c *Client) speechBody(adapter modeladapter.Adapter, values map[string]stri
 			}
 		}
 		setIf("input", s.Input)
-		setIf("voice", s.Voice)
+		setIf("reference_audio", s.ReferenceAudio)
 		setIf("reference_text", s.ReferenceText)
-		setIf("instruct", s.Instruct)
 		setIf("language", s.Language)
 		setIf("response_format", s.ResponseFormat)
 		setIf("speed", s.Speed)
-		setIf("quality_mode", s.QualityMode)
+		setIf("instructions", s.Instructions)
 	}
 	mergeParameters(payload, adapter.Request.Parameters, values)
 	mergeExtra(payload, adapter.Request.Extra, values)

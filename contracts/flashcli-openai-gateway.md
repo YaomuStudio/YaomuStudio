@@ -49,7 +49,7 @@ YaomuStudio ── HTTP(127.0.0.1) ──> flashserver :8790 ──> 模型 serv
 | `POST /v1/completions` | 文本补全 |
 | `POST /v1/responses`（+ 子路由） | Responses API |
 | `POST /v1/embeddings`、`POST /v1/moderations` | 向量/审核 |
-| `POST /v1/audio/transcriptions` | ASR；`verbose_json` 含词级 `words`（`{"word","start","end"}`，秒） |
+| `POST /v1/audio/transcriptions` | ASR；`verbose_json` 含 `segments`（`{"start","end","text"}`，秒）与 `text` |
 | `POST /v1/audio/translations` | 音频翻译 |
 | `POST /v1/audio/speech` | TTS/语音合成；`response_format` = mp3/opus/aac/flac/wav/pcm，返回原始音频字节 + 媒体类型 |
 | `POST /v1/images/*` | 图像生成/编辑/变体 |

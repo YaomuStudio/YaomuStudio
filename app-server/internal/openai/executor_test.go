@@ -28,7 +28,7 @@ func asrRegistry() *modeladapter.Registry {
 					Audio:      &modeladapter.AudioRule{Format: "wav", SampleRate: 16000, Language: "{{language}}"},
 					Parameters: map[string]any{"response_format": "verbose_json"},
 				},
-				Response: modeladapter.ResponseRule{Type: "json", Fields: map[string]string{"text": "text", "words": "words"}},
+				Response: modeladapter.ResponseRule{Type: "json", Fields: map[string]string{"text": "text", "segments": "segments"}},
 				Limits:   modeladapter.Limits{ContextWindow: 1, MaxConcurrent: 1, TimeoutMs: 120000},
 				Errors:   map[string]string{},
 			},
@@ -48,7 +48,7 @@ func TestExecutorWritesSRT(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseMultipartForm(1 << 20)
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"language":"en","text":"Hello world.","words":[{"word":"Hello","start":0.0,"end":0.4},{"word":"world","start":0.5,"end":0.9}]}`)
+		_, _ = io.WriteString(w, `{"language":"en","text":"Hello world.","segments":[{"start":0.0,"end":1.2,"text":"Hello world."}]}`)
 	}))
 	defer server.Close()
 
@@ -148,7 +148,7 @@ func TestRouterFallsBackForNonASR(t *testing.T) {
 func TestRouterRoutesASRToHTTP(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"text":"hi","words":[{"word":"hi","start":0.0,"end":0.2}]}`)
+		_, _ = io.WriteString(w, `{"text":"hi","segments":[{"start":0.0,"end":0.2,"text":"hi"}]}`)
 	}))
 	defer server.Close()
 
@@ -186,11 +186,10 @@ func voiceCloneAdapter() modeladapter.Adapter {
 		Request: modeladapter.RequestRule{
 			Speech: &modeladapter.SpeechRule{
 				Input:          "{{text}}",
-				Voice:          "{{voice_path}}",
+				ReferenceAudio: "{{voice_path}}",
 				ReferenceText:  "{{original_text}}",
 				Language:       "{{language}}",
 				ResponseFormat: "wav",
-				QualityMode:    "off",
 			},
 		},
 		Response: modeladapter.ResponseRule{Type: "audio", AudioEncoding: "binary"},

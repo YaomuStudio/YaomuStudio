@@ -170,7 +170,7 @@ func TestAudioSpeechReturnsBinary(t *testing.T) {
 		Request: modeladapter.RequestRule{
 			Speech: &modeladapter.SpeechRule{
 				Input:          "{{segment.text}}",
-				Voice:          "{{segment.voice_url}}",
+				ReferenceAudio: "{{segment.voice_url}}",
 				ResponseFormat: "wav",
 			},
 		},

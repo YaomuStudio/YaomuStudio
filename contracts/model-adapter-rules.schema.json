@@ -80,13 +80,12 @@
           "additionalProperties": false,
           "properties": {
             "input": { "type": "string", "maxLength": 100000 },
-            "voice": { "type": "string", "maxLength": 100000 },
+            "reference_audio": { "type": "string", "maxLength": 100000 },
             "reference_text": { "type": "string", "maxLength": 100000 },
-            "instruct": { "type": "string", "maxLength": 1000 },
             "language": { "type": "string", "maxLength": 64 },
             "response_format": { "type": "string", "maxLength": 32 },
             "speed": { "type": "string", "maxLength": 32 },
-            "quality_mode": { "type": "string", "maxLength": 32 }
+            "instructions": { "type": "string", "maxLength": 1000 }
           }
         },
         "images": {
