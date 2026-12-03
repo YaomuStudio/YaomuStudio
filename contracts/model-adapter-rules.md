@@ -67,13 +67,12 @@
 - `extra`：协议扩展字段（如 OCR 的 `ocr.format=json`）。
 - `speech`：TTS / 克隆配音类请求（`audio_speech`）：
   - `input`：要合成的文本
-  - `voice`：参考音色（音频文件 / URL / base64，具体语义待 FlashCLI 文档确认）
-  - `reference_text`：参考文本（校准字幕原文），用于克隆配音参考
-  - `instruct`：情感/方言指令
-  - `language`：语言
-  - `response_format`：返回音频格式
-  - `speed`：语速
-  - `quality_mode`：质量模式（如 `off` / `simple` / `best_of_n`）
+  - `reference_audio`：参考音频绝对路径（≤ 10 MiB；克隆类 TTS 必填）
+  - `reference_text`：参考音频转写文本（校准字幕原文）
+  - `language`：语言提示（如 `zh`/`en`/`auto`）
+  - `response_format`：返回音频格式（mp3/opus/aac/flac/wav/pcm）
+  - `speed`：语速（0.25–4.0）
+  - `instructions`：风格指令；无风格能力时忽略
 
 ## 5. 响应解析规则 `response`
 
@@ -88,8 +87,8 @@
 - `type`：text / json / audio。
 - `path`：从响应中取值的路径，支持 `a.b` 与数组下标 `a.0`。
 - `audio_encoding`：`type=audio` 时的返回方式，`base64` / `binary` / `path`。FlashCLI `/v1/audio/speech` 直接返回原始音频字节（带 `Content-Type`，由 `response_format` 决定 mp3/opus/aac/flac/wav/pcm），用 `binary`。
-- `fields`：json 类型响应按字段提取，如 ASR 的 `{"language":"language","text":"text","words":"words"}`。
-- ASR `words[]` 采用 OpenAI `verbose_json` 语义：`{"word","start","end"}`（秒）；语言为 ISO-639-1。
+- `fields`：json 类型响应按字段提取，如 ASR 的 `{"language":"language","text":"text","segments":"segments"}`。
+- ASR `segments[]` 采用 OpenAI `verbose_json` 语义：`{"start","end","text"}`（秒）；语言为 ISO-639-1。
 - `trim`：是否去除首尾空白。
 
 ## 6. 资源限制 `limits`

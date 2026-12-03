@@ -52,13 +52,12 @@ type RequestRule struct {
 // SpeechRule 描述 audio_speech（TTS / 克隆配音）请求构造。
 type SpeechRule struct {
 	Input          string `json:"input,omitempty"`
-	Voice          string `json:"voice,omitempty"`
+	ReferenceAudio string `json:"reference_audio,omitempty"`
 	ReferenceText  string `json:"reference_text,omitempty"`
-	Instruct       string `json:"instruct,omitempty"`
 	Language       string `json:"language,omitempty"`
 	ResponseFormat string `json:"response_format,omitempty"`
 	Speed          string `json:"speed,omitempty"`
-	QualityMode    string `json:"quality_mode,omitempty"`
+	Instructions   string `json:"instructions,omitempty"`
 }
 
 // AudioRule 描述音频类请求约束。

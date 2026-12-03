@@ -14,32 +14,28 @@ import (
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/modeladapter"
 )
 
-func verboseJSONBody(text string, words []any) string {
-	raw, _ := json.Marshal(map[string]any{"language": "en", "text": text, "words": words})
+func verboseJSONBody(text string, segments []any) string {
+	raw, _ := json.Marshal(map[string]any{"language": "en", "text": text, "segments": segments})
 	return string(raw)
 }
 
-func word(word string, start, end float64) map[string]any {
-	return map[string]any{"word": word, "start": start, "end": end}
+func segment(start, end float64, text string) map[string]any {
+	return map[string]any{"start": start, "end": end, "text": text}
 }
 
 func TestSRTFromTranscriptionBasic(t *testing.T) {
 	fields := map[string]any{
 		"text": "Hello world. This is a test.",
-		"words": []any{
-			word("Hello", 0.0, 0.4),
-			word("world", 0.5, 0.9),
-			word("This", 1.2, 1.4),
-			word("is", 1.5, 1.6),
-			word("a", 1.7, 1.8),
-			word("test", 1.9, 2.2),
+		"segments": []any{
+			segment(0.0, 1.2, "Hello world."),
+			segment(1.5, 2.5, "This is a test."),
 		},
 	}
 	srt, err := srtFromTranscription(fields)
 	if err != nil {
 		t.Fatalf("srtFromTranscription: %v", err)
 	}
-	if !strings.Contains(srt, "00:00:00,000 --> 00:00:00,900") {
+	if !strings.Contains(srt, "00:00:00,000 --> 00:00:01,200") {
 		t.Fatalf("first cue timing missing:\n%s", srt)
 	}
 	if !strings.Contains(srt, "Hello world.") {
@@ -50,30 +46,25 @@ func TestSRTFromTranscriptionBasic(t *testing.T) {
 	}
 }
 
-func TestSRTFromTranscriptionWordGapSplit(t *testing.T) {
+func TestSRTFromTranscriptionEmpty(t *testing.T) {
+	if _, err := srtFromTranscription(map[string]any{"text": "", "segments": []any{}}); err == nil {
+		t.Fatal("expected empty result error")
+	}
+}
+
+func TestSRTFromTranscriptionSkipsEmptyText(t *testing.T) {
 	fields := map[string]any{
-		"text": "one two three",
-		"words": []any{
-			word("one", 0.0, 0.2),
-			word("two", 3.0, 3.2),
-			word("three", 3.3, 3.5),
+		"segments": []any{
+			segment(0.0, 1.0, "   "),
+			segment(1.0, 2.0, "Real text"),
 		},
 	}
 	srt, err := srtFromTranscription(fields)
 	if err != nil {
 		t.Fatalf("srtFromTranscription: %v", err)
 	}
-	if !strings.Contains(srt, "1\n00:00:00,000 --> 00:00:00,200\none") {
-		t.Fatalf("first cue (isolated word) missing:\n%s", srt)
-	}
-	if !strings.Contains(srt, "2\n00:00:03,000 --> 00:00:03,500\ntwo three") {
-		t.Fatalf("second cue (grouped words) missing:\n%s", srt)
-	}
-}
-
-func TestSRTFromTranscriptionEmpty(t *testing.T) {
-	if _, err := srtFromTranscription(map[string]any{"text": "", "words": []any{}}); err == nil {
-		t.Fatal("expected empty result error")
+	if !strings.Contains(srt, "Real text") || strings.Contains(srt, "00:00:00,000 --> 00:00:01,000") {
+		t.Fatalf("unexpected srt:\n%s", srt)
 	}
 }
 
@@ -93,8 +84,7 @@ func TestTranscribeSRTEndToEnd(t *testing.T) {
 		language = r.FormValue("language")
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, verboseJSONBody("Hello world.", []any{
-			word("Hello", 0.0, 0.4),
-			word("world", 0.5, 0.9),
+			segment(0.0, 1.2, "Hello world."),
 		}))
 	}))
 	defer server.Close()
@@ -102,13 +92,13 @@ func TestTranscribeSRTEndToEnd(t *testing.T) {
 	adapter := modeladapter.Adapter{
 		ID:       "asr.qwen3",
 		Slot:     "asr",
-		ModelID:  "asr/qwen3_asr:1.0.2",
+		ModelID:  "aodianyun/qwen3-asr-1.7b",
 		Endpoint: "audio_transcription",
 		Request: modeladapter.RequestRule{
 			Audio:      &modeladapter.AudioRule{Format: "wav", SampleRate: 16000, Language: "{{language}}"},
 			Parameters: map[string]any{"response_format": "verbose_json"},
 		},
-		Response: modeladapter.ResponseRule{Type: "json", Fields: map[string]string{"text": "text", "words": "words"}},
+		Response: modeladapter.ResponseRule{Type: "json", Fields: map[string]string{"text": "text", "segments": "segments"}},
 	}
 	srt, err := New(server.URL, "").TranscribeSRT(context.Background(), adapter, audioPath, "en")
 	if err != nil {
