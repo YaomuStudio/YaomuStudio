@@ -131,9 +131,26 @@ systemMetrics.onSnapshot((snapshot) => {
   }
 });
 
+let diagnosticLogFile: string | null | undefined;
 function log(line: string): void {
   // 不输出实例令牌、完整环境变量或媒体/字幕正文。
-  console.log(`[yaomu] ${line}`);
+  const text = `[yaomu] ${line}`;
+  console.log(text);
+  // 打包态没有可见控制台；同时落一份诊断日志，便于真机排查启动失败。
+  if (diagnosticLogFile === undefined) {
+    try {
+      diagnosticLogFile = path.join(app.getPath("userData"), "yaomu-desktop.log");
+    } catch {
+      diagnosticLogFile = null;
+    }
+  }
+  if (diagnosticLogFile) {
+    try {
+      fs.appendFileSync(diagnosticLogFile, `${new Date().toISOString()} ${text}\n`);
+    } catch {
+      // 诊断日志写失败不阻断启动。
+    }
+  }
 }
 
 function describe(error: unknown): string {
@@ -432,21 +449,34 @@ function createRuntimeController(dataDir: string): RuntimeController {
   return new RuntimeController({
     prepare: async (signal) => {
       launch = resolveCoreLaunch();
-      // 新设备没有 yaomu 发行版时，先下载固定根文件系统并导入。
-      // 下载/导入失败不阻断 Core：编辑和诊断仍可启动。取消或无法确认
-      // 自有 wsl.exe 退出时必须中断，不能继续探测或启动 Core。
-      await ensureYaomuWslImage({
-        signal,
-        userDataDir: app.getPath("userData"),
-        log: (line) => log(line),
-      });
+      // 新架构下 flashcli 自带 flashserver_ubuntu WSL，旧 yaomu 镜像准备是冗余的；
+      // 它的失败不应阻断 Core 启动（否则整个 App「本地服务无法启动」）。
+      try {
+        await ensureYaomuWslImage({
+          signal,
+          userDataDir: app.getPath("userData"),
+          log: (line) => log(line),
+        });
+      } catch (error) {
+        if (signal?.aborted) throw error;
+        log(`[bootstrap] 旧 WSL 镜像准备失败（不阻断 Core）：${describe(error)}`);
+      }
       // 方案 2：再启动 yaomu 镜像（失败不阻断 APP_READY），模型执行仍用镜像内工具。
       // FFmpeg 就绪和元数据解析使用随包 ffmpeg/ffprobe，不为此启动 WSL。
       // 探测全部异步且有界；取消/无法确认清理时不得继续后续探测或启动 Core。
-      const wslPreparation: WslPreparation = await prepareWslEnvironment({
-        signal,
-        log: (line) => log(line),
-      });
+      let wslPreparation: WslPreparation = {
+        tools: { flashcli: null, mlstools: null, ffmpeg: null, ffprobe: null, python3: null },
+        runtimeReady: false,
+      };
+      try {
+        wslPreparation = await prepareWslEnvironment({
+          signal,
+          log: (line) => log(line),
+        });
+      } catch (error) {
+        if (signal?.aborted) throw error;
+        log(`[bootstrap] WSL 环境探测失败（不阻断 Core）：${describe(error)}`);
+      }
       // 打包态默认 Runner 只来自应用自有资源：先异步校验，再交给纯 argv 投影。
       // 资源损坏时保持 Runner 不可用，但 Core 仍可启动供编辑/诊断（architecture §3）。
       const coreDir = path.join(process.resourcesPath, "core");
