@@ -124,52 +124,52 @@
       ${EndIf}
 
       ${If} $LANGUAGE == 2052
-        ${NSD_CreateLabel} 0u 0u 280u 24u "项目和模型会留在这台电脑上，下次安装可以继续使用。"
+        ${NSD_CreateLabel} 0u 0u 290u 22u "项目和模型会保留，下次安装可继续使用。"
         Pop $0
-        ${NSD_CreateCheckbox} 0u 30u 280u 22u "删除个人数据和设置"
+        ${NSD_CreateCheckbox} 0u 28u 290u 18u "删除个人数据和设置"
         Pop $yaomuPersonalCheckbox
         ${NSD_OnClick} $yaomuPersonalCheckbox un.yaomuPersonalClick
-        ${NSD_CreateLabel} 0u 50u 280u 24u "项目、字幕与编辑记录、媒体副本、日志和界面设置；不包含模型和运行环境。"
+        ${NSD_CreateLabel} 0u 48u 290u 24u "删除项目、字幕、媒体副本、日志和界面设置。"
         Pop $0
         ${If} $yaomuModelsAvailable == "1"
           StrCpy $R0 "同时删除已下载模型（约 $yaomuModelsSize）"
         ${Else}
           StrCpy $R0 "同时删除已下载模型"
         ${EndIf}
-        ${NSD_CreateCheckbox} 0u 80u 280u 22u "$R0"
+        ${NSD_CreateCheckbox} 0u 78u 290u 18u "$R0"
         Pop $yaomuModelsCheckbox
         ${NSD_OnClick} $yaomuModelsCheckbox un.yaomuModelsClick
-        ${NSD_CreateLabel} 0u 100u 280u 36u "保留模型，下次安装就不用重新下载。删除后使用相关功能需要重新下载，首次使用会多等一会儿。运行环境会保留。"
+        ${NSD_CreateLabel} 0u 98u 290u 42u "保留模型，下次安装无需重新下载；删除后相关功能需重新下载。运行环境保留。"
         Pop $0
         ${If} $yaomuModelsAvailable != "1"
-          ${NSD_CreateLabel} 0u 136u 280u 20u "暂时无法确认哪些模型可以安全删除，本次会先保留。"
+          ${NSD_CreateLabel} 0u 144u 290u 16u "暂时无法确认可删除的模型，本次保留。"
           Pop $0
         ${EndIf}
-        ${NSD_CreateLabel} 0u 158u 280u 36u "程序目录里的导出文件会先备份到文档目录；备份会保留，需要时可自行清理。"
+        ${NSD_CreateLabel} 0u 166u 290u 24u "程序目录导出文件会先备份到文档目录。"
         Pop $0
       ${Else}
-        ${NSD_CreateLabel} 0u 0u 280u 24u "Projects and models stay on this computer so you can continue after reinstalling."
+        ${NSD_CreateLabel} 0u 0u 290u 22u "Projects and models stay on this computer for your next install."
         Pop $0
-        ${NSD_CreateCheckbox} 0u 30u 280u 22u "Delete personal data and settings"
+        ${NSD_CreateCheckbox} 0u 28u 290u 18u "Delete personal data and settings"
         Pop $yaomuPersonalCheckbox
         ${NSD_OnClick} $yaomuPersonalCheckbox un.yaomuPersonalClick
-        ${NSD_CreateLabel} 0u 50u 280u 24u "Projects, subtitles and edits, media copies, logs and UI settings; models and runtime are not included."
+        ${NSD_CreateLabel} 0u 48u 290u 24u "Projects, subtitles, media copies, logs and UI settings."
         Pop $0
         ${If} $yaomuModelsAvailable == "1"
           StrCpy $R0 "Also delete downloaded models (about $yaomuModelsSize)"
         ${Else}
           StrCpy $R0 "Also delete downloaded models"
         ${EndIf}
-        ${NSD_CreateCheckbox} 0u 80u 280u 22u "$R0"
+        ${NSD_CreateCheckbox} 0u 78u 290u 18u "$R0"
         Pop $yaomuModelsCheckbox
         ${NSD_OnClick} $yaomuModelsCheckbox un.yaomuModelsClick
-        ${NSD_CreateLabel} 0u 100u 280u 36u "Keeping models avoids downloading them again after reinstalling. If deleted, related features will download them again and take longer the first time. The runtime stays."
+        ${NSD_CreateLabel} 0u 98u 290u 42u "Keep models to skip re-downloading next time; deleting requires re-download. Runtime stays."
         Pop $0
         ${If} $yaomuModelsAvailable != "1"
-          ${NSD_CreateLabel} 0u 136u 280u 20u "The app cannot safely identify downloadable models right now; they will be kept."
+          ${NSD_CreateLabel} 0u 144u 290u 16u "Downloadable models can't be identified safely right now; they will be kept."
           Pop $0
         ${EndIf}
-        ${NSD_CreateLabel} 0u 158u 280u 36u "Exported files in the program directory are backed up to Documents first; the backup stays until you remove it."
+        ${NSD_CreateLabel} 0u 166u 290u 24u "Exported files in the app directory are backed up to Documents first."
         Pop $0
       ${EndIf}
 
