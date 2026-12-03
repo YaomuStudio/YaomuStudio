@@ -105,16 +105,27 @@ type CallResult struct {
 type CallError struct {
 	Code       domain.ErrorCode
 	MessageKey string
+	// Message 是网关返回的原始 message/detail（仅用于本地日志，不对外）。
+	Message    string
 	Retryable  bool
 	RetryAfter time.Duration
 	ActionIDs  []domain.ID
+	// transient 表示 flashserver 正在自动拉取/启动模型，可凭 Retry-After 重试。
+	transient bool
 }
 
 func (e *CallError) Error() string {
+	if e.Message != "" {
+		return fmt.Sprintf("%s: %s (%s)", e.Code, e.MessageKey, e.Message)
+	}
 	return fmt.Sprintf("%s: %s", e.Code, e.MessageKey)
 }
 
-// Invoke 按 adapter.Endpoint 分发并执行一次模型调用。
+// defaultRetryAfter 是缺失 Retry-After 时的兜底等待（flashserver 契约整数秒，不会为 0）。
+const defaultRetryAfter = 5 * time.Second
+
+// Invoke 按 adapter.Endpoint 分发并执行一次模型调用；对 503 model_preparing /
+// model_starting（自动拉取/启动）按 Retry-After 重试，直到 adapter 超时或 ctx 取消。
 func (c *Client) Invoke(ctx context.Context, adapter modeladapter.Adapter, in Input) (CallResult, error) {
 	spec, ok := endpointSpecs[adapter.Endpoint]
 	if !ok {
@@ -126,29 +137,60 @@ func (c *Client) Invoke(ctx context.Context, adapter modeladapter.Adapter, in In
 		q.Set("model", adapter.ModelID)
 		path = path + "?" + q.Encode()
 	}
+
+	var deadline time.Time
+	if adapter.Limits.TimeoutMs > 0 {
+		deadline = time.Now().Add(time.Duration(adapter.Limits.TimeoutMs) * time.Millisecond)
+	}
+	for {
+		req, err := c.buildRequest(ctx, adapter, spec, path, in)
+		if err != nil {
+			return CallResult{}, err
+		}
+		resp, err := c.http.Do(req)
+		if err != nil {
+			return CallResult{}, &CallError{Code: domain.ErrorCodeCapabilityUnverified, MessageKey: "error.capability_unverified", Message: err.Error(), Retryable: true}
+		}
+		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			result, err := parseResponse(adapter.Response, resp)
+			resp.Body.Close()
+			return result, err
+		}
+		callErr := mapError(adapter, resp)
+		resp.Body.Close()
+
+		if !callErr.transient || callErr.RetryAfter <= 0 {
+			return CallResult{}, callErr
+		}
+		if !deadline.IsZero() && time.Now().Add(callErr.RetryAfter).After(deadline) {
+			return CallResult{}, callErr
+		}
+		select {
+		case <-time.After(callErr.RetryAfter):
+		case <-ctx.Done():
+			return CallResult{}, callErr
+		}
+	}
+}
+
+// buildRequest 构造一次 HTTP 请求（重试时重新构造以重建 body）。
+func (c *Client) buildRequest(ctx context.Context, adapter modeladapter.Adapter, spec endpointSpec, path string, in Input) (*http.Request, error) {
 	body, contentType, err := c.buildBody(adapter, spec, in)
 	if err != nil {
-		return CallResult{}, err
+		return nil, err
 	}
 	req, err := http.NewRequestWithContext(ctx, spec.method, c.baseURL+path, body)
 	if err != nil {
-		return CallResult{}, err
+		return nil, err
 	}
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}
 	if c.token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.token)
+		req.Header.Set("X-Flashcli-Token", c.token)
 	}
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return CallResult{}, &CallError{Code: domain.ErrorCodeCapabilityUnverified, MessageKey: "error.capability_unverified", Retryable: true}
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-		return parseResponse(adapter.Response, resp)
-	}
-	return CallResult{}, mapError(adapter, resp)
+	return req, nil
 }
 
 // buildBody 依据端点和规则构造请求体。
@@ -391,9 +433,10 @@ func parseResponse(rule modeladapter.ResponseRule, resp *http.Response) (CallRes
 }
 
 // mapError 把错误响应映射到安全错误码。
-func mapError(adapter modeladapter.Adapter, resp *http.Response) error {
+func mapError(adapter modeladapter.Adapter, resp *http.Response) *CallError {
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
 	code := ""
+	message := ""
 	var envelope struct {
 		Error struct {
 			Code    string `json:"code"`
@@ -403,6 +446,7 @@ func mapError(adapter modeladapter.Adapter, resp *http.Response) error {
 	}
 	if err := json.Unmarshal(raw, &envelope); err == nil {
 		code = envelope.Error.Code
+		message = envelope.Error.Message
 	}
 	if code == "" {
 		var flat struct {
@@ -410,6 +454,15 @@ func mapError(adapter modeladapter.Adapter, resp *http.Response) error {
 		}
 		if err := json.Unmarshal(raw, &flat); err == nil {
 			code = flat.Code
+		}
+	}
+	if message == "" {
+		// TTS/部分 bundle 用 FastAPI 信封 {"detail":"..."}，无 code。
+		var detail struct {
+			Detail string `json:"detail"`
+		}
+		if err := json.Unmarshal(raw, &detail); err == nil {
+			message = detail.Detail
 		}
 	}
 	if code == "" {
@@ -425,8 +478,10 @@ func mapError(adapter modeladapter.Adapter, resp *http.Response) error {
 	return &CallError{
 		Code:       info.Code,
 		MessageKey: info.MessageKey,
+		Message:    message,
 		Retryable:  info.Retryable || info.RetryAfter > 0,
 		RetryAfter: info.RetryAfter,
+		transient:  code == "model_preparing" || code == "model_starting",
 	}
 }
 

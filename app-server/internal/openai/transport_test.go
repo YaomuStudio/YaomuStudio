@@ -396,3 +396,64 @@ func TestAudioTranscriptionArrayParamsUseBrackets(t *testing.T) {
 		t.Fatalf("Invoke: %v", err)
 	}
 }
+
+func TestInvokeRetriesTransientPreparing(t *testing.T) {
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if calls == 1 {
+			w.Header().Set("Retry-After", "1")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = io.WriteString(w, `{"error":{"code":"model_preparing","message":"preloading"}}`)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"text":"ok","segments":[{"start":0.0,"end":1.0,"text":"ok"}]}`)
+	}))
+	defer server.Close()
+
+	adapter := modeladapter.Adapter{
+		ID: "asr.qwen3", Slot: "asr", ModelID: "aodianyun/qwen3-asr-1.7b", Endpoint: "audio_transcription",
+		Request:  modeladapter.RequestRule{Audio: &modeladapter.AudioRule{Format: "wav", SampleRate: 16000}},
+		Response: modeladapter.ResponseRule{Type: "json", Fields: map[string]string{"text": "text", "segments": "segments"}},
+		Limits:   modeladapter.Limits{TimeoutMs: 5000},
+	}
+	dir := t.TempDir()
+	audioPath := filepath.Join(dir, "in.wav")
+	_ = os.WriteFile(audioPath, []byte("fake"), 0o600)
+
+	result, err := New(server.URL, "").Invoke(context.Background(), adapter, Input{Files: map[string]string{"file": audioPath}})
+	if err != nil {
+		t.Fatalf("Invoke: %v", err)
+	}
+	if result.Text != "" || result.Object["text"] != "ok" {
+		t.Fatalf("result = %+v", result)
+	}
+	if calls != 2 {
+		t.Fatalf("calls = %d, want 2 (retry)", calls)
+	}
+}
+
+func TestAuthHeaders(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer secret" {
+			t.Fatalf("Authorization = %q", r.Header.Get("Authorization"))
+		}
+		if r.Header.Get("X-Flashcli-Token") != "secret" {
+			t.Fatalf("X-Flashcli-Token = %q", r.Header.Get("X-Flashcli-Token"))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"ok"}}]}`)
+	}))
+	defer server.Close()
+
+	adapter := modeladapter.Adapter{
+		ID: "translate.default", Slot: "translate", ModelID: "Tencent-Hunyuan/Hy-MT2-7B", Endpoint: "chat",
+		Request:  modeladapter.RequestRule{UserTemplate: "{{texts}}"},
+		Response: modeladapter.ResponseRule{Type: "text", Path: "choices.0.message.content"},
+	}
+	_, err := New(server.URL, "secret").Invoke(context.Background(), adapter, Input{Values: map[string]string{"texts": "hi"}})
+	if err != nil {
+		t.Fatalf("Invoke: %v", err)
+	}
+}
