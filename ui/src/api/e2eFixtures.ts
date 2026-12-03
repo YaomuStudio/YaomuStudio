@@ -26,6 +26,7 @@ import type {
   LocalApiSettings,
   LocalApiStats,
   LocalApiToken,
+  ModelGatewayView,
   ModelSlotKey,
   PreflightIssue,
   Project,
@@ -998,6 +999,19 @@ const candidateKey = (segmentId: ID, language: string): string => `${segmentId}:
 const selectionStore = new Map<string, CandidateSelection>();
 const engineConfigs = new Map<ModelSlotKey, EngineConfig>();
 
+/** 模型网关夹具：6 个 flashserver 槽位，默认 ASR 已就绪、其余未下载。 */
+const modelGatewayState: ModelGatewayView = {
+  reachable: true,
+  slots: [
+    { slot: "asr", modelId: "Qwen/Qwen3-ASR-1.7B-with-Qwen3-ForcedAligner-0.6B", ref: "xym/Qwen3-ASR-1.7B-with-Qwen3-ForcedAligner-0.6B:1.0.3", preload: "preloaded", resident: "ready", activeRequests: 0, bundleCached: true, weightsCached: true, capabilities: ["transcription", "word_timestamps"] },
+    { slot: "translate", modelId: "Tencent-Hunyuan/Hy-MT2-7B", preload: "absent", resident: "stopped", activeRequests: 0, bundleCached: false, weightsCached: false, capabilities: ["translation"] },
+    { slot: "voice-clone", modelId: "k2-fsa/OmniVoice", preload: "absent", resident: "stopped", activeRequests: 0, bundleCached: false, weightsCached: false, capabilities: ["speech", "high_sentiment_clone", "dialect"] },
+    { slot: "ocr", modelId: "baidu/PP-OCRv6", preload: "absent", resident: "stopped", activeRequests: 0, bundleCached: false, weightsCached: false, capabilities: ["ocr"] },
+    { slot: "subtitle-erase", modelId: "zibojia/minimax-remover", preload: "absent", resident: "stopped", activeRequests: 0, bundleCached: false, weightsCached: false, capabilities: ["video_erase"] },
+    { slot: "separation", modelId: "cpadyun/melband-roformer", preload: "absent", resident: "stopped", activeRequests: 0, bundleCached: false, weightsCached: false, capabilities: ["separation"] },
+  ],
+};
+
 function candidatesFor(segmentId: ID, language: string): AudioCandidate[] {
   return candidateStore.get(candidateKey(segmentId, language)) ?? [];
 }
@@ -1835,6 +1849,24 @@ export const fixtureApi: YaoMuApi = {
     }
     emit("engine.config_updated", { data: { slot, device_id: next.deviceId } });
     return clone(next);
+  },
+
+  async getModelGateway() {
+    return clone(modelGatewayState);
+  },
+  async preloadModelSlot(slot) {
+    const item = modelGatewayState.slots.find((entry) => entry.slot === slot);
+    if (!item) throw invalidRequest();
+    item.preload = "preloaded";
+    item.bundleCached = true;
+    item.weightsCached = true;
+    return clone(item);
+  },
+  async unloadModelSlot(slot) {
+    const item = modelGatewayState.slots.find((entry) => entry.slot === slot);
+    if (!item) throw invalidRequest();
+    item.resident = "stopped";
+    return clone(item);
   },
 
   async listProjects() {

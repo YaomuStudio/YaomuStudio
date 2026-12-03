@@ -105,6 +105,17 @@ function slotArg(args: Args, index: number, modelOnly = false): string {
   return encodeURIComponent(slotValue(args, index, modelOnly));
 }
 
+/**
+ * 模型网关槽位名：规则集包含 asr/translate/voice-clone/ocr/subtitle-erase/
+ * separation 等，不在固定 SLOTS 白名单内，但必须是小写连字符标识。
+ */
+function gatewaySlotValue(value: unknown): string {
+  if (typeof value !== "string" || !/^[a-z][a-z0-9-]{0,39}$/.test(value)) {
+    throw new InvalidArgumentError("slot 非法");
+  }
+  return value;
+}
+
 function objectArg(args: Args, index: number, field: string): Record<string, unknown> {
   const value = args[index];
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -162,6 +173,19 @@ const ROUTES: Record<string, ApiRoute> = {
     path: (args) => `/api/v1/engines/${slotArg(args, 0, true)}/config`,
     body: (args) => objectArg(args, 1, "engineConfig"),
     idempotent: true,
+  },
+
+  // 模型网关：槽位字符串由 Core 按 model-adapter-rules 校验，这里只做形状校验。
+  getModelGateway: { method: "GET", path: () => "/api/v1/model-gateway" },
+  preloadModelSlot: {
+    method: "POST",
+    path: () => "/api/v1/model-gateway/preload",
+    body: (args) => ({ slot: gatewaySlotValue(args[0]) }),
+  },
+  unloadModelSlot: {
+    method: "POST",
+    path: () => "/api/v1/model-gateway/unload",
+    body: (args) => ({ slot: gatewaySlotValue(args[0]), force: args[1] === true }),
   },
 
   listProjects: { method: "GET", path: () => "/api/v1/projects" },

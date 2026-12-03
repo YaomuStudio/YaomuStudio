@@ -33,7 +33,11 @@ import type {
   LocalApiStats,
   LocalApiToken,
   MediaMeta,
+  ModelGatewayView,
+  ModelPreloadState,
+  ModelResidentState,
   ModelSlotKey,
+  ModelSlotView,
   NodeStatus,
   ParamField,
   PipelineNodeKey,
@@ -824,6 +828,32 @@ function mapEngineConfig(value: unknown): EngineConfig {
   };
 }
 
+function mapModelSlotView(value: unknown): ModelSlotView {
+  const raw = asRecord(value);
+  return {
+    slot: str(raw.slot),
+    modelId: str(raw.modelId),
+    ref: optStr(raw.ref),
+    preload: str(raw.preload, "absent") as ModelPreloadState,
+    resident: str(raw.resident, "stopped") as ModelResidentState,
+    activeRequests: num(raw.activeRequests),
+    bundleCached: raw.bundleCached === true,
+    weightsCached: raw.weightsCached === true,
+    capabilities: asArray(raw.capabilities)
+      .map((item) => str(item))
+      .filter((item) => item.length > 0),
+  };
+}
+
+function mapModelGatewayView(value: unknown): ModelGatewayView {
+  const raw = asRecord(value);
+  return {
+    reachable: raw.reachable === true,
+    error: optStr(raw.error),
+    slots: asArray(raw.slots).map(mapModelSlotView),
+  };
+}
+
 function mapSnapshot(value: unknown): ProjectSnapshot {
   const raw = asRecord(value);
   return {
@@ -1238,6 +1268,15 @@ export function createBridgeApi(bridge: YaomuBridgeApi): YaoMuApi {
     },
     async setEngineConfig(slot, config) {
       return mapEngineConfig(await call(bridge.setEngineConfig(slot, engineConfigToWire(config))));
+    },
+    async getModelGateway() {
+      return mapModelGatewayView(await call(bridge.getModelGateway()));
+    },
+    async preloadModelSlot(slot) {
+      return mapModelSlotView(await call(bridge.preloadModelSlot(slot)));
+    },
+    async unloadModelSlot(slot, force) {
+      return mapModelSlotView(await call(bridge.unloadModelSlot(slot, force)));
     },
 
     async listProjects() {

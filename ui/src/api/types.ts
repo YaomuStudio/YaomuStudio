@@ -27,7 +27,9 @@ import type {
   LocalApiSettingsUpdate,
   LocalApiStats,
   LocalApiToken,
+  ModelGatewayView,
   ModelSlotKey,
+  ModelSlotView,
   PreflightResult,
   Project,
   ProjectSnapshot,
@@ -268,6 +270,11 @@ export interface YaoMuApi {
   revokeLocalApiToken(): Promise<void>;
   getEngineConfig(slot: ModelSlotKey): Promise<EngineConfig>;
   setEngineConfig(slot: ModelSlotKey, config: EngineConfigUpdate): Promise<EngineConfig>;
+
+  // 模型网关（本地 flashserver 预载/驻留状态与预载/卸载）
+  getModelGateway(): Promise<ModelGatewayView>;
+  preloadModelSlot(slot: string): Promise<ModelSlotView>;
+  unloadModelSlot(slot: string, force?: boolean): Promise<ModelSlotView>;
 
   // 项目
   listProjects(): Promise<ProjectSummary[]>;

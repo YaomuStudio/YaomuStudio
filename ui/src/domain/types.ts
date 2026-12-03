@@ -458,6 +458,30 @@ export type SlotState =
   | "FAILED"
   | "DEGRADED";
 
+export type ModelPreloadState = "absent" | "preloading" | "preloaded" | "unloading";
+
+export type ModelResidentState = "stopped" | "starting" | "ready" | "busy" | "stopping";
+
+/** flashserver 管理 API 的模型槽位视图（与 Core /api/v1/model-gateway 一致）。 */
+export interface ModelSlotView {
+  slot: string;
+  modelId: string;
+  ref?: string;
+  preload: ModelPreloadState;
+  resident: ModelResidentState;
+  activeRequests: number;
+  bundleCached: boolean;
+  weightsCached: boolean;
+  capabilities: string[];
+}
+
+/** 模型网关聚合视图：网关不可达时 reachable=false，仍返回槽位定义。 */
+export interface ModelGatewayView {
+  reachable: boolean;
+  error?: string;
+  slots: ModelSlotView[];
+}
+
 export interface ParamField {
   key: string;
   labelKey: string;

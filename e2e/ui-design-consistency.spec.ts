@@ -1,7 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import {
   createProject,
-  seedCapabilityFixtures,
   seedCapabilityStates,
   seedMockControl,
   seedOnboardedSettings,
@@ -33,10 +32,6 @@ function modelCard(page: Page, heading: string): Locator {
   return page
     .locator("article.slot")
     .filter({ has: page.getByRole("heading", { level: 3, name: heading }) });
-}
-
-function occurrenceCount(text: string, needle: string): number {
-  return text.split(needle).length - 1;
 }
 
 function seedThemeAndScale(page: Page, theme: string, uiScale: number): Promise<void> {
@@ -137,11 +132,8 @@ test("setup notice offers a keyboard-reachable models entry without installing",
   await expect(page).toHaveURL(/#\/settings\/models\?slots=ffmpeg$/);
   await expect(page.getByRole("heading", { level: 1, name: "Models & capabilities" })).toBeVisible();
 
-  // 显式上下文只突出相关槽位；纯导航不请求安装计划，也不出现下载进度。
-  const highlighted = page.locator("article.slot--needed");
-  await expect(highlighted).toHaveCount(1);
-  await expect(highlighted.getByRole("heading", { level: 3, name: "FFmpeg" })).toBeVisible();
-  await expect(highlighted).toContainText("Needed by the feature you came from.");
+  // 纯导航不请求安装计划，也不出现下载进度；新模型页只列 flashserver 六个槽位。
+  await expect(page.locator("article.slot")).toHaveCount(6);
   await expect(page.getByText("Download progress")).toHaveCount(0);
   expect(
     await page.evaluate(
@@ -150,34 +142,21 @@ test("setup notice offers a keyboard-reachable models entry without installing",
   ).toBeUndefined();
 });
 
-test("an unsupported model slot is shown as not configured without install actions", async ({
-  page,
-}) => {
+test("models page lists six gateway slots with preload and unload actions", async ({ page }) => {
   await seedOnboardedSettings(page);
-  await seedCapabilityStates(page, { asr: "UNSUPPORTED" });
   await page.goto("/#/settings/models");
-
-  const card = modelCard(page, "Speech recognition");
-  await expect(card.getByText("Not configured", { exact: true })).toBeVisible();
   await expect(
-    card.getByText("This capability is not provided in the current version."),
+    page.getByRole("heading", { level: 1, name: "Models & capabilities" }),
   ).toBeVisible();
-  await expect(card.getByRole("button", { name: "Download model" })).toHaveCount(0);
-});
+  await expect(page.locator("article.slot")).toHaveCount(6);
 
-test("a model without an admitted release keeps a disabled download action", async ({ page }) => {
-  await seedOnboardedSettings(page);
-  // mock 的 OCR 只有能力记录、没有准入引擎：等价于当前版本尚未提供下载。
-  await seedCapabilityStates(page, { ocr: "NEEDS_SETUP" });
-  await page.goto("/#/settings/models");
+  // 夹具：ASR 已下载且就绪 -> Unload；克隆未下载 -> Preload。
+  const asr = modelCard(page, "Speech recognition");
+  await expect(asr.getByText("Ready", { exact: true })).toBeVisible();
+  await expect(asr.getByRole("button", { name: "Unload" })).toBeVisible();
 
-  const card = modelCard(page, "Subtitle extraction");
-  const download = card.getByRole("button", { name: "Download model" });
-  await expect(download).toBeVisible();
-  await expect(download).toBeDisabled();
-  await expect(
-    card.getByText("No downloadable version is available for this model yet."),
-  ).toBeVisible();
+  const clone = modelCard(page, "Voice clone");
+  await expect(clone.getByRole("button", { name: "Preload" })).toBeVisible();
 });
 
 test("a ready entry shows no setup notice and no recovery action", async ({ page }) => {
@@ -195,42 +174,6 @@ test("an unverified slot remains hidden by the existing admission guard", async 
   await expect(page.getByRole("heading", { level: 1, name: "Workbench" })).toBeVisible();
   await expect(page).toHaveURL(/#\/$/);
   await expect(page.getByRole("button", { name: "View models and environment" })).toHaveCount(0);
-});
-
-test("models page shows known engine facts once and aggregates missing details", async ({ page }) => {
-  await seedOnboardedSettings(page);
-  await seedCapabilityFixtures(page, {
-    "voice-clone": { engineName: "", version: "", languages: [], engines: [] },
-  });
-  await page.goto("/#/settings/models");
-  await expect(page.getByRole("heading", { level: 1, name: "Models & capabilities" })).toBeVisible();
-
-  // 已知字段只显示一次，不再在标题与 meta 中重复。
-  const asr = modelCard(page, "Speech recognition");
-  await expect(asr.locator(".slot__engine")).toHaveCount(0);
-  const asrText = await asr.innerText();
-  expect(occurrenceCount(asrText, "flash-asr")).toBe(1);
-  expect(occurrenceCount(asrText, "v1.2.0")).toBe(1);
-  await expect(asr.getByText("Supported languages")).toHaveCount(0);
-  await expect(asr.getByText("Not reported")).toHaveCount(0);
-
-  // 未提供的字段聚合成一条说明，不出现假数字或逐字段占位。
-  const clone = modelCard(page, "Voice clone");
-  const cloneText = await clone.innerText();
-  expect(occurrenceCount(cloneText, "Some version or resource details are not available yet.")).toBe(1);
-  expect(occurrenceCount(cloneText, "Not reported")).toBe(0);
-  expect(occurrenceCount(cloneText, "Not declared by the bundle.")).toBe(0);
-  expect(occurrenceCount(cloneText, "This engine exposes no adjustable parameters.")).toBe(0);
-  expect(cloneText).not.toContain("—");
-  // 语音合成与语音克隆共包，不再单独出现。
-  await expect(modelCard(page, "Speech synthesis")).toHaveCount(0);
-  // 已知状态与既有动作保持。
-  await expect(clone.locator(".slot__head").getByText("Ready", { exact: true })).toBeVisible();
-  await expect(clone.getByRole("button", { name: "Delete package" })).toBeVisible();
-  await expect(clone.getByRole("button", { name: "Roll back" })).toBeVisible();
-
-  // 没有入口上下文时不标“推荐”槽位。
-  await expect(page.locator("article.slot--needed")).toHaveCount(0);
 });
 
 test("a long project name keeps card actions reachable without overlap", async ({ page }) => {
@@ -366,25 +309,6 @@ test("sidebar setup dot stays vertically centered across UI scale", async ({ pag
     const itemCenter = itemBox!.y + itemBox!.height / 2;
     expect(Math.abs(badgeCenter - itemCenter)).toBeLessThanOrEqual(1);
   }
-});
-
-test("keeps run-level configuration out of model capability cards", async ({ page }) => {
-  await seedOnboardedSettings(page);
-  await page.goto("/#/settings/models");
-  const erase = page.locator("article.slot").filter({ hasText: "Subtitle erase" });
-  await expect(erase).toBeVisible();
-  await expect(erase.getByText("Erase mode", { exact: false })).toHaveCount(0);
-  await expect(erase.getByText("Save parameters", { exact: false })).toHaveCount(0);
-});
-
-test("selects an installed local engine for a capability", async ({ page }) => {
-  await seedOnboardedSettings(page);
-  await page.goto("/#/settings/models");
-  const asr = modelCard(page, "Speech recognition");
-  await expect(asr.getByRole("radio")).toHaveCount(2);
-  await asr.getByRole("radio", { name: /Faster-Whisper large-v3/ }).check({ force: true });
-  await expect(asr.getByRole("radio", { name: /Faster-Whisper large-v3/ })).toBeChecked();
-  await expect(asr.locator(".engine-option.is-selected")).toContainText("Faster-Whisper large-v3");
 });
 
 test("recommended tool badges keep the refined pill treatment", async ({ page }) => {
