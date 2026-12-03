@@ -525,7 +525,7 @@ function createRuntimeController(dataDir: string): RuntimeController {
           log("[bootstrap] host FLASHCLI_BIN injected (separate/voice_clone → flashcli)");
         }
         if (hostRuntime.env.MLSTOOLS_BIN) {
-          log("[bootstrap] host MLSTOOLS_BIN injected (06 translate → mlstools)");
+          log("[bootstrap] host MLSTOOLS_BIN injected (06 translate + 08 mix → mlstools)");
         }
       } else if (process.platform !== "win32") {
         log(`[bootstrap] bundled host runtime not injected (${hostRuntime.reason})`);
@@ -555,10 +555,10 @@ function createRuntimeController(dataDir: string): RuntimeController {
           log("[bootstrap] wsl FLASHCLI_BIN missing — model slots rely on explicit environment");
         }
         if (argsRaw.includes("MLSTOOLS_BIN=")) {
-          log("[bootstrap] wsl MLSTOOLS_BIN injected (06 translate → mlstools)");
+          log("[bootstrap] wsl MLSTOOLS_BIN injected (06 translate + 08 mix → mlstools)");
         } else {
           log(
-            "[bootstrap] wsl MLSTOOLS_BIN missing — 06 translate will fail until mlstools is available",
+            "[bootstrap] wsl MLSTOOLS_BIN missing — 06 translate、08 mix will fail until mlstools is available",
           );
         }
       }

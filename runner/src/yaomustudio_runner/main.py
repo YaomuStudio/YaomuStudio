@@ -49,7 +49,6 @@ from .protocol import (
     validate_cancel_payload,
     validate_execute_payload,
 )
-from .mix import MixAdapter
 from .separate import SeparateAdapter
 from .translate import TranslateAdapter
 from .voice_clone import VoiceCloneAdapter
@@ -126,7 +125,6 @@ class RunnerService:
         voice_clone_adapter: VoiceCloneAdapter | None = None,
         translate_adapter: TranslateAdapter | None = None,
         asr_adapter: AsrAdapter | None = None,
-        mix_adapter: MixAdapter | None = None,
         media_tools_status: Mapping[str, Any] | None = None,
     ) -> None:
         self._out = out
@@ -136,7 +134,6 @@ class RunnerService:
         self._voice_clone = voice_clone_adapter or VoiceCloneAdapter()
         self._translate = translate_adapter or TranslateAdapter()
         self._asr = asr_adapter or AsrAdapter()
-        self._mix = mix_adapter or MixAdapter()
         self._ffmpeg_error: str | None = None
         if ffmpeg_adapter is None:
             try:
@@ -270,7 +267,6 @@ class RunnerService:
         adapters.append(self._voice_clone.describe())
         adapters.append(self._translate.describe())
         adapters.append(self._asr.describe())
-        adapters.append(self._mix.describe())
         return result_frame(
             frame.req_id,
             request_op="hello",
@@ -310,10 +306,6 @@ class RunnerService:
             params = frame.payload.get("params")
             data = self._asr.probe(params if isinstance(params, Mapping) else None)
             return result_frame(frame.req_id, request_op="probe", data={"probe": dict(data)})
-        if adapter_id == self._mix.adapter_id:
-            params = frame.payload.get("params")
-            data = self._mix.probe(params if isinstance(params, Mapping) else None)
-            return result_frame(frame.req_id, request_op="probe", data={"probe": dict(data)})
         # 运行时探针必须绑定已准入 runtime；当前 bundle 契约未定，统一门控。
         self._flashcli.probe(ProbeRequest())
         raise RuntimeError("门控适配器不应返回探针结果")
@@ -333,8 +325,6 @@ class RunnerService:
             return self._translate
         if adapter_id == self._asr.adapter_id:
             return self._asr
-        if adapter_id == self._mix.adapter_id:
-            return self._mix
         return None
 
     def _on_execute(self, frame: Frame) -> Frame | None:
