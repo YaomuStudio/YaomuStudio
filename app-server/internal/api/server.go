@@ -225,6 +225,11 @@ func (s *Server) routeTable() []routeEntry {
 		{http.MethodDelete, "/api/v1/capabilities/{slot}/installation", s.handleDeleteInstallation},
 		{http.MethodPost, "/api/v1/capabilities/{slot}/rollback", s.handleRollbackInstallation},
 
+		// model gateway (flashserver 预载/驻留状态与预载/卸载)
+		{http.MethodGet, "/api/v1/model-gateway", s.handleModelGateway},
+		{http.MethodPost, "/api/v1/model-gateway/preload", s.handleModelGatewayPreload},
+		{http.MethodPost, "/api/v1/model-gateway/unload", s.handleModelGatewayUnload},
+
 		// projects
 		{http.MethodGet, "/api/v1/projects", s.handleListProjects},
 		{http.MethodPost, "/api/v1/projects", s.handleCreateProject},

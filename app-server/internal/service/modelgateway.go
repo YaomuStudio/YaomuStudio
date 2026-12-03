@@ -1,0 +1,163 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"strings"
+
+	"github.com/YaomuStudio/YaomuStudio/app-server/internal/modelgateway"
+)
+
+// ErrModelGatewayUnavailable 表示本进程未接 flashserver 网关。
+var ErrModelGatewayUnavailable = errors.New("model gateway is not configured")
+
+// ErrModelSlotUnknown 表示请求的槽位不在规则集内。
+var ErrModelSlotUnknown = errors.New("unknown model slot")
+
+// ModelSlot 是模型页的固定槽位定义（来自 model-adapter-rules）。
+type ModelSlot struct {
+	Slot         string
+	ModelID      string
+	ModelRef     string
+	Aliases      []string
+	Capabilities []string
+}
+
+// ModelSlotView 是槽位与 flashserver 实时状态的合并视图。
+type ModelSlotView struct {
+	Slot           string   `json:"slot"`
+	ModelID        string   `json:"modelId"`
+	Ref            string   `json:"ref,omitempty"`
+	Preload        string   `json:"preload"`
+	Resident       string   `json:"resident"`
+	ActiveRequests int      `json:"activeRequests"`
+	BundleCached   bool     `json:"bundleCached"`
+	WeightsCached  bool     `json:"weightsCached"`
+	Capabilities   []string `json:"capabilities"`
+}
+
+// ModelGatewayView 是模型页聚合结果。
+type ModelGatewayView struct {
+	Reachable bool            `json:"reachable"`
+	Error     string          `json:"error,omitempty"`
+	Slots     []ModelSlotView `json:"slots"`
+}
+
+const (
+	preloadAbsent   = "absent"
+	residentStopped = "stopped"
+)
+
+// ModelGateway 合并固定槽位与 flashserver 的预载/驻留状态。
+// 网关不可达时不报错：返回槽位定义并置 Reachable=false，由 UI 提示未连接。
+func (s *Service) ModelGateway(ctx context.Context) ModelGatewayView {
+	view := ModelGatewayView{Slots: make([]ModelSlotView, 0, len(s.modelSlots))}
+	var models []modelgateway.Model
+	if s.modelGateway == nil {
+		view.Error = ErrModelGatewayUnavailable.Error()
+	} else if list, err := s.modelGateway.List(ctx); err != nil {
+		view.Error = err.Error()
+	} else {
+		view.Reachable = true
+		models = list.Models
+	}
+	for _, def := range s.modelSlots {
+		item := ModelSlotView{
+			Slot:         def.Slot,
+			ModelID:      def.ModelID,
+			Capabilities: def.Capabilities,
+			Preload:      preloadAbsent,
+			Resident:     residentStopped,
+		}
+		if m, ok := matchModel(def, models); ok {
+			item.Ref = m.Ref
+			item.Preload = m.Preload
+			item.Resident = m.Resident
+			item.ActiveRequests = m.ActiveRequests
+			item.BundleCached = m.BundleCached
+			item.WeightsCached = m.WeightsCached
+		}
+		view.Slots = append(view.Slots, item)
+	}
+	return view
+}
+
+// PreloadModelSlot 以槽位配置的 ref（回退 model_id）触发 flashserver 预载。
+func (s *Service) PreloadModelSlot(ctx context.Context, slot string) (ModelSlotView, error) {
+	def, ok := s.modelSlot(slot)
+	if !ok {
+		return ModelSlotView{}, ErrModelSlotUnknown
+	}
+	if s.modelGateway == nil {
+		return ModelSlotView{}, ErrModelGatewayUnavailable
+	}
+	ref := strings.TrimSpace(def.ModelRef)
+	if ref == "" {
+		ref = def.ModelID
+	}
+	if _, err := s.modelGateway.Preload(ctx, ref); err != nil {
+		return ModelSlotView{}, err
+	}
+	return findSlotView(s.ModelGateway(ctx), slot), nil
+}
+
+// UnloadModelSlot 先按 slug 解析出 flashserver 的实际 ref，再卸载。
+func (s *Service) UnloadModelSlot(ctx context.Context, slot string, force bool) (ModelSlotView, error) {
+	def, ok := s.modelSlot(slot)
+	if !ok {
+		return ModelSlotView{}, ErrModelSlotUnknown
+	}
+	if s.modelGateway == nil {
+		return ModelSlotView{}, ErrModelGatewayUnavailable
+	}
+	list, err := s.modelGateway.List(ctx)
+	if err != nil {
+		return ModelSlotView{}, err
+	}
+	m, ok := matchModel(def, list.Models)
+	if !ok {
+		return ModelSlotView{}, errors.New("model slot is not loaded")
+	}
+	if err := s.modelGateway.Unload(ctx, m.Ref, force); err != nil {
+		return ModelSlotView{}, err
+	}
+	return findSlotView(s.ModelGateway(ctx), slot), nil
+}
+
+func (s *Service) modelSlot(slot string) (ModelSlot, bool) {
+	for _, def := range s.modelSlots {
+		if def.Slot == slot {
+			return def, true
+		}
+	}
+	return ModelSlot{}, false
+}
+
+func findSlotView(view ModelGatewayView, slot string) ModelSlotView {
+	for _, item := range view.Slots {
+		if item.Slot == slot {
+			return item
+		}
+	}
+	return ModelSlotView{Slot: slot}
+}
+
+// matchModel 用 slug 归一化把槽位配置（ref/id/别名）与 flashserver 列表项
+// 对上，避免依赖 catalog id 与解析后 bundle ref 的 namespace 差异。
+func matchModel(def ModelSlot, models []modelgateway.Model) (modelgateway.Model, bool) {
+	candidates := make([]string, 0, 2+len(def.Aliases))
+	candidates = append(candidates, def.ModelRef, def.ModelID)
+	candidates = append(candidates, def.Aliases...)
+	for _, m := range models {
+		refSlug := modelgateway.Slug(m.Ref)
+		if refSlug == "" {
+			continue
+		}
+		for _, c := range candidates {
+			if c != "" && refSlug == modelgateway.Slug(c) {
+				return m, true
+			}
+		}
+	}
+	return modelgateway.Model{}, false
+}

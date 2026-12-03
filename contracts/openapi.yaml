@@ -214,6 +214,86 @@ paths:
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
 
+  /api/v1/model-gateway:
+    get:
+      operationId: getModelGateway
+      tags: [models]
+      summary: 模型网关状态
+      description: >-
+        返回固定槽位（asr/translate/voice-clone/ocr/subtitle-erase/separation）与本地
+        flashserver 的预载（absent/preloading/preloaded/unloading）和驻留
+        （stopped/starting/ready/busy/stopping）状态。网关不可达时 reachable=false，
+        仍返回槽位定义。
+      responses:
+        "200":
+          description: 模型网关状态
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelGatewayView"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+
+  /api/v1/model-gateway/preload:
+    post:
+      operationId: preloadModelSlot
+      tags: [models]
+      summary: 预载模型槽位
+      description: 以槽位配置的 ref（回退 model_id）触发 flashserver 预载。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ModelGatewaySlotRequest"
+      responses:
+        "200":
+          description: 更新后的槽位视图
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelSlotView"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+
+  /api/v1/model-gateway/unload:
+    post:
+      operationId: unloadModelSlot
+      tags: [models]
+      summary: 卸载模型槽位
+      description: 按 slug 解析 flashserver 实际 ref 后卸载；force=true 强制中断活跃请求。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ModelGatewaySlotRequest"
+      responses:
+        "200":
+          description: 更新后的槽位视图
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelSlotView"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+
   /api/v1/installations/plan:
     post:
       operationId: planInstallation
@@ -2314,6 +2394,59 @@ components:
           type: number
         default:
           description: 默认值，类型由 type 决定
+
+    ModelGatewayView:
+      type: object
+      required: [reachable, slots]
+      properties:
+        reachable:
+          type: boolean
+          description: 本地 flashserver 是否可达
+        error:
+          type: string
+          description: 不可达时的安全错误摘要
+        slots:
+          type: array
+          items:
+            $ref: "#/components/schemas/ModelSlotView"
+
+    ModelSlotView:
+      type: object
+      required: [slot, modelId, preload, resident, activeRequests, bundleCached, weightsCached, capabilities]
+      properties:
+        slot:
+          type: string
+        modelId:
+          type: string
+        ref:
+          type: string
+          description: flashserver 解析后的实际 bundle ref
+        preload:
+          type: string
+          enum: [absent, preloading, preloaded, unloading]
+        resident:
+          type: string
+          enum: [stopped, starting, ready, busy, stopping]
+        activeRequests:
+          type: integer
+        bundleCached:
+          type: boolean
+        weightsCached:
+          type: boolean
+        capabilities:
+          type: array
+          items:
+            type: string
+
+    ModelGatewaySlotRequest:
+      type: object
+      required: [slot]
+      properties:
+        slot:
+          type: string
+        force:
+          type: boolean
+          description: 卸载时强制中断活跃请求
 
     Capability:
       type: object

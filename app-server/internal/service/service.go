@@ -22,6 +22,7 @@ import (
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/domain"
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/events"
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/logging"
+	"github.com/YaomuStudio/YaomuStudio/app-server/internal/modelgateway"
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/store"
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/system"
 )
@@ -58,6 +59,12 @@ type Options struct {
 	Environment  EnvironmentProvider
 	Releases     ReleaseCatalog
 	Downloader   Downloader
+
+	// ModelGateway 是本地 flashserver 管理 API 客户端；nil 表示未接网关，
+	// 模型页只展示槽位定义（preload=absent）。
+	ModelGateway *modelgateway.Client
+	// ModelSlots 是模型页要展示的固定槽位（来自 model-adapter-rules）。
+	ModelSlots []ModelSlot
 
 	// PrepareModel 在已准入模型文件落位后预拉 FlashCLI 权重。
 	// nil 时使用 WSL 上已准入的 `flashcli pull <ref>`。测试可注入。
@@ -105,8 +112,10 @@ type Service struct {
 	now   func() time.Time
 	opts  Options
 
-	notifier Notifier
-	canceler TaskCanceler
+	notifier     Notifier
+	canceler     TaskCanceler
+	modelGateway *modelgateway.Client
+	modelSlots   []ModelSlot
 
 	installMu sync.Mutex
 	installs  map[domain.ID]context.CancelFunc
@@ -184,6 +193,8 @@ func New(opts Options) *Service {
 		installs:     make(map[domain.ID]context.CancelFunc),
 		installRoots: make(map[domain.ID]string),
 		verifyFiles:  verifyInstallationFiles,
+		modelGateway: opts.ModelGateway,
+		modelSlots:   opts.ModelSlots,
 	}
 	return s
 }
