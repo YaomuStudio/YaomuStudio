@@ -4,7 +4,7 @@
     {
       "id": "asr.qwen3",
       "slot": "asr",
-      "model_id": "aodianyun/qwen3-asr-1.7b",
+      "model_id": "Qwen/Qwen3-ASR-1.7B-with-Qwen3-ForcedAligner-0.6B",
       "capabilities": [
         "transcription",
         "word_timestamps"
@@ -44,11 +44,10 @@
         "server_error": "CAPABILITY_UNVERIFIED",
         "timeout": "WORKER_EXITED"
       },
-      "model_ref": "aodianyun/qwen3-asr-1.7b",
+      "model_ref": "Qwen/Qwen3-ASR-1.7B-with-Qwen3-ForcedAligner-0.6B",
       "model_aliases": [
-        "Qwen3-ASR-1.7B",
-        "qwen3-asr-1.7b",
-        "asr/qwen3_asr:1.0.2"
+        "Qwen3-ASR-1.7B-with-Qwen3-ForcedAligner-0.6B",
+        "Qwen3-ASR-1.7B"
       ]
     },
     {
