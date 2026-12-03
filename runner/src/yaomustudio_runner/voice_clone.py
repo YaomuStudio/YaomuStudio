@@ -42,6 +42,8 @@ LOGGER = logging.getLogger("yaomustudio_runner.voice_clone")
 
 # 已准入的克隆权重。脚本默认模型不是这个 ref，调用前必须用环境变量覆盖。
 _SCRIPT_MODEL = "tts/omnivoice_flashrt:1.0.3"
+# 走 flashserver 网关时用的模型 ID（去版本、namespace/model）。
+_SCRIPT_MODEL_OPENAI = "aodianyun/omnivoice"
 _SCRIPT_TIMEOUT_S = 3600.0
 _DEFAULT_VOICE_CLONE_SCRIPT = "/mnt/d/demo/voice-clone/voice-clone.py"
 _SCRIPT_LANGUAGE = {
@@ -549,7 +551,14 @@ class VoiceCloneAdapter:
         }
         child_env = os.environ.copy()
         child_env.update(env)
-        child_env["FLASHCLI_MODEL"] = _SCRIPT_MODEL
+        # flashserver 网关可用时，脚本直接连 /v1/audio/speech，不再自起 flashcli serve。
+        gateway = child_env.get("FLASHCLI_OPENAI_BASE_URL", "").strip()
+        if gateway:
+            child_env["TTS_OPENAI"] = "1"
+            child_env["TTS_URL"] = gateway.rstrip("/") + "/v1"
+            child_env["FLASHCLI_MODEL"] = _SCRIPT_MODEL_OPENAI
+        else:
+            child_env["FLASHCLI_MODEL"] = _SCRIPT_MODEL
         child_env.setdefault("TTS_TYPE", "omnivoice")
         flashcli = child_env.get("FLASHCLI_BIN", "")
         if flashcli:

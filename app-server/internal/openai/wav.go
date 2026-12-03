@@ -1,0 +1,188 @@
+package openai
+
+import (
+	"context"
+	"encoding/binary"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+)
+
+// sliceReferenceWAV 按 [startMs, endMs] 从 PCM WAV 切出参考音频片段。
+// 语义对齐 runner/src/yaomustudio_runner/omnivoice_serve.py slice_reference_wav：
+// 只接受 WAV，时间窗按帧边界取整，输出同参数 WAV。
+func sliceReferenceWAV(src, dst string, startMs, endMs int64) error {
+	if startMs < 0 || endMs <= startMs {
+		return fmt.Errorf("openai: reference time window invalid")
+	}
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return fmt.Errorf("openai: read reference audio: %w", err)
+	}
+	channels, sampleRate, blockAlign, bitsPerSample, pcmStart, pcmEnd, err := parsePCMWAV(data)
+	if err != nil {
+		return err
+	}
+	byteRate := sampleRate * blockAlign
+	startByte := startMs * int64(byteRate) / 1000
+	endByte := endMs * int64(byteRate) / 1000
+	startByte -= startByte % int64(blockAlign)
+	endByte -= endByte % int64(blockAlign)
+	pcmLen := pcmEnd - pcmStart
+	startByte = clamp64(startByte, 0, pcmLen)
+	endByte = clamp64(endByte, startByte+int64(blockAlign), pcmLen)
+	if endByte <= startByte {
+		return fmt.Errorf("openai: reference audio slice empty")
+	}
+	slice := data[pcmStart+startByte : pcmStart+endByte]
+
+	// 重写同参数 WAV（RIFF + fmt + data）。
+	out := make([]byte, 0, 44+len(slice))
+	out = append(out, "RIFF"...)
+	out = binary.LittleEndian.AppendUint32(out, uint32(36+len(slice)))
+	out = append(out, "WAVE"...)
+	out = append(out, "fmt "...)
+	out = binary.LittleEndian.AppendUint32(out, 16)
+	out = binary.LittleEndian.AppendUint16(out, 1) // PCM
+	out = binary.LittleEndian.AppendUint16(out, uint16(channels))
+	out = binary.LittleEndian.AppendUint32(out, uint32(sampleRate))
+	out = binary.LittleEndian.AppendUint32(out, uint32(byteRate))
+	out = binary.LittleEndian.AppendUint16(out, uint16(blockAlign))
+	out = binary.LittleEndian.AppendUint16(out, uint16(bitsPerSample))
+	out = append(out, "data"...)
+	out = binary.LittleEndian.AppendUint32(out, uint32(len(slice)))
+	out = append(out, slice...)
+
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return fmt.Errorf("openai: create reference slice dir: %w", err)
+	}
+	if err := os.WriteFile(dst, out, 0o600); err != nil {
+		return fmt.Errorf("openai: write reference slice: %w", err)
+	}
+	return nil
+}
+
+// parsePCMWAV 解析 PCM WAV，返回 channels、sampleRate、blockAlign、bitsPerSample 与 data 区间。
+func parsePCMWAV(data []byte) (channels, sampleRate, blockAlign, bitsPerSample int, pcmStart, pcmEnd int64, err error) {
+	if len(data) < 12 || string(data[0:4]) != "RIFF" || string(data[8:12]) != "WAVE" {
+		return 0, 0, 0, 0, 0, 0, fmt.Errorf("openai: reference audio is not a WAV file")
+	}
+	offset := 12
+	var fmtFound bool
+	var bitsPerSampleU16 uint16
+	var byteRate uint32
+	var blockAlignU16 uint16
+	for offset+8 <= len(data) {
+		chunkID := string(data[offset : offset+4])
+		size := int(binary.LittleEndian.Uint32(data[offset+4 : offset+8]))
+		body := offset + 8
+		if body+size > len(data) {
+			return 0, 0, 0, 0, 0, 0, fmt.Errorf("openai: WAV chunk out of range")
+		}
+		switch chunkID {
+		case "fmt ":
+			if size < 16 {
+				return 0, 0, 0, 0, 0, 0, fmt.Errorf("openai: WAV fmt chunk too short")
+			}
+			audioFormat := binary.LittleEndian.Uint16(data[body : body+2])
+			if audioFormat != 1 {
+				return 0, 0, 0, 0, 0, 0, fmt.Errorf("openai: reference audio must be PCM WAV")
+			}
+			channels = int(binary.LittleEndian.Uint16(data[body+2 : body+4]))
+			sampleRate = int(binary.LittleEndian.Uint32(data[body+4 : body+8]))
+			byteRate = binary.LittleEndian.Uint32(data[body+8 : body+12])
+			blockAlignU16 = binary.LittleEndian.Uint16(data[body+12 : body+14])
+			bitsPerSampleU16 = binary.LittleEndian.Uint16(data[body+14 : body+16])
+			fmtFound = true
+		case "data":
+			pcmStart = int64(body)
+			pcmEnd = int64(body + size)
+		}
+		offset = body + size
+		if size%2 == 1 {
+			offset++
+		}
+	}
+	if !fmtFound || channels < 1 || sampleRate < 1 {
+		return 0, 0, 0, 0, 0, 0, fmt.Errorf("openai: WAV fmt missing or invalid")
+	}
+	blockAlign = int(blockAlignU16)
+	bitsPerSample = int(bitsPerSampleU16)
+	if blockAlign < 1 {
+		blockAlign = channels * bitsPerSample / 8
+	}
+	if blockAlign < 1 || byteRate == 0 || bitsPerSample < 1 {
+		return 0, 0, 0, 0, 0, 0, fmt.Errorf("openai: WAV block align invalid")
+	}
+	if pcmEnd <= pcmStart {
+		return 0, 0, 0, 0, 0, 0, fmt.Errorf("openai: WAV data chunk missing")
+	}
+	return channels, sampleRate, blockAlign, bitsPerSample, pcmStart, pcmEnd, nil
+}
+
+func clamp64(v, lo, hi int64) int64 {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
+}
+
+// sliceReferenceAudio 按 [startMs, endMs] 切出参考音频并落成 WAV。
+// WAV 走纯 Go 切片；其他格式用 ffmpeg 转成 PCM WAV 切片。
+func sliceReferenceAudio(ctx context.Context, src, dst string, startMs, endMs int64) error {
+	if isWAVFile(src) {
+		return sliceReferenceWAV(src, dst, startMs, endMs)
+	}
+	return ffmpegSlice(ctx, src, dst, startMs, endMs)
+}
+
+func isWAVFile(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	header := make([]byte, 12)
+	if _, err := f.Read(header); err != nil {
+		return false
+	}
+	return string(header[0:4]) == "RIFF" && string(header[8:12]) == "WAVE"
+}
+
+func ffmpegSlice(ctx context.Context, src, dst string, startMs, endMs int64) error {
+	binary := strings.TrimSpace(os.Getenv("FFMPEG_BIN"))
+	if binary == "" {
+		found, err := exec.LookPath("ffmpeg")
+		if err != nil || found == "" {
+			return fmt.Errorf("openai: ffmpeg unavailable for reference conversion")
+		}
+		binary = found
+	}
+	start := float64(startMs) / 1000.0
+	end := float64(endMs) / 1000.0
+	cmd := exec.CommandContext(ctx, binary,
+		"-y",
+		"-ss", strconv.FormatFloat(start, 'f', 3, 64),
+		"-to", strconv.FormatFloat(end, 'f', 3, 64),
+		"-i", src,
+		"-c:a", "pcm_s16le",
+		dst,
+	)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("openai: ffmpeg slice failed: %v", err)
+	} else if len(output) == 0 && !fileExists(dst) {
+		return fmt.Errorf("openai: ffmpeg slice produced no output")
+	}
+	return nil
+}
+
+func fileExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
+}

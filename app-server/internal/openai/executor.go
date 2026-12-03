@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/domain"
@@ -147,11 +148,29 @@ func (e *Executor) executeVoiceClone(ctx context.Context, req execadapter.Reques
 	if strings.TrimSpace(text) == "" {
 		return execadapter.Result{Error: &execadapter.ExecError{Code: string(domain.ErrorCodeInvalidRequest), Message: "voice clone text missing", Retryable: false}, Binding: binding, OutputDir: req.OutputDir}
 	}
+	voicePath, _ := req.Params["voice_path"].(string)
+	if strings.TrimSpace(voicePath) == "" {
+		return execadapter.Result{Error: &execadapter.ExecError{Code: string(domain.ErrorCodeInvalidRequest), Message: "voice clone reference audio missing", Retryable: false}, Binding: binding, OutputDir: req.OutputDir}
+	}
 	outName := voiceCloneOutputName
 	if name, _ := req.Params["out"].(string); strings.TrimSpace(name) != "" {
 		outName = filepath.Base(name)
 	}
+
+	// 按原文时间窗切出参考音频（对齐旧 Runner 的 slice_reference_wav）。
+	referenceAudio := voicePath
+	startMs, hasStart := int64Param(req.Params, "start_ms")
+	endMs, hasEnd := int64Param(req.Params, "end_ms")
+	if hasStart && hasEnd {
+		slicePath := filepath.Join(req.OutputDir, "ref-slice.wav")
+		if err := sliceReferenceAudio(ctx, voicePath, slicePath, startMs, endMs); err != nil {
+			return execadapter.Result{Error: &execadapter.ExecError{Code: string(domain.ErrorCodeInvalidRequest), Message: err.Error(), Retryable: false}, Binding: binding, OutputDir: req.OutputDir}
+		}
+		referenceAudio = slicePath
+	}
+
 	values := stringValues(req.Params)
+	values["voice_path"] = referenceAudio
 	if logf != nil {
 		logf("runner", "voice clone via flashcli gateway", 1)
 	}
@@ -169,6 +188,29 @@ func (e *Executor) executeVoiceClone(ctx context.Context, req execadapter.Reques
 		progress("voice_clone", 1, 1)
 	}
 	return execadapter.Result{Binding: binding, OutputDir: req.OutputDir, Outputs: []execadapter.Output{{RelPath: outName, SizeBytes: int64(len(result.Audio))}}}
+}
+
+// int64Param 读取 int64 参数（兼容 JSON 解码的 float64 / int / int64 / string）。
+func int64Param(params map[string]any, key string) (int64, bool) {
+	switch v := params[key].(type) {
+	case int64:
+		return v, true
+	case int:
+		return int64(v), true
+	case float64:
+		if v < 0 || v != float64(int64(v)) {
+			return 0, false
+		}
+		return int64(v), true
+	case string:
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			return 0, false
+		}
+		return n, true
+	default:
+		return 0, false
+	}
 }
 
 func (e *Executor) executeSeparate(ctx context.Context, req execadapter.Request, binding execadapter.Binding, progress execadapter.ProgressFunc, logf execadapter.LogFunc) execadapter.Result {
