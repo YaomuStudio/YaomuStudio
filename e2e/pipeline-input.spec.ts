@@ -7,6 +7,7 @@ import {
   seedMockControl,
   seedOnboardedSettings,
   seedRunParams,
+  toggleSwitch,
 } from "./support";
 
 test.beforeEach(async ({ page }) => {
@@ -103,7 +104,7 @@ test("keeps duration adjustment disabled and submits the timestamp choice", asyn
   await expect(adjust).toBeDisabled();
   await expect(validate).not.toBeChecked();
 
-  await validate.check({ force: true });
+  await toggleSwitch(page, "Validate subtitle timestamps");
   await page.getByRole("button", { name: "Start dubbing" }).click();
   await expect(
     page.getByRole("status").filter({ hasText: "Workflow created" }),

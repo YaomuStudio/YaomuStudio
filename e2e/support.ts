@@ -1332,3 +1332,19 @@ export async function readUpdateCalls(
     };
   });
 }
+
+/**
+ * 稳定切换 YmSwitch：强制点击隐藏 input 偶发「状态未改变」（flaky）。
+ * 改为点击可见轨道（label 内部），原生触发 input toggle + change。
+ */
+export async function toggleSwitch(page: Page, name: string): Promise<void> {
+  const checkbox = page.getByRole("checkbox", { name });
+  await checkbox.locator("xpath=following-sibling::span[1]").click();
+  await expect(checkbox).toBeChecked();
+}
+
+export async function untoggleSwitch(page: Page, name: string): Promise<void> {
+  const checkbox = page.getByRole("checkbox", { name });
+  await checkbox.locator("xpath=following-sibling::span[1]").click();
+  await expect(checkbox).not.toBeChecked();
+}

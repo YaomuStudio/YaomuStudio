@@ -5,6 +5,8 @@ import {
   SAMPLE_SRT,
   seedMockControl,
   seedOnboardedSettings,
+  toggleSwitch,
+  untoggleSwitch,
 } from "./support";
 
 interface RunInputProbe {
@@ -149,7 +151,7 @@ test("keeps duration adjustment off by default and separates frozen run options"
   await expect(adjust).toBeDisabled();
   await expect(validate).not.toBeChecked();
 
-  await validate.check({ force: true });
+  await toggleSwitch(page, "Validate subtitle timestamps");
   await page.getByRole("button", { name: "Create" }).click();
   await expect
     .poll(async () => (await probe<RunInputProbe>(page, "lastRunInput"))?.template)
@@ -164,7 +166,7 @@ test("keeps duration adjustment off by default and separates frozen run options"
   await expect(frozen.locator('[data-option="adjustDuration"]')).toContainText("Off");
 
   // 当前表单切换不替代已创建 Run 的冻结摘要。
-  await validate.uncheck({ force: true });
+  await untoggleSwitch(page, "Validate subtitle timestamps");
   await expect(frozen.locator('[data-option="validateTimestamps"]')).toContainText("On");
 });
 
