@@ -164,6 +164,36 @@ test("models page lists six gateway slots with preload and unload actions", asyn
   await expect(separation.getByText("Downloading…")).toHaveCount(0);
 });
 
+test("a downloaded slot hides a stale preload error", async ({ page }) => {
+  await seedOnboardedSettings(page);
+  await page.addInitScript(() => {
+    (window as Window & { __yaomuMock?: Record<string, unknown> }).__yaomuMock = {
+      modelGatewayOverride: {
+        reachable: true,
+        slots: [
+          {
+            slot: "asr",
+            modelId: "Qwen/Qwen3-ASR-1.7B-with-Qwen3-ForcedAligner-0.6B",
+            preload: "preloaded",
+            resident: "stopped",
+            activeRequests: 0,
+            bundleCached: true,
+            weightsCached: true,
+            capabilities: ["transcription"],
+            jobState: "failed",
+            jobError: "ELF inspector installation failed: apt-get update failed: exit status 100",
+          },
+        ],
+      },
+    };
+  });
+  await page.goto("/#/settings/models");
+  const asr = modelCard(page, "Speech recognition");
+  await expect(asr.getByText("Downloaded")).toBeVisible();
+  await expect(asr.getByText("Preload failed")).toHaveCount(0);
+  await expect(asr.getByRole("button", { name: "Unload" })).toBeVisible();
+});
+
 test("models page surfaces the specific preload job error and offers retry", async ({ page }) => {
   await seedOnboardedSettings(page);
   await page.addInitScript(() => {
