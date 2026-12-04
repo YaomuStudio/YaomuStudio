@@ -187,7 +187,10 @@ onBeforeUnmount(() => {
       <bdi>{{ errorText }}</bdi>
     </YmNotice>
     <YmNotice v-if="view && !view.reachable" tone="warning">
-      <bdi>{{ t("models.gateway.notReachable") }}</bdi>
+      <div class="env-block">
+        <bdi>{{ t("models.gateway.notReachable") }}</bdi>
+        <p v-if="view.error" class="muted mono"><bdi>{{ view.error }}</bdi></p>
+      </div>
     </YmNotice>
 
     <p v-if="loading && !view" class="muted">{{ t("common.loading") }}</p>
@@ -235,7 +238,7 @@ onBeforeUnmount(() => {
             v-else-if="slot.jobState === 'failed'"
             size="sm"
             :loading="busySlot === slot.slot"
-            :disabled="busySlot !== null && busySlot !== slot.slot"
+            :disabled="!view.reachable || (busySlot !== null && busySlot !== slot.slot)"
             @click="runSlot(slot.slot, 'preload')"
           >
             {{ t("common.retry") }}
@@ -245,7 +248,7 @@ onBeforeUnmount(() => {
             variant="secondary"
             size="sm"
             :loading="busySlot === slot.slot"
-            :disabled="busySlot !== null && busySlot !== slot.slot"
+            :disabled="!view.reachable || (busySlot !== null && busySlot !== slot.slot)"
             @click="runSlot(slot.slot, 'unload')"
           >
             {{ t("models.gateway.unload") }}
@@ -254,7 +257,7 @@ onBeforeUnmount(() => {
             v-else
             size="sm"
             :loading="busySlot === slot.slot"
-            :disabled="busySlot !== null && busySlot !== slot.slot"
+            :disabled="!view.reachable || (busySlot !== null && busySlot !== slot.slot)"
             @click="runSlot(slot.slot, 'preload')"
           >
             {{ t("models.gateway.preload") }}
