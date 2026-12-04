@@ -114,8 +114,13 @@ function syncPolling(): void {
     // 已拿到失败结果（错误已展示），停止强制轮询。
     forcedPollUntil = 0;
   }
+  // 引擎暂时未连接时也要持续重试，等 flashserver 起来后自动恢复，不用手动刷新。
+  const unreachable = view.value !== null && !view.value.reachable;
   const needPoll =
-    isTransient(view.value) || hasActiveJob(view.value) || Date.now() < forcedPollUntil;
+    unreachable ||
+    isTransient(view.value) ||
+    hasActiveJob(view.value) ||
+    Date.now() < forcedPollUntil;
   if (needPoll) {
     if (!pollTimer) pollTimer = setInterval(() => void load(true), 3000);
   } else if (pollTimer) {

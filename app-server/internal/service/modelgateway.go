@@ -194,13 +194,24 @@ func matchModel(def ModelSlot, models []modelgateway.Model) (modelgateway.Model,
 	candidates := make([]string, 0, 2+len(def.Aliases))
 	candidates = append(candidates, def.ModelRef, def.ModelID)
 	candidates = append(candidates, def.Aliases...)
-	for _, m := range models {
-		refSlug := modelgateway.Slug(m.Ref)
-		if refSlug == "" {
-			continue
+	want := make(map[string]struct{}, len(candidates))
+	for _, c := range candidates {
+		if slug := modelgateway.Slug(c); slug != "" {
+			want[slug] = struct{}{}
 		}
-		for _, c := range candidates {
-			if c != "" && refSlug == modelgateway.Slug(c) {
+	}
+	if len(want) == 0 {
+		return modelgateway.Model{}, false
+	}
+	for _, m := range models {
+		// ref 名可能被 flashserver 改写（omnivoice_flashrt / hymt2_7b_fp8），
+		// 再用上游 weights_repo（k2-fsa/OmniVoice、Tencent-Hunyuan/Hy-MT2-7B）兜底。
+		for _, key := range []string{m.Ref, m.WeightsRepo} {
+			slug := modelgateway.Slug(key)
+			if slug == "" {
+				continue
+			}
+			if _, ok := want[slug]; ok {
 				return m, true
 			}
 		}
