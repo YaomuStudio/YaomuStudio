@@ -125,6 +125,7 @@ const api = {
   preloadModelSlot: (slot: string) => invoke<unknown>("preloadModelSlot", slot),
   unloadModelSlot: (slot: string, force?: boolean) =>
     invoke<unknown>("unloadModelSlot", slot, force),
+  setModelSlot: (slot: string, modelId: string) => invoke<unknown>("setModelSlot", slot, modelId),
 
   // 项目
   listProjects: () => invoke<unknown>("listProjects"),

@@ -116,6 +116,18 @@ function gatewaySlotValue(value: unknown): string {
   return value;
 }
 
+/** 模型 ID 允许 `namespace/model` 形式；空串表示恢复默认。 */
+function modelIdValue(value: unknown): string {
+  if (typeof value !== "string") {
+    throw new InvalidArgumentError("modelId 必须是字符串");
+  }
+  const trimmed = value.trim();
+  if (trimmed.length > 200 || /[\u0000-\u001f\u007f]/.test(trimmed)) {
+    throw new InvalidArgumentError("modelId 非法");
+  }
+  return trimmed;
+}
+
 function objectArg(args: Args, index: number, field: string): Record<string, unknown> {
   const value = args[index];
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -186,6 +198,11 @@ const ROUTES: Record<string, ApiRoute> = {
     method: "POST",
     path: () => "/api/v1/model-gateway/unload",
     body: (args) => ({ slot: gatewaySlotValue(args[0]), force: args[1] === true }),
+  },
+  setModelSlot: {
+    method: "PUT",
+    path: () => "/api/v1/model-gateway/model",
+    body: (args) => ({ slot: gatewaySlotValue(args[0]), modelId: modelIdValue(args[1]) }),
   },
 
   listProjects: { method: "GET", path: () => "/api/v1/projects" },

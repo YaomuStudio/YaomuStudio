@@ -842,6 +842,7 @@ function mapModelSlotView(value: unknown): ModelSlotView {
     capabilities: asArray(raw.capabilities)
       .map((item) => str(item))
       .filter((item) => item.length > 0),
+    modelOverride: optStr(raw.modelOverride),
     jobId: optStr(raw.jobId),
     jobState: optStr(raw.jobState),
     jobError: optStr(raw.jobError),
@@ -1280,6 +1281,9 @@ export function createBridgeApi(bridge: YaomuBridgeApi): YaoMuApi {
     },
     async unloadModelSlot(slot, force) {
       return mapModelSlotView(await call(bridge.unloadModelSlot(slot, force)));
+    },
+    async setModelSlot(slot, modelId) {
+      return mapModelSlotView(await call(bridge.setModelSlot(slot, modelId)));
     },
 
     async listProjects() {

@@ -49,11 +49,25 @@ func isHandled(adapterID string, params map[string]any) bool {
 type Executor struct {
 	client   *Client
 	registry *modeladapter.Registry
+	// modelResolver 返回槽位在应用内选中的模型（空表示用规则默认），执行时覆盖 model_id。
+	modelResolver func(slot string) string
+}
+
+// ExecutorOption 配置 Executor。
+type ExecutorOption func(*Executor)
+
+// WithModelResolver 注入「槽位 → 选中模型」解析器，用于应用内替换模型。
+func WithModelResolver(fn func(slot string) string) ExecutorOption {
+	return func(e *Executor) { e.modelResolver = fn }
 }
 
 // NewExecutor 构造 OpenAI HTTP 执行器。
-func NewExecutor(client *Client, registry *modeladapter.Registry) *Executor {
-	return &Executor{client: client, registry: registry}
+func NewExecutor(client *Client, registry *modeladapter.Registry, opts ...ExecutorOption) *Executor {
+	e := &Executor{client: client, registry: registry}
+	for _, opt := range opts {
+		opt(e)
+	}
+	return e
 }
 
 // Execute 按适配器分发到对应数据链路；返回的 Result 绑定必须与请求一致。
@@ -273,7 +287,14 @@ func (e *Executor) adapterForSlot(slot string) (modeladapter.Adapter, bool) {
 	if len(adapters) == 0 {
 		return modeladapter.Adapter{}, false
 	}
-	return adapters[0], true
+	adapter := adapters[0]
+	// 应用内替换模型：覆盖规则默认 model_id（同一 OpenAI 契约下直接换模型）。
+	if e.modelResolver != nil {
+		if model := strings.TrimSpace(e.modelResolver(slot)); model != "" {
+			adapter.ModelID = model
+		}
+	}
+	return adapter, true
 }
 
 func writeOutput(dir, name, content string) error {

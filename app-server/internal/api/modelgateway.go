@@ -57,3 +57,32 @@ func (s *Server) modelGatewayAction(w http.ResponseWriter, r *http.Request, fn f
 	}
 	writeJSON(w, http.StatusOK, view)
 }
+
+type modelGatewaySetModelRequest struct {
+	Slot    string `json:"slot"`
+	ModelID string `json:"modelId"`
+}
+
+// handleModelGatewaySetModel 应用内为某槽位选择模型（modelId 为空表示恢复默认）。
+func (s *Server) handleModelGatewaySetModel(w http.ResponseWriter, r *http.Request) {
+	if s.svc == nil {
+		s.writeError(w, r, domain.ErrCoreNotReady)
+		return
+	}
+	var req modelGatewaySetModelRequest
+	if _, err := decodeJSON(r, &req); err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	view, err := s.svc.SetSlotModel(r.Context(), req.Slot, req.ModelID)
+	if err != nil {
+		if errors.Is(err, service.ErrModelSlotUnknown) {
+			err = domain.ErrInvalidRequest
+		} else if errors.Is(err, service.ErrModelGatewayUnavailable) {
+			err = domain.ErrCoreNotReady
+		}
+		s.writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, view)
+}

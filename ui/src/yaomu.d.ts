@@ -165,6 +165,7 @@ interface YaomuBridgeApi {
   getModelGateway(): Promise<YaomuBridgeResult<unknown>>;
   preloadModelSlot(slot: string): Promise<YaomuBridgeResult<unknown>>;
   unloadModelSlot(slot: string, force?: boolean): Promise<YaomuBridgeResult<unknown>>;
+  setModelSlot(slot: string, modelId: string): Promise<YaomuBridgeResult<unknown>>;
 
   // 项目
   listProjects(): Promise<YaomuBridgeResult<unknown>>;

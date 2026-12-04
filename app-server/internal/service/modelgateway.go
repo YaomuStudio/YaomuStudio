@@ -34,6 +34,8 @@ type ModelSlotView struct {
 	BundleCached   bool     `json:"bundleCached"`
 	WeightsCached  bool     `json:"weightsCached"`
 	Capabilities   []string `json:"capabilities"`
+	// ModelOverride 是用户在应用内为该槽位选中的模型（空表示用规则默认 ModelID）。
+	ModelOverride string `json:"modelOverride,omitempty"`
 	// 最近一次预载 job 的状态与接口原始错误（失败时透传给界面）。
 	JobID    string `json:"jobId,omitempty"`
 	JobState string `json:"jobState,omitempty"`
@@ -66,14 +68,19 @@ func (s *Service) ModelGateway(ctx context.Context) ModelGatewayView {
 		models = list.Models
 	}
 	for _, def := range s.modelSlots {
+		modelID, ref := s.effectiveModel(def)
 		item := ModelSlotView{
-			Slot:         def.Slot,
-			ModelID:      def.ModelID,
-			Capabilities: def.Capabilities,
-			Preload:      preloadAbsent,
-			Resident:     residentStopped,
+			Slot:          def.Slot,
+			ModelID:       modelID,
+			ModelOverride: s.modelOverride(def.Slot),
+			Capabilities:  def.Capabilities,
+			Preload:       preloadAbsent,
+			Resident:      residentStopped,
 		}
-		if m, ok := matchModel(def, models); ok {
+		// 匹配以「槽位选中的有效模型」为准（覆盖优先），否则换了模型后状态对不上。
+		matchDef := ModelSlot{Slot: def.Slot, ModelID: modelID, ModelRef: ref,
+			Aliases: def.Aliases, Capabilities: def.Capabilities}
+		if m, ok := matchModel(matchDef, models); ok {
 			item.Ref = m.Ref
 			item.Preload = m.Preload
 			item.Resident = m.Resident
@@ -133,10 +140,7 @@ func (s *Service) PreloadModelSlot(ctx context.Context, slot string) (ModelSlotV
 	if s.modelGateway == nil {
 		return ModelSlotView{}, ErrModelGatewayUnavailable
 	}
-	ref := strings.TrimSpace(def.ModelRef)
-	if ref == "" {
-		ref = def.ModelID
-	}
+	_, ref := s.effectiveModel(def)
 	res, err := s.modelGateway.Preload(ctx, ref)
 	if err != nil {
 		return ModelSlotView{}, err
@@ -217,4 +221,37 @@ func matchModel(def ModelSlot, models []modelgateway.Model) (modelgateway.Model,
 		}
 	}
 	return modelgateway.Model{}, false
+}
+
+func (s *Service) modelOverride(slot string) string {
+	if s.modelOverrides == nil {
+		return ""
+	}
+	return s.modelOverrides.Get(slot)
+}
+
+// effectiveModel 返回槽位的有效模型：用户覆盖优先，否则规则默认（model_ref 回退 model_id）。
+func (s *Service) effectiveModel(def ModelSlot) (modelID, ref string) {
+	if override := s.modelOverride(def.Slot); override != "" {
+		return override, override
+	}
+	ref = strings.TrimSpace(def.ModelRef)
+	if ref == "" {
+		ref = def.ModelID
+	}
+	return def.ModelID, ref
+}
+
+// SetSlotModel 设置某槽位选中的模型；modelID 为空表示恢复默认（清除覆盖）。
+func (s *Service) SetSlotModel(ctx context.Context, slot, modelID string) (ModelSlotView, error) {
+	if _, ok := s.modelSlot(slot); !ok {
+		return ModelSlotView{}, ErrModelSlotUnknown
+	}
+	if s.modelOverrides == nil {
+		return ModelSlotView{}, ErrModelGatewayUnavailable
+	}
+	if _, err := s.modelOverrides.Set(slot, strings.TrimSpace(modelID)); err != nil {
+		return ModelSlotView{}, err
+	}
+	return findSlotView(s.ModelGateway(ctx), slot), nil
 }

@@ -219,6 +219,16 @@ test("a downloaded slot still shows the interface error", async ({ page }) => {
   await expect(asr.getByRole("button", { name: "Retry" })).toBeVisible();
 });
 
+test("models page replaces a slot model in-app", async ({ page }) => {
+  await seedOnboardedSettings(page);
+  await page.goto("/#/settings/models");
+  const translate = modelCard(page, "Subtitle translation");
+  await translate.getByRole("button", { name: "Change model" }).click();
+  await translate.locator("input").fill("Tencent-Hunyuan/Hy-MT2-7B");
+  await translate.getByRole("button", { name: "Save" }).click();
+  await expect(translate.getByText("Tencent-Hunyuan/Hy-MT2-7B")).toBeVisible();
+});
+
 test("models page surfaces the specific preload job error and offers retry", async ({ page }) => {
   await seedOnboardedSettings(page);
   await page.addInitScript(() => {
