@@ -55,9 +55,52 @@ function stripSubtitleSyntax(text: string): string {
     .replace(/<[^>]*>/g, " ");
 }
 
+/** 按 BOM / NUL 特征判定编码后解码；Windows 导出的 UTF-16 字幕不再被读成乱码。 */
+function decodeSubtitleBytes(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  const hasUtf16leBom = bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe;
+  const hasUtf16beBom = bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff;
+  if (hasUtf16leBom) {
+    return new TextDecoder("utf-16le").decode(buffer);
+  }
+  if (hasUtf16beBom) {
+    const swapped = new Uint8Array(buffer.slice(2));
+    for (let i = 0; i + 1 < swapped.length; i += 2) {
+      const t = swapped[i];
+      swapped[i] = swapped[i + 1];
+      swapped[i + 1] = t;
+    }
+    return new TextDecoder("utf-16le").decode(swapped);
+  }
+  if (bytes.length >= 4 && bytes.length % 2 === 0) {
+    let nul = 0;
+    let nulOdd = 0;
+    let nulEven = 0;
+    for (let i = 0; i < bytes.length; i += 1) {
+      if (bytes[i] !== 0) continue;
+      nul += 1;
+      if (i % 2 === 0) nulEven += 1;
+      else nulOdd += 1;
+    }
+    if (nul > bytes.length / 8) {
+      const littleEndian = nulOdd >= nulEven;
+      const units = new Uint8Array(buffer.slice());
+      if (!littleEndian) {
+        for (let i = 0; i + 1 < units.length; i += 2) {
+          const t = units[i];
+          units[i] = units[i + 1];
+          units[i + 1] = t;
+        }
+      }
+      return new TextDecoder("utf-16le").decode(units);
+    }
+  }
+  return new TextDecoder("utf-8").decode(buffer);
+}
+
 async function readSubtitleContent(file: File): Promise<string> {
   try {
-    return stripSubtitleSyntax(await file.text());
+    return stripSubtitleSyntax(decodeSubtitleBytes(await file.arrayBuffer()));
   } catch {
     return "";
   }

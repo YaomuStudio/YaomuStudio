@@ -213,7 +213,12 @@ function languageLabel(code: string): string {
   return language ? targetLanguageLabel(language, getLocale()) : code;
 }
 
-function translatedLanguageLabel(file: TranslatedFile): string {
+function translatedLanguageLabel(file: TranslatedFile, index: number): string {
+  const targets = targetLanguages.value;
+  // 文件数与目标数一一对应时，以用户选择的目标语言为准（内容识别可能误判脚本语种）。
+  if (targets.length === translatedSubtitles.value.length && targets[index]) {
+    return languageLabel(targets[index]);
+  }
   if (file.language) return languageLabel(file.language);
   return t("voiceClone.sub.translatedAuto");
 }
@@ -240,22 +245,29 @@ function resolveTranslatedLanguages(): { languages: string[]; error: string } {
       error: t("voiceClone.sub.languageCount", { targets: targets.length, files: files.length }),
     };
   }
-  const seen = new Set<string>();
-  const languages: string[] = [];
-  for (const file of files) {
-    const language = file.language ?? "";
-    if (!language) return { languages: [], error: t("voiceClone.sub.languageErr") };
-    if (language === sourceLanguage.value) {
-      return {
-        languages: [],
-        error: t("voiceClone.sub.languageSource", { language: languageLabel(language) }),
-      };
+  // 内容自动识别只在“命中已选目标语言”时采用；识别不可信（识别为空 / 被误判成
+  // 源语言 / 不在已选目标内）时，回退到用户显式选择的目标语言，避免误报
+  // 「不能使用原文语种」。同一目标语言被多份文件占用仍视为无法一一对应而报错。
+  const used = new Set<string>();
+  const languages: string[] = new Array(files.length).fill("");
+  const pending: number[] = [];
+  for (let i = 0; i < files.length; i += 1) {
+    const detected = files[i].language ?? "";
+    if (detected && targets.includes(detected)) {
+      if (used.has(detected)) {
+        return { languages: [], error: t("voiceClone.sub.languageErr") };
+      }
+      used.add(detected);
+      languages[i] = detected;
+    } else {
+      pending.push(i);
     }
-    if (!targets.includes(language) || seen.has(language)) {
-      return { languages: [], error: t("voiceClone.sub.languageErr") };
-    }
-    seen.add(language);
-    languages.push(language);
+  }
+  const remaining = targets.filter((code) => !used.has(code));
+  for (let r = 0; r < pending.length; r += 1) {
+    const code = remaining[r];
+    if (!code) return { languages: [], error: t("voiceClone.sub.languageErr") };
+    languages[pending[r]] = code;
   }
   return { languages, error: "" };
 }
@@ -668,7 +680,7 @@ onMounted(() => {
                     icon="subtitles"
                   >
                     <template #between>
-                      <YmBadge tone="info">{{ translatedLanguageLabel(file) }}</YmBadge>
+                      <YmBadge tone="info">{{ translatedLanguageLabel(file, index) }}</YmBadge>
                     </template>
                     <template #actions>
                       <YmIconButton
