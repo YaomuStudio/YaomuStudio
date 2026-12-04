@@ -164,7 +164,7 @@ test("models page lists six gateway slots with preload and unload actions", asyn
   await expect(separation.getByText("Downloading…")).toHaveCount(0);
 });
 
-test("a downloaded slot hides a stale preload error", async ({ page }) => {
+test("a downloaded slot still shows the interface error", async ({ page }) => {
   await seedOnboardedSettings(page);
   await page.addInitScript(() => {
     (window as Window & { __yaomuMock?: Record<string, unknown> }).__yaomuMock = {
@@ -190,8 +190,10 @@ test("a downloaded slot hides a stale preload error", async ({ page }) => {
   await page.goto("/#/settings/models");
   const asr = modelCard(page, "Speech recognition");
   await expect(asr.getByText("Downloaded")).toBeVisible();
-  await expect(asr.getByText("Preload failed")).toHaveCount(0);
-  await expect(asr.getByRole("button", { name: "Unload" })).toBeVisible();
+  // 已下载也可能有 job 失败：接口返回的错误照常显示，并提供重试。
+  await expect(asr.getByText("Preload failed")).toBeVisible();
+  await expect(asr.getByText("apt-get update failed", { exact: false })).toBeVisible();
+  await expect(asr.getByRole("button", { name: "Retry" })).toBeVisible();
 });
 
 test("models page surfaces the specific preload job error and offers retry", async ({ page }) => {
