@@ -4,6 +4,7 @@ import { useRoute } from "vue-router";
 import { t } from "@/i18n";
 import { fallbackErrorNotice, renderNotice } from "@/i18n/notice";
 import { api } from "@/api";
+import { useModelGatewayStore } from "@/stores/modelGateway";
 import type {
   ModelGatewayView,
   ModelResidentState,
@@ -14,6 +15,7 @@ import YmButton from "@/components/ui/YmButton.vue";
 import YmNotice from "@/components/ui/YmNotice.vue";
 
 const route = useRoute();
+const gateway = useModelGatewayStore();
 
 const view = ref<ModelGatewayView | null>(null);
 const loading = ref(false);
@@ -126,7 +128,7 @@ function syncPolling(): void {
 async function load(quiet = false): Promise<void> {
   if (!quiet) loading.value = true;
   try {
-    view.value = await api.getModelGateway();
+    view.value = await gateway.refresh();
     if (!quiet) errorText.value = "";
   } catch (err) {
     errorText.value = renderNotice(fallbackErrorNotice(err, "models.gateway.loadFailed"));
@@ -146,7 +148,7 @@ async function runSlot(slot: string, action: "preload" | "unload"): Promise<void
     } else {
       await api.unloadModelSlot(slot);
     }
-    view.value = await api.getModelGateway();
+    view.value = await gateway.refresh();
   } catch (err) {
     errorText.value = renderNotice(fallbackErrorNotice(err, "models.gateway.loadFailed"));
   } finally {

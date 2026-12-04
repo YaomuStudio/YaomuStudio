@@ -1,31 +1,27 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, onMounted, watch } from "vue";
+import { useRoute } from "vue-router";
 import { t } from "@/i18n";
-import { CAPABILITY_SLOTS, DISPLAY_MODEL_SLOTS } from "@/domain/capabilities";
-import type { Capability } from "@/domain/types";
-import { useCapabilitiesStore } from "@/stores/capabilities";
+import { useModelGatewayStore } from "@/stores/modelGateway";
 import YmIcon from "@/components/ui/YmIcon.vue";
 
 const props = defineProps<{ collapsed: boolean }>();
-const caps = useCapabilitiesStore();
+const route = useRoute();
+const gateway = useModelGatewayStore();
 
-const MODEL_SLOTS = DISPLAY_MODEL_SLOTS.map((key) =>
-  CAPABILITY_SLOTS.find((meta) => meta.key === key),
-).filter((meta): meta is (typeof CAPABILITY_SLOTS)[number] => meta !== undefined);
-
-/** 未准入/未验证的槽位不进入分母；缺失记录也不伪造“已发布”。 */
-function isPublished(cap: Capability | undefined): boolean {
-  return !!cap && cap.state !== "UNSUPPORTED" && cap.state !== "UNVERIFIED";
+// 与模型页共用同一份 flashserver 预载数据，避免两套口径。
+function sync(): void {
+  void gateway.refresh().catch(() => {
+    /* 侧边栏不展示错误，保留上一次结果 */
+  });
 }
+onMounted(sync);
+watch(() => route.fullPath, sync);
 
-const published = computed(() =>
-  MODEL_SLOTS.filter((meta) => isPublished(caps.slotState(meta.key))),
-);
-const ready = computed(
-  () => published.value.filter((meta) => caps.slotState(meta.key)?.state === "READY").length,
-);
-const total = computed(() => published.value.length);
-const loaded = computed(() => caps.slots.length > 0);
+const slots = computed(() => gateway.view.value?.slots ?? []);
+const ready = computed(() => slots.value.filter((slot) => slot.preload === "preloaded").length);
+const total = computed(() => slots.value.length);
+const loaded = computed(() => gateway.view.value !== null);
 
 const label = computed(() => {
   if (!loaded.value) return t("sidebar.models.loading");
