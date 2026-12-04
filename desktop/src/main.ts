@@ -153,6 +153,55 @@ function log(line: string): void {
   }
 }
 
+function readTailLines(file: string, maxLines: number, maxBytes = 256 * 1024): string {
+  try {
+    const stat = fs.statSync(file);
+    if (!stat.isFile() || stat.size === 0) return "";
+    const start = Math.max(0, stat.size - maxBytes);
+    const length = stat.size - start;
+    const buf = Buffer.alloc(length);
+    const fd = fs.openSync(file, "r");
+    try {
+      fs.readSync(fd, buf, 0, length, start);
+    } finally {
+      fs.closeSync(fd);
+    }
+    return buf.toString("utf8").split("\n").slice(-maxLines).join("\n");
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Ctrl/Cmd+Shift+L：把「桌面日志 + Core 日志」尾部合并成一份诊断文件，用系统编辑器打开。
+ * 分段标注来源，便于一眼判断问题出自桌面壳、Core 还是下游（flashserver）返回的错误码。
+ */
+function openDiagnosticsLog(): void {
+  const userData = app.getPath("userData");
+  const desktopLog = path.join(userData, "yaomu-desktop.log");
+  const coreLog = path.join(userData, "core-data", "logs", "core.log");
+  const out = path.join(app.getPath("temp"), "yaomu-diagnostics.txt");
+  const text = [
+    `YaomuStudio diagnostics — ${new Date().toISOString()}`,
+    `desktop: ${desktopLog}`,
+    `core:    ${coreLog}`,
+    "",
+    "===== Desktop log (tail 400) =====",
+    readTailLines(desktopLog, 400) || "(empty or not found)",
+    "",
+    "===== Core log (tail 400) =====",
+    readTailLines(coreLog, 400) || "(empty or not found)",
+    "",
+  ].join("\n");
+  try {
+    fs.writeFileSync(out, text, "utf8");
+    void shell.openPath(out);
+    log(`[diagnostics] opened ${out}`);
+  } catch (err) {
+    log(`[diagnostics] open failed: ${(err as Error).message}`);
+  }
+}
+
 function describe(error: unknown): string {
   if (error instanceof CoreBootstrapError) {
     return error.hint ? `${error.message}（${error.hint}）` : error.message;
@@ -736,6 +785,15 @@ function createWindow(): BrowserWindow {
     win.once("closed", () => nativeTheme.off("updated", syncOverlay));
   }
   const contents = win.webContents;
+  // 测试/排查快捷键：Ctrl（或 Cmd）+Shift+L 立即打开合并诊断日志（桌面 + Core 尾部）。
+  contents.on("before-input-event", (event, input) => {
+    if (input.type !== "keyDown") return;
+    const withModifier = input.control || input.meta;
+    if (withModifier && input.shift && (input.key === "L" || input.key === "l")) {
+      event.preventDefault();
+      openDiagnosticsLog();
+    }
+  });
   authorization.registerWindow(contents, allowedBase);
   contents.on("did-start-navigation", (details) => {
     if (!details.isMainFrame || details.isSameDocument) return;
