@@ -94,9 +94,8 @@ PY
 }
 
 sums_cache="$cache_dir/sha256sums.txt"
-if [ ! -f "$sums_cache" ]; then
-  curl -fL --retry 3 --connect-timeout 20 "$sums_url" -o "$sums_cache"
-fi
+# 每次构建都重新拉最新 sha256sums.txt（很小）；否则旧缓存会让「最新版」停在缓存那次。
+curl -fL --retry 3 --connect-timeout 20 "$sums_url" -o "$sums_cache"
 expected=$(awk -v name="$asset" '$2 == name { print $1 }' "$sums_cache")
 if [ -z "$expected" ]; then
   echo "[flashserver] sha256sums.txt 未包含 $asset" >&2
@@ -104,7 +103,11 @@ if [ -z "$expected" ]; then
 fi
 
 bin_cache="$cache_dir/$asset"
-if [ ! -f "$bin_cache" ]; then
+need_download=1
+if [ -f "$bin_cache" ] && [ "$(hash_file "$bin_cache")" = "$expected" ]; then
+  need_download=0
+fi
+if [ "$need_download" = "1" ]; then
   echo "[flashserver] download $url"
   curl -fL --retry 3 --connect-timeout 20 "$url" -o "$bin_cache"
 fi
