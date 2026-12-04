@@ -4,7 +4,7 @@ const messages: AreaMessages = {
   en: {
     "models.title": "Models & capabilities",
     "models.desc":
-      "Six model capabilities, plus OCR and FFmpeg. Engines, parameters, and model packages are managed by the app.",
+      "Six model capabilities. Preload downloads a model and keeps it ready locally; unload frees its space.",
     "models.modelSlots": "Models",
     "models.engine": "Engine",
     "models.auxiliary": "Auxiliary dependencies",
@@ -122,7 +122,7 @@ const messages: AreaMessages = {
   zhCN: {
     "models.title": "模型与能力",
     "models.desc":
-      "六类模型能力，加上 OCR 与 FFmpeg 辅助组件。模型引擎、参数和模型包都由应用统一管理。",
+      "六类模型能力。预载会把模型下载并常驻本地；卸载用于释放空间。",
     "models.modelSlots": "模型",
     "models.engine": "引擎",
     "models.auxiliary": "辅助依赖",
