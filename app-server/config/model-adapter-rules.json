@@ -191,7 +191,7 @@
     {
       "id": "translate.default",
       "slot": "translate",
-      "model_id": "Tencent-Hunyuan/Hy-MT2-7B",
+      "model_id": "Tencent-Hunyuan/Hy-MT2-1.8B",
       "capabilities": [
         "translation",
         "dubbing_script"

@@ -1008,7 +1008,7 @@ const modelGatewayState: ModelGatewayView = {
   reachable: true,
   slots: [
     { slot: "asr", modelId: "Qwen/Qwen3-ASR-1.7B-with-Qwen3-ForcedAligner-0.6B", ref: "xym/Qwen3-ASR-1.7B-with-Qwen3-ForcedAligner-0.6B:1.0.3", preload: "preloaded", resident: "ready", activeRequests: 0, bundleCached: true, weightsCached: true, capabilities: ["transcription", "word_timestamps"] },
-    { slot: "translate", modelId: "Tencent-Hunyuan/Hy-MT2-7B", preload: "absent", resident: "stopped", activeRequests: 0, bundleCached: false, weightsCached: false, capabilities: ["translation"] },
+    { slot: "translate", modelId: "Tencent-Hunyuan/Hy-MT2-1.8B", preload: "absent", resident: "stopped", activeRequests: 0, bundleCached: false, weightsCached: false, capabilities: ["translation"] },
     { slot: "voice-clone", modelId: "k2-fsa/OmniVoice", preload: "absent", resident: "stopped", activeRequests: 0, bundleCached: false, weightsCached: false, capabilities: ["speech", "high_sentiment_clone", "dialect"] },
     { slot: "ocr", modelId: "baidu/PP-OCRv6", preload: "absent", resident: "stopped", activeRequests: 0, bundleCached: false, weightsCached: false, capabilities: ["ocr"] },
     { slot: "subtitle-erase", modelId: "zibojia/minimax-remover", preload: "absent", resident: "stopped", activeRequests: 0, bundleCached: false, weightsCached: false, capabilities: ["video_erase"] },
