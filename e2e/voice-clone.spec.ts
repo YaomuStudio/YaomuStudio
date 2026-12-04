@@ -234,3 +234,27 @@ test("does not offer the source language as a dubbing target", async ({ page }) 
   await expect(page.getByRole("option", { name: "简体中文", exact: true })).toBeVisible();
   await page.getByTestId("language-picker-trigger").click();
 });
+
+test("detects a UTF-16 encoded subtitle as Chinese", async ({ page }) => {
+  await page.goto("/#/voice-clone");
+  const srt = "1\r\n00:00:00,000 --> 00:00:01,000\r\n你好，世界\r\n";
+  const buffer = Buffer.from("\uFEFF" + srt, "utf16le");
+  await page
+    .locator('input[accept=".srt"]:not([multiple])')
+    .setInputFiles({ name: "cn-utf16.srt", mimeType: "application/x-subrip", buffer });
+  await expect(page.locator(".detected-language")).toContainText("简体中文");
+});
+
+test("uses selected target even if the translated file is detected as the source language", async ({ page }) => {
+  await page.goto("/#/voice-clone");
+  await expect(page.getByRole("heading", { level: 1, name: "High-emotion clone dubbing" })).toBeVisible();
+  await page.locator('input[accept^=".mp3"]').setInputFiles(SAMPLE_AUDIO);
+  await page.locator('input[accept=".srt"]:not([multiple])').setInputFiles(SAMPLE_SRT);
+  await chooseTargets(page, ["简体中文"]);
+  // 译文文件内容其实是英文（会被识别成源语言），但用户已选目标语言，应照所选继续。
+  await page.locator('input[accept=".srt"][multiple]').setInputFiles(SAMPLE_SRT);
+  await createRun(page);
+  await expect(page.getByText(/不能使用原文语种|source language/i)).toHaveCount(0);
+  const input = await probe<RunInputProbe>(page, "lastRunInput");
+  expect(input?.targetLanguages).toEqual(["zh-CN"]);
+});
