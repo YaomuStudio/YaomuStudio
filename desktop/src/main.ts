@@ -252,7 +252,9 @@ function openLogWindow(): void {
 }
 
 function logWindowHtml(): string {
-  return `<!doctype html><html><head><meta charset="utf-8"><title>Logs</title>
+  // String.raw：页面脚本里的 \n、\.、\[ 等转义必须原样保留，否则普通模板会把 \n
+  // 变成真实换行、让 <script> 语法错误，导致窗口空白、__setLog 未定义。
+  return String.raw`<!doctype html><html><head><meta charset="utf-8"><title>Logs</title>
 <style>
   :root{color-scheme:dark}
   html,body{margin:0;height:100%;background:#0f1115}
