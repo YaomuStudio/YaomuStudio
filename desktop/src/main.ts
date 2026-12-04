@@ -173,15 +173,14 @@ function readTailLines(file: string, maxLines: number, maxBytes = 256 * 1024): s
 }
 
 /**
- * Ctrl/Cmd+Shift+L：把「桌面日志 + Core 日志」尾部合并成一份诊断文件，用系统编辑器打开。
- * 分段标注来源，便于一眼判断问题出自桌面壳、Core 还是下游（flashserver）返回的错误码。
+ * 合并「桌面日志 + Core 日志」尾部，分段标注来源，便于一眼判断问题出自桌面壳、
+ * Core 还是下游（flashserver）返回的错误码。
  */
-function openDiagnosticsLog(): void {
+function combinedDiagnosticsText(): string {
   const userData = app.getPath("userData");
   const desktopLog = path.join(userData, "yaomu-desktop.log");
   const coreLog = path.join(userData, "core-data", "logs", "core.log");
-  const out = path.join(app.getPath("temp"), "yaomu-diagnostics.txt");
-  const text = [
+  return [
     `YaomuStudio diagnostics — ${new Date().toISOString()}`,
     `desktop: ${desktopLog}`,
     `core:    ${coreLog}`,
@@ -193,13 +192,84 @@ function openDiagnosticsLog(): void {
     readTailLines(coreLog, 400) || "(empty or not found)",
     "",
   ].join("\n");
+}
+
+/** 兜底：把合并诊断写成临时文件并用系统编辑器打开。 */
+function openDiagnosticsFile(): void {
+  const out = path.join(app.getPath("temp"), "yaomu-diagnostics.txt");
   try {
-    fs.writeFileSync(out, text, "utf8");
+    fs.writeFileSync(out, combinedDiagnosticsText(), "utf8");
     void shell.openPath(out);
     log(`[diagnostics] opened ${out}`);
   } catch (err) {
     log(`[diagnostics] open failed: ${(err as Error).message}`);
   }
+}
+
+let logWindow: BrowserWindow | null = null;
+let logIpcRegistered = false;
+
+/**
+ * Ctrl/Cmd+Shift+L：打开应用内「实时日志窗口」，每 1.5s 拉取桌面 + Core 日志尾部，
+ * 自动跟随底部。独立窗口、不影响主窗口。
+ */
+function openLogWindow(): void {
+  if (logWindow && !logWindow.isDestroyed()) {
+    logWindow.show();
+    logWindow.focus();
+    return;
+  }
+  if (!logIpcRegistered) {
+    ipcMain.handle("logs:tail", () => combinedDiagnosticsText());
+    logIpcRegistered = true;
+  }
+  const win = new BrowserWindow({
+    width: 960,
+    height: 640,
+    title: "YaomuStudio · Logs",
+    backgroundColor: "#0f1115",
+    webPreferences: {
+      preload: path.join(__dirname, "log-preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  logWindow = win;
+  win.on("closed", () => {
+    if (logWindow === win) logWindow = null;
+  });
+  void win.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(logWindowHtml()));
+}
+
+function logWindowHtml(): string {
+  return `<!doctype html><html><head><meta charset="utf-8"><title>Logs</title>
+<style>
+  :root{color-scheme:dark}
+  html,body{margin:0;height:100%;background:#0f1115}
+  #bar{height:28px;display:flex;align-items:center;gap:12px;padding:0 12px;font:12px system-ui;color:#9aa4b2;background:#161a20;border-bottom:1px solid #232a33}
+  #bar b{color:#e6e9ee}
+  #st{margin-left:auto}
+  #log{margin:0;padding:10px 12px;height:calc(100% - 28px);box-sizing:border-box;overflow:auto;white-space:pre-wrap;word-break:break-word;font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#cdd3db}
+</style></head><body>
+<div id="bar"><b>实时日志</b><span>桌面 + Core · 每 1.5 秒刷新 · 滚到底自动跟随</span><span id="st">…</span></div>
+<pre id="log"></pre>
+<script>
+  const el = document.getElementById('log');
+  const st = document.getElementById('st');
+  let stick = true;
+  el.addEventListener('scroll', function(){ stick = (el.scrollHeight - el.scrollTop - el.clientHeight) < 24; });
+  async function tick(){
+    try{
+      const text = await window.logApi.tail();
+      el.textContent = text;
+      st.textContent = '已更新 ' + new Date().toLocaleTimeString();
+      if (stick) el.scrollTop = el.scrollHeight;
+    }catch(e){ st.textContent = '读取失败: ' + e; }
+  }
+  tick(); setInterval(tick, 1500);
+</script>
+</body></html>`;
 }
 
 function describe(error: unknown): string {
@@ -785,13 +855,14 @@ function createWindow(): BrowserWindow {
     win.once("closed", () => nativeTheme.off("updated", syncOverlay));
   }
   const contents = win.webContents;
-  // 测试/排查快捷键：Ctrl（或 Cmd）+Shift+L 立即打开合并诊断日志（桌面 + Core 尾部）。
+  // 测试/排查快捷键：Ctrl（或 Cmd）+Shift+L 打开应用内实时日志窗口（桌面 + Core 尾部）。
   contents.on("before-input-event", (event, input) => {
     if (input.type !== "keyDown") return;
     const withModifier = input.control || input.meta;
     if (withModifier && input.shift && (input.key === "L" || input.key === "l")) {
       event.preventDefault();
-      openDiagnosticsLog();
+      if (input.alt) openDiagnosticsFile();
+      else openLogWindow();
     }
   });
   authorization.registerWindow(contents, allowedBase);
