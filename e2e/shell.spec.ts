@@ -23,6 +23,24 @@ test.beforeEach(async ({ page }) => {
 });
 
 test("shows the model readiness summary and opens model settings", async ({ page }) => {
+  // 侧边栏计数与模型页同源（flashserver 预载态）：夹具给 6 个全部已预载。
+  await page.addInitScript(() => {
+    const slots = ["asr", "voice-clone", "ocr", "subtitle-erase", "translate", "separation"].map(
+      (slot) => ({
+        slot,
+        modelId: slot,
+        preload: "preloaded",
+        resident: "stopped",
+        activeRequests: 0,
+        bundleCached: true,
+        weightsCached: true,
+        capabilities: [],
+      }),
+    );
+    (window as Window & { __yaomuMock?: Record<string, unknown> }).__yaomuMock = {
+      modelGatewayOverride: { reachable: true, slots },
+    };
+  });
   await page.goto("/#/");
   const summary = page.getByTestId("sidebar-model-summary");
   await expect(summary).toBeVisible();
