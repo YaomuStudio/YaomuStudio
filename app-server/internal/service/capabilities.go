@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/domain"
+	"github.com/YaomuStudio/YaomuStudio/app-server/internal/modelgateway"
 )
 
 // CatalogQuerier 是能力目录读取安装状态所需的仓储子集；*store.Store 与
@@ -563,10 +564,41 @@ func (s *Service) ListCapabilities(ctx context.Context) ([]domain.Capability, er
 	if err := s.applyFlashCLIDownloadEvidence(ctx, caps); err != nil {
 		return nil, err
 	}
+	s.applyModelGatewayPreloadEvidence(ctx, caps)
 	if err := s.annotateCapabilityRuntime(ctx, caps); err != nil {
 		return nil, err
 	}
 	return caps, nil
+}
+
+// applyModelGatewayPreloadEvidence 把 flashserver 已 preloaded 的模型槽位置为 READY，
+// 让工具门禁（字幕擦除/提取等）与模型页同源，不再因旧安装证据缺失而「需要配置」。
+func (s *Service) applyModelGatewayPreloadEvidence(ctx context.Context, caps []domain.Capability) {
+	if s.modelGateway == nil || len(s.modelSlots) == 0 {
+		return
+	}
+	list, err := s.modelGateway.List(ctx)
+	if err != nil {
+		return // 网关不可达：保持能力目录原样
+	}
+	ready := make([]modelgateway.Model, 0, len(list.Models))
+	for _, m := range list.Models {
+		if m.Preload == "preloaded" {
+			ready = append(ready, m)
+		}
+	}
+	if len(ready) == 0 {
+		return
+	}
+	for i := range caps {
+		def, ok := s.modelSlot(string(caps[i].Slot))
+		if !ok || caps[i].State == domain.SlotStateReady {
+			continue
+		}
+		if _, matched := matchModel(def, ready); matched {
+			caps[i].State = domain.SlotStateReady
+		}
+	}
 }
 
 // annotateCapabilityRuntime 按活跃任务推导槽位 idle/running。
