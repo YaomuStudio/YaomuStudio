@@ -21,6 +21,7 @@ import {
 import type { DomainEvent, ID, Task, TaskStatus } from "@/domain/types";
 import { useInstallationsStore } from "./installations";
 import { useExecutionLogsStore } from "./executionLogs";
+import { useProjectsStore } from "./projects";
 import { useNotificationsStore } from "./notifications";
 import { useSettingsStore } from "./settings";
 
@@ -440,6 +441,9 @@ export const useTasksStore = defineStore("tasks", () => {
     reloadTimer = setTimeout(() => {
       reloadTimer = null;
       void load().catch(() => undefined);
+      // 任务/运行状态变化会改变项目的 latestRunStatus；同步刷新项目列表，
+      // 否则项目页要切换到别的页面再回来才更新。
+      void useProjectsStore().load().catch(() => undefined);
     }, 200);
   }
 
