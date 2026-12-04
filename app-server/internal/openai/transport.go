@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/domain"
+	"github.com/YaomuStudio/YaomuStudio/app-server/internal/logging"
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/modeladapter"
 )
 
@@ -55,6 +56,8 @@ type Client struct {
 	token      string
 	promptRoot string
 	http       *http.Client
+	// log 可选：用于把「请求参数 / 回传内容」写进本地诊断日志，便于分析问题。
+	log *logging.Logger
 }
 
 // Option 配置 Client。
@@ -63,6 +66,75 @@ type Option func(*Client)
 // WithPromptRoot 设置 system_prompt_file 相对路径的解析根目录。
 func WithPromptRoot(root string) Option {
 	return func(c *Client) { c.promptRoot = root }
+}
+
+// WithLogger 注入诊断日志器：每次调用会记录请求参数与响应体（截断、脱敏）。
+func WithLogger(l *logging.Logger) Option {
+	return func(c *Client) { c.log = l }
+}
+
+// maxLogBody 限制单条请求/响应体日志的字符数，避免超长文本撑爆日志。
+const maxLogBody = 16 * 1024
+
+func truncateLog(text string) string {
+	text = logging.RedactText(text)
+	if len(text) <= maxLogBody {
+		return text
+	}
+	return text[:maxLogBody] + fmt.Sprintf(" …(+%d bytes)", len(text)-maxLogBody)
+}
+
+// emitRequest 记录一次实际发送的请求参数（占位符取值 + 上传文件大小）。
+func (c *Client) emitRequest(adapter modeladapter.Adapter, path string, in Input) {
+	if c.log == nil {
+		return
+	}
+	fields := map[string]any{
+		"endpoint": adapter.Endpoint,
+		"model":    adapter.ModelID,
+		"path":     path,
+	}
+	if len(in.Values) > 0 {
+		if raw, err := json.Marshal(in.Values); err == nil {
+			fields["params"] = truncateLog(string(raw))
+		}
+	}
+	if len(in.Files) > 0 {
+		files := map[string]any{}
+		for name, p := range in.Files {
+			var size int64 = -1
+			if st, err := os.Stat(p); err == nil {
+				size = st.Size()
+			}
+			files[name] = size
+		}
+		fields["files"] = files
+	}
+	c.log.Info("flashcli", "flashcli.request", fields)
+}
+
+// emitResponse 记录 flashserver 的回传内容：JSON/文本记录正文（截断脱敏），二进制记录字节数。
+func (c *Client) emitResponse(adapter modeladapter.Adapter, status int, contentType string, body []byte, isErr bool) {
+	if c.log == nil {
+		return
+	}
+	fields := map[string]any{
+		"endpoint": adapter.Endpoint,
+		"model":    adapter.ModelID,
+		"status":   status,
+	}
+	textLike := strings.Contains(contentType, "json") || strings.Contains(contentType, "text") ||
+		len(bytes.TrimSpace(body)) > 0 && (bytes.TrimSpace(body)[0] == '{' || bytes.TrimSpace(body)[0] == '[')
+	if textLike {
+		fields["body"] = truncateLog(string(body))
+	} else {
+		fields["bytes"] = len(body)
+	}
+	if isErr {
+		c.log.Warn("flashcli", "flashcli.error", fields)
+	} else {
+		c.log.Info("flashcli", "flashcli.response", fields)
+	}
 }
 
 // New 构造客户端；baseURL 为空时使用默认回环地址。
@@ -147,15 +219,30 @@ func (c *Client) Invoke(ctx context.Context, adapter modeladapter.Adapter, in In
 		if err != nil {
 			return CallResult{}, err
 		}
+		c.emitRequest(adapter, path, in)
 		resp, err := c.http.Do(req)
 		if err != nil {
+			if c.log != nil {
+				c.log.Warn("flashcli", "flashcli.error", map[string]any{
+					"endpoint": adapter.Endpoint, "model": adapter.ModelID, "error": truncateLog(err.Error()),
+				})
+			}
 			return CallResult{}, &CallError{Code: domain.ErrorCodeCapabilityUnverified, MessageKey: "error.capability_unverified", Message: err.Error(), Retryable: true}
 		}
+		contentType := resp.Header.Get("Content-Type")
+		// 先完整读出响应体，用于日志记录；随后重置 Body 供解析/错误映射使用。
+		raw, readErr := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if readErr != nil {
+			return CallResult{}, fmt.Errorf("openai: read response: %w", readErr)
+		}
+		resp.Body = io.NopCloser(bytes.NewReader(raw))
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			c.emitResponse(adapter, resp.StatusCode, contentType, raw, false)
 			result, err := parseResponse(adapter.Response, resp)
-			resp.Body.Close()
 			return result, err
 		}
+		c.emitResponse(adapter, resp.StatusCode, contentType, raw, true)
 		callErr := mapError(adapter, resp)
 		resp.Body.Close()
 
