@@ -974,24 +974,43 @@ class FfmpegAdapter:
     ) -> bool:
         """注入 MLSTOOLS_BIN 时把成片/烧字幕委托给应用内 mlstools；否则回退 ffmpeg。
 
-        返回 True 表示 mlstools 已生成 output；未注入 mlstools 时返回 False。
-        mlstools 自身失败（CapabilityError）向上抛出，不静默回退。
+        返回 True 表示 mlstools 已生成 output；未注入 mlstools 或 mlstools 合成失败时
+        返回 False，由受控 ffmpeg 合成兜底（保证能出片）。取消异常照常上抛。
         """
 
+        from .capability_common import CapabilityCanceled, CapabilityError
         from .mix import MlstoolsVideoMerge, MixRuntimeUnavailable, resolve_mlstools_bin
 
         try:
             resolve_mlstools_bin()
         except MixRuntimeUnavailable:
             return False
-        MlstoolsVideoMerge().run(
-            params,
-            task_id=request.task_id,
-            output_dir=output_dir,
-            ffmpeg_bin=self._paths.ffmpeg or "",
-            cancel_event=self._cancel_event,
-        )
-        return True
+        try:
+            MlstoolsVideoMerge().run(
+                params,
+                task_id=request.task_id,
+                output_dir=output_dir,
+                ffmpeg_bin=self._paths.ffmpeg or "",
+                cancel_event=self._cancel_event,
+            )
+            return True
+        except CapabilityCanceled:
+            raise
+        except CapabilityError as exc:
+            # mlstools 合成失败：清理可能残留的半成品，回退到受控 ffmpeg 合成。
+            self._logger.warning(
+                "mlstools video_merge 失败，回退 ffmpeg（%s；内容不记录）",
+                getattr(exc, "code", "?"),
+            )
+            out_rel = params.get("out")
+            if isinstance(out_rel, str) and out_rel:
+                try:
+                    partial = os.path.join(output_dir, out_rel)
+                    if os.path.isfile(partial):
+                        os.remove(partial)
+                except OSError:
+                    pass
+            return False
 
     def _media_metadata(self, path: str) -> dict[str, Any] | None:
         """尽力探测产物媒体属性；ffprobe 缺失或失败时省略，不伪造。"""
