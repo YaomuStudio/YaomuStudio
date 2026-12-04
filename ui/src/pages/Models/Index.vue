@@ -90,16 +90,24 @@ function hasActiveJob(state: ModelGatewayView | null): boolean {
   return !!state?.slots.some((slot) => slot.jobState === "running");
 }
 
-// 以本进程跟踪的 job 是否 running 作为「正在下载」的唯一判据：
-// flashserver 预载 job 失败后可能仍把模型留在 preloading，不能据此一直转圈。
+// flashserver 的 preload 即磁盘/下载状态：preloading = 正在下载（即便不是本次点击发起）。
+// 只有 job 明确失败时才不算「下载中」，交给错误块 + 重试。
 function isSlotBusy(slot: ModelSlotView): boolean {
-  return slot.jobState === "running";
+  if (slot.jobState === "failed") return false;
+  return (
+    slot.jobState === "running" ||
+    slot.preload === "preloading" ||
+    slot.preload === "unloading"
+  );
 }
 
-// 预载状态展示：忽略没有本进程 job 的残留 preloading（失败后 flashserver 不复位）；
-// 失败原因由单独的红色错误块呈现，这里只显示「未下载」。
 function preloadText(slot: ModelSlotView): string {
-  if (slot.jobState === "running") return t("models.gateway.preload.preloading");
+  if (
+    slot.jobState === "running" ||
+    (slot.preload === "preloading" && slot.jobState !== "failed")
+  ) {
+    return t("models.gateway.preload.preloading");
+  }
   if (slot.preload === "preloaded") return t("models.gateway.preload.preloaded");
   if (slot.preload === "unloading") return t("models.gateway.preload.unloading");
   return t("models.gateway.preload.absent");

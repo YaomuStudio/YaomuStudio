@@ -1012,8 +1012,7 @@ const modelGatewayState: ModelGatewayView = {
     { slot: "voice-clone", modelId: "k2-fsa/OmniVoice", preload: "absent", resident: "stopped", activeRequests: 0, bundleCached: false, weightsCached: false, capabilities: ["speech", "high_sentiment_clone", "dialect"] },
     { slot: "ocr", modelId: "baidu/PP-OCRv6", preload: "absent", resident: "stopped", activeRequests: 0, bundleCached: false, weightsCached: false, capabilities: ["ocr"] },
     { slot: "subtitle-erase", modelId: "zibojia/minimax-remover", preload: "absent", resident: "stopped", activeRequests: 0, bundleCached: false, weightsCached: false, capabilities: ["video_erase"] },
-    // 模拟 flashserver 失败后残留的 preloading（无本进程 job）：UI 不应据此一直转圈。
-    { slot: "separation", modelId: "cpadyun/melband-roformer", preload: "preloading", resident: "stopped", activeRequests: 0, bundleCached: false, weightsCached: false, capabilities: ["separation"] },
+    { slot: "separation", modelId: "cpadyun/melband-roformer", preload: "absent", resident: "stopped", activeRequests: 0, bundleCached: false, weightsCached: false, capabilities: ["separation"] },
   ],
 };
 

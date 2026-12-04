@@ -157,11 +157,34 @@ test("models page lists six gateway slots with preload and unload actions", asyn
 
   const clone = modelCard(page, "Voice clone");
   await expect(clone.getByRole("button", { name: "Preload" })).toBeVisible();
+});
 
-  // 夹具：分离槽残留 preload=preloading 但没有本进程 job —— 不应显示“下载中”。
-  const separation = modelCard(page, "Audio separation");
-  await expect(separation.getByRole("button", { name: "Preload" })).toBeVisible();
-  await expect(separation.getByText("Downloading…")).toHaveCount(0);
+test("a slot reported as preloading shows Downloading", async ({ page }) => {
+  await seedOnboardedSettings(page);
+  await page.addInitScript(() => {
+    (window as Window & { __yaomuMock?: Record<string, unknown> }).__yaomuMock = {
+      modelGatewayOverride: {
+        reachable: true,
+        slots: [
+          {
+            slot: "voice-clone",
+            modelId: "k2-fsa/OmniVoice",
+            preload: "preloading",
+            resident: "stopped",
+            activeRequests: 0,
+            bundleCached: true,
+            weightsCached: false,
+            capabilities: [],
+          },
+        ],
+      },
+    };
+  });
+  await page.goto("/#/settings/models");
+  const clone = modelCard(page, "Voice clone");
+  // flashserver 说 preloading（在下载）即便没有本进程 job，也应显示下载中。
+  await expect(clone.getByText("Downloading…").first()).toBeVisible();
+  await expect(clone.getByRole("button", { name: "Downloading…" })).toBeDisabled();
 });
 
 test("a downloaded slot still shows the interface error", async ({ page }) => {
