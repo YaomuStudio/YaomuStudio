@@ -120,6 +120,8 @@ interface MockControl {
   environmentFailure?: boolean;
   /** 仅供 e2e 模拟预载 job 失败，返回该具体接口错误。 */
   modelPreloadError?: string;
+  /** 仅供 e2e 直接覆盖模型网关视图（如「已下载但残留失败 job」）。 */
+  modelGatewayOverride?: ModelGatewayView;
   /** 仅供 e2e 断言 SRT 导入轨入参。 */
   lastImportTrackInput?: ImportSubtitleTrackInput;
   /** 仅供 e2e 断言多文件导入（克隆）。 */
@@ -1855,6 +1857,8 @@ export const fixtureApi: YaoMuApi = {
   },
 
   async getModelGateway() {
+    const override = mockControl()?.modelGatewayOverride;
+    if (override) return clone(override);
     return clone(modelGatewayState);
   },
   async preloadModelSlot(slot) {

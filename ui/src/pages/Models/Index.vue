@@ -220,7 +220,7 @@ onBeforeUnmount(() => {
             <dd>{{ slot.activeRequests }}</dd>
           </div>
         </dl>
-        <p v-if="slot.jobError" class="slot__error">
+        <p v-if="slot.jobError && slot.preload !== 'preloaded'" class="slot__error">
           <strong>{{ t("models.gateway.jobFailed") }}</strong>
           <bdi>{{ slot.jobError }}</bdi>
         </p>
