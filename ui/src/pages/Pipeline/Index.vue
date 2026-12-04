@@ -80,6 +80,7 @@ import { rememberTargetLanguages } from "@/composables/useRecentTargetLanguages"
 import { deliveryReviewView, translationReviewView } from "./reviewBinding";
 import { useTasksStore } from "@/stores/tasks";
 import { useRuntimeStore } from "@/stores/runtime";
+import { useCapabilitiesStore } from "@/stores/capabilities";
 import { createReadVersion } from "@/composables/readGeneration";
 
 // Electron 桥存在时文件路径由主进程 dialog / webUtils 授权，Renderer 不直接猜 File.path。
@@ -94,6 +95,7 @@ const route = useRoute();
 const router = useRouter();
 const tasks = useTasksStore();
 const runtime = useRuntimeStore();
+const caps = useCapabilitiesStore();
 /** 项目读取代次/序号：旧 generation 或更早请求的晚回包不得 hydrate 当前草稿。 */
 const projectReads = createReadVersion();
 
@@ -2376,6 +2378,8 @@ watch(
 );
 
 onMounted(() => {
+  // 进入链路页刷新能力目录，避免启动期缓存（flashserver 未就绪时的 NEEDS_SETUP）挡住创建。
+  void caps.load().catch(() => undefined);
   void initProject();
   void resolveOutputDir().catch(() => undefined);
 });
