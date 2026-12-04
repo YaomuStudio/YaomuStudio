@@ -157,6 +157,11 @@ test("models page lists six gateway slots with preload and unload actions", asyn
 
   const clone = modelCard(page, "Voice clone");
   await expect(clone.getByRole("button", { name: "Preload" })).toBeVisible();
+
+  // 夹具：分离槽残留 preload=preloading 但没有本进程 job —— 不应显示“下载中”。
+  const separation = modelCard(page, "Audio separation");
+  await expect(separation.getByRole("button", { name: "Preload" })).toBeVisible();
+  await expect(separation.getByText("Downloading…")).toHaveCount(0);
 });
 
 test("models page surfaces the specific preload job error and offers retry", async ({ page }) => {
