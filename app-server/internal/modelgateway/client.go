@@ -19,8 +19,11 @@ const maxBody = 4 << 20
 
 // Model is one entry of GET /api/v1/models models[].
 type Model struct {
-	Ref            string   `json:"ref"`
-	CacheKey       string   `json:"cache_key"`
+	Ref      string `json:"ref"`
+	CacheKey string `json:"cache_key"`
+	// WeightsRepo 是上游权重仓库（如 "k2-fsa/OmniVoice"），通常等于目录模型 ID；
+	// ref 名可能被 flashserver 改写（如 "tts/omnivoice_flashrt"），用它兜底匹配。
+	WeightsRepo    string   `json:"weights_repo"`
 	Preload        string   `json:"preload"`
 	Resident       string   `json:"resident"`
 	ActiveRequests int      `json:"active_requests"`
