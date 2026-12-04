@@ -229,6 +229,7 @@ func (s *Server) routeTable() []routeEntry {
 		{http.MethodGet, "/api/v1/model-gateway", s.handleModelGateway},
 		{http.MethodPost, "/api/v1/model-gateway/preload", s.handleModelGatewayPreload},
 		{http.MethodPost, "/api/v1/model-gateway/unload", s.handleModelGatewayUnload},
+		{http.MethodPut, "/api/v1/model-gateway/model", s.handleModelGatewaySetModel},
 
 		// projects
 		{http.MethodGet, "/api/v1/projects", s.handleListProjects},

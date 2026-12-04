@@ -275,6 +275,8 @@ export interface YaoMuApi {
   getModelGateway(): Promise<ModelGatewayView>;
   preloadModelSlot(slot: string): Promise<ModelSlotView>;
   unloadModelSlot(slot: string, force?: boolean): Promise<ModelSlotView>;
+  /** 应用内为槽位选择模型；modelId 为空表示恢复规则默认。 */
+  setModelSlot(slot: string, modelId: string): Promise<ModelSlotView>;
 
   // 项目
   listProjects(): Promise<ProjectSummary[]>;

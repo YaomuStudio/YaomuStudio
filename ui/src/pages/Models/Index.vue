@@ -13,6 +13,7 @@ import type {
 import YmBadge from "@/components/ui/YmBadge.vue";
 import YmButton from "@/components/ui/YmButton.vue";
 import YmNotice from "@/components/ui/YmNotice.vue";
+import YmTextInput from "@/components/ui/YmTextInput.vue";
 
 const route = useRoute();
 const gateway = useModelGatewayStore();
@@ -21,6 +22,8 @@ const view = ref<ModelGatewayView | null>(null);
 const loading = ref(false);
 const errorText = ref("");
 const busySlot = ref<string | null>(null);
+const editingSlot = ref<string | null>(null);
+const modelDraft = ref("");
 
 const highlightedSlots = computed<Set<string>>(() => {
   const raw = route.query.slots;
@@ -170,6 +173,34 @@ async function runSlot(slot: string, action: "preload" | "unload"): Promise<void
   }
 }
 
+function startEditModel(slot: ModelSlotView): void {
+  editingSlot.value = slot.slot;
+  modelDraft.value = slot.modelOverride ?? slot.modelId;
+}
+
+async function applyModel(slot: string, modelId: string): Promise<void> {
+  busySlot.value = slot;
+  errorText.value = "";
+  try {
+    await api.setModelSlot(slot, modelId);
+    view.value = await gateway.refresh();
+    editingSlot.value = null;
+  } catch (err) {
+    errorText.value = renderNotice(fallbackErrorNotice(err, "models.gateway.loadFailed"));
+  } finally {
+    busySlot.value = null;
+    syncPolling();
+  }
+}
+
+function saveModel(slot: string): void {
+  void applyModel(slot, modelDraft.value.trim());
+}
+
+function resetModel(slot: string): void {
+  void applyModel(slot, "");
+}
+
 onMounted(() => void load());
 
 onBeforeUnmount(() => {
@@ -239,6 +270,33 @@ onBeforeUnmount(() => {
             <dd>{{ slot.activeRequests }}</dd>
           </div>
         </dl>
+        <div class="slot__model">
+          <template v-if="editingSlot === slot.slot">
+            <YmTextInput
+              v-model="modelDraft"
+              :placeholder="t('models.gateway.modelPlaceholder')"
+            />
+            <div class="slot__model-actions">
+              <YmButton size="sm" :loading="busySlot === slot.slot" @click="saveModel(slot.slot)">
+                {{ t("common.save") }}
+              </YmButton>
+              <YmButton
+                variant="secondary"
+                size="sm"
+                :disabled="busySlot === slot.slot"
+                @click="resetModel(slot.slot)"
+              >
+                {{ t("models.gateway.resetToDefault") }}
+              </YmButton>
+              <YmButton variant="ghost" size="sm" @click="editingSlot = null">
+                {{ t("common.cancel") }}
+              </YmButton>
+            </div>
+          </template>
+          <YmButton v-else variant="secondary" size="sm" @click="startEditModel(slot)">
+            {{ t("models.gateway.changeModel") }}
+          </YmButton>
+        </div>
         <p v-if="slot.jobError" class="slot__error">
           <strong>{{ t("models.gateway.jobFailed") }}</strong>
           <bdi>{{ slot.jobError }}</bdi>
@@ -324,6 +382,16 @@ onBeforeUnmount(() => {
   color: var(--color-primary);
   font-size: var(--font-size-xs);
   font-weight: 500;
+}
+.slot__model {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.slot__model-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
 }
 .slot__error {
   display: flex;

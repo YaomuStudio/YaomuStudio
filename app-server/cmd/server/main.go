@@ -36,6 +36,7 @@ import (
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/logging"
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/modeladapter"
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/modelgateway"
+	"github.com/YaomuStudio/YaomuStudio/app-server/internal/modeloverride"
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/openai"
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/releasecatalog"
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/scheduler"
@@ -169,6 +170,9 @@ func run() error {
 		}
 	}
 
+	// 应用内「按槽位替换模型」的持久化覆盖（用户选中的模型优先于规则默认）。
+	overrideStore := modeloverride.New(filepath.Join(absDataDir, "model-overrides.json"))
+
 	svc := service.New(service.Options{
 		Store:       st,
 		Bus:         bus,
@@ -205,8 +209,9 @@ func run() error {
 			Prefixes: releasePrefixes,
 		}),
 		HeavySlots:   heavySlots,
-		ModelGateway: modelGatewayClient,
-		ModelSlots:   modelSlots,
+		ModelGateway:   modelGatewayClient,
+		ModelSlots:     modelSlots,
+		ModelOverrides: overrideStore,
 		// Core 自动创建/推进八节点任务；关闭时保留手动 POST /tasks 路径。
 		PipelineOrchestration: true,
 	})
@@ -235,7 +240,11 @@ func run() error {
 			openai.WithPromptRoot(filepath.Dir(rulesPath)),
 			openai.WithLogger(logger),
 		)
-		schedExecutor = openai.NewRouter(openai.NewExecutor(client, modeladapter.NewRegistry(adapterRules)), holder)
+		schedExecutor = openai.NewRouter(openai.NewExecutor(
+			client,
+			modeladapter.NewRegistry(adapterRules),
+			openai.WithModelResolver(overrideStore.Get),
+		), holder)
 		logger.Info("core", "core.flashcli_openai_enabled", map[string]any{"base_url": openaiBaseURL})
 	}
 

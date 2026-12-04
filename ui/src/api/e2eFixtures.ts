@@ -1885,6 +1885,13 @@ export const fixtureApi: YaoMuApi = {
     item.jobError = undefined;
     return clone(item);
   },
+  async setModelSlot(slot, modelId) {
+    const item = modelGatewayState.slots.find((entry) => entry.slot === slot);
+    if (!item) throw invalidRequest();
+    item.modelOverride = modelId || undefined;
+    if (modelId) item.modelId = modelId;
+    return clone(item);
+  },
 
   async listProjects() {
     throwMockFault("listProjects");

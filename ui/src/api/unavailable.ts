@@ -34,6 +34,7 @@ const unavailableMethods = {
   getModelGateway: rejectNotReady,
   preloadModelSlot: rejectNotReady,
   unloadModelSlot: rejectNotReady,
+  setModelSlot: rejectNotReady,
 
   // 项目
   listProjects: rejectNotReady,

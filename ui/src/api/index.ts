@@ -31,6 +31,7 @@ const BRIDGE_METHODS = {
   getModelGateway: true,
   preloadModelSlot: true,
   unloadModelSlot: true,
+  setModelSlot: true,
   listProjects: true,
   getProject: true,
   createProject: true,

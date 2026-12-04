@@ -23,6 +23,7 @@ import (
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/events"
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/logging"
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/modelgateway"
+	"github.com/YaomuStudio/YaomuStudio/app-server/internal/modeloverride"
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/store"
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/system"
 )
@@ -65,6 +66,8 @@ type Options struct {
 	ModelGateway *modelgateway.Client
 	// ModelSlots 是模型页要展示的固定槽位（来自 model-adapter-rules）。
 	ModelSlots []ModelSlot
+	// ModelOverrides 持久化「槽位 → 用户选中的模型」，执行时覆盖规则默认 model_id。
+	ModelOverrides *modeloverride.Store
 
 	// PrepareModel 在已准入模型文件落位后预拉 FlashCLI 权重。
 	// nil 时使用 WSL 上已准入的 `flashcli pull <ref>`。测试可注入。
@@ -112,10 +115,11 @@ type Service struct {
 	now   func() time.Time
 	opts  Options
 
-	notifier     Notifier
-	canceler     TaskCanceler
-	modelGateway *modelgateway.Client
-	modelSlots   []ModelSlot
+	notifier       Notifier
+	canceler       TaskCanceler
+	modelGateway   *modelgateway.Client
+	modelSlots     []ModelSlot
+	modelOverrides *modeloverride.Store
 	// modelJobs 记录每个槽位最近一次预载 job id，用于回传 job 状态与具体错误。
 	modelJobsMu sync.Mutex
 	modelJobs   map[string]string
@@ -188,17 +192,18 @@ func New(opts Options) *Service {
 		opts.ProtocolVersion = "0.2"
 	}
 	s := &Service{
-		store:        opts.Store,
-		bus:          opts.Bus,
-		log:          opts.Log,
-		now:          opts.Clock,
-		opts:         opts,
-		installs:     make(map[domain.ID]context.CancelFunc),
-		installRoots: make(map[domain.ID]string),
-		verifyFiles:  verifyInstallationFiles,
-		modelGateway: opts.ModelGateway,
-		modelSlots:   opts.ModelSlots,
-		modelJobs:    make(map[string]string),
+		store:          opts.Store,
+		bus:            opts.Bus,
+		log:            opts.Log,
+		now:            opts.Clock,
+		opts:           opts,
+		installs:       make(map[domain.ID]context.CancelFunc),
+		installRoots:   make(map[domain.ID]string),
+		verifyFiles:    verifyInstallationFiles,
+		modelGateway:   opts.ModelGateway,
+		modelSlots:     opts.ModelSlots,
+		modelOverrides: opts.ModelOverrides,
+		modelJobs:      make(map[string]string),
 	}
 	return s
 }

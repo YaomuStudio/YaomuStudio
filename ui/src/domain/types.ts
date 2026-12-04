@@ -473,6 +473,8 @@ export interface ModelSlotView {
   bundleCached: boolean;
   weightsCached: boolean;
   capabilities: string[];
+  /** 用户在应用内为该槽位选中的模型（空表示用规则默认）。 */
+  modelOverride?: string;
   /** 最近一次预载 job 的状态与 flashserver 返回的具体错误。 */
   jobId?: string;
   jobState?: string;

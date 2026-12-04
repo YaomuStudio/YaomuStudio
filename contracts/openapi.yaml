@@ -294,6 +294,36 @@ paths:
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
 
+  /api/v1/model-gateway/model:
+    put:
+      operationId: setModelSlotModel
+      tags: [models]
+      summary: 应用内为槽位选择模型
+      description: >-
+        为该槽位设置选中的模型（可换成 flashcli 目录里的同类型模型）；modelId 为空表示恢复规则默认。
+        选中模型会持久化，并在执行时覆盖规则默认 model_id。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ModelGatewaySetModelRequest"
+      responses:
+        "200":
+          description: 更新后的槽位视图
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelSlotView"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+
   /api/v1/installations/plan:
     post:
       operationId: planInstallation
@@ -2437,6 +2467,9 @@ components:
           type: array
           items:
             type: string
+        modelOverride:
+          type: string
+          description: 用户在应用内选中的模型（空表示用规则默认 modelId）
         jobId:
           type: string
           description: 最近一次预载 job id
@@ -2456,6 +2489,16 @@ components:
         force:
           type: boolean
           description: 卸载时强制中断活跃请求
+
+    ModelGatewaySetModelRequest:
+      type: object
+      required: [slot, modelId]
+      properties:
+        slot:
+          type: string
+        modelId:
+          type: string
+          description: 选中的模型 id；空串表示恢复规则默认
 
     Capability:
       type: object
