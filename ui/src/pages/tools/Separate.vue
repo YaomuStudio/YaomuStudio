@@ -224,7 +224,7 @@ async function saveAsset(asset: Asset): Promise<void> {
 }
 
 onMounted(() => {
-  if (caps.slots.length === 0) void caps.load().catch(() => undefined);
+  void caps.load().catch(() => undefined);
   void restoreLastRun();
 });
 

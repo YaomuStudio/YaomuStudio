@@ -954,7 +954,7 @@ async function approveGate(gate: ReviewGate): Promise<void> {
 }
 
 onMounted(() => {
-  if (caps.slots.length === 0) void caps.load().catch(() => undefined);
+  void caps.load().catch(() => undefined);
   void resolveOutputDir().catch(() => undefined);
 });
 </script>

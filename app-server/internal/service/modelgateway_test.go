@@ -1,8 +1,13 @@
 package service
 
 import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
+	"github.com/YaomuStudio/YaomuStudio/app-server/internal/domain"
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/modelgateway"
 )
 
@@ -60,5 +65,49 @@ func TestMatchModelNoFalsePositive(t *testing.T) {
 	slot := ModelSlot{Slot: "translate", ModelID: "Tencent-Hunyuan/Hy-MT2-7B", ModelRef: "Tencent-Hunyuan/Hy-MT2-7B"}
 	if _, ok := matchModel(slot, models); ok {
 		t.Fatal("translate should not match omnivoice")
+	}
+}
+
+func TestApplyModelGatewayPreloadEvidenceMarksReady(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"loaded": []any{},
+			"models": []map[string]any{
+				{"ref": "xym/PP-OCRv6:1.0.0", "weights_repo": "PaddlePaddle/PP-OCRv6_medium_det_safetensors", "preload": "preloaded"},
+				{"ref": "aodianyun/MiniMax-Remover:1.0.5", "weights_repo": "zibojia/minimax-remover", "preload": "preloaded"},
+				{"ref": "xym/Qwen3-ASR-1.7B-with-Qwen3-ForcedAligner-0.6B:1.0.3", "weights_repo": "Qwen/Qwen3-ASR-1.7B", "preload": "preloaded"},
+				{"ref": "tts/omnivoice_flashrt:1.0.3", "weights_repo": "k2-fsa/OmniVoice", "preload": "absent"},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	svc := &Service{
+		modelGateway: modelgateway.New(srv.URL, ""),
+		modelSlots: []ModelSlot{
+			{Slot: "ocr", ModelID: "baidu/PP-OCRv6", ModelRef: "baidu/PP-OCRv6"},
+			{Slot: "subtitle-erase", ModelID: "zibojia/minimax-remover", ModelRef: "zibojia/minimax-remover"},
+			{Slot: "asr", ModelID: "Qwen/Qwen3-ASR-1.7B-with-Qwen3-ForcedAligner-0.6B", ModelRef: "Qwen/Qwen3-ASR-1.7B-with-Qwen3-ForcedAligner-0.6B"},
+			{Slot: "voice-clone", ModelID: "k2-fsa/OmniVoice", ModelRef: "k2-fsa/OmniVoice"},
+		},
+	}
+	caps := []domain.Capability{
+		{Slot: "ocr", State: domain.SlotStateNeedsSetup},
+		{Slot: "subtitle-erase", State: domain.SlotStateNeedsSetup},
+		{Slot: "asr", State: domain.SlotStateNeedsSetup},
+		{Slot: "voice-clone", State: domain.SlotStateNeedsSetup},
+	}
+	svc.applyModelGatewayPreloadEvidence(context.Background(), caps)
+
+	want := map[domain.CapabilitySlotKey]domain.SlotState{
+		"ocr":            domain.SlotStateReady,
+		"subtitle-erase": domain.SlotStateReady,
+		"asr":            domain.SlotStateReady,
+		"voice-clone":    domain.SlotStateNeedsSetup, // 未 preloaded，不应置 READY
+	}
+	for _, c := range caps {
+		if c.State != want[c.Slot] {
+			t.Fatalf("%s state=%s want %s", c.Slot, c.State, want[c.Slot])
+		}
 	}
 }
