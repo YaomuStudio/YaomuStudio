@@ -115,22 +115,23 @@ function syncPolling(): void {
   const needPoll =
     isTransient(view.value) || hasActiveJob(view.value) || Date.now() < forcedPollUntil;
   if (needPoll) {
-    if (!pollTimer) pollTimer = setInterval(load, 3000);
+    if (!pollTimer) pollTimer = setInterval(() => void load(true), 3000);
   } else if (pollTimer) {
     clearInterval(pollTimer);
     pollTimer = undefined;
   }
 }
 
-async function load(): Promise<void> {
-  loading.value = true;
-  errorText.value = "";
+// quiet：后台轮询不点亮「刷新」按钮，避免每 3 秒闪一次转圈。
+async function load(quiet = false): Promise<void> {
+  if (!quiet) loading.value = true;
   try {
     view.value = await api.getModelGateway();
+    if (!quiet) errorText.value = "";
   } catch (err) {
     errorText.value = renderNotice(fallbackErrorNotice(err, "models.gateway.loadFailed"));
   } finally {
-    loading.value = false;
+    if (!quiet) loading.value = false;
     syncPolling();
   }
 }
@@ -154,7 +155,7 @@ async function runSlot(slot: string, action: "preload" | "unload"): Promise<void
   }
 }
 
-onMounted(load);
+onMounted(() => void load());
 
 onBeforeUnmount(() => {
   if (pollTimer) clearInterval(pollTimer);

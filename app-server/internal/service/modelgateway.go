@@ -117,6 +117,18 @@ func (s *Service) setModelJobID(slot, jobID string) {
 	s.modelJobs[slot] = jobID
 }
 
+// setOnlyModelJob 只保留最近一次预载的 job：点一个槽位不会让别的槽位也显示下载中。
+func (s *Service) setOnlyModelJob(slot, jobID string) {
+	s.modelJobsMu.Lock()
+	defer s.modelJobsMu.Unlock()
+	for key := range s.modelJobs {
+		delete(s.modelJobs, key)
+	}
+	if jobID != "" {
+		s.modelJobs[slot] = jobID
+	}
+}
+
 // PreloadModelSlot 以槽位配置的 ref（回退 model_id）触发 flashserver 预载。
 func (s *Service) PreloadModelSlot(ctx context.Context, slot string) (ModelSlotView, error) {
 	def, ok := s.modelSlot(slot)
@@ -134,8 +146,8 @@ func (s *Service) PreloadModelSlot(ctx context.Context, slot string) (ModelSlotV
 	if err != nil {
 		return ModelSlotView{}, err
 	}
-	// 记录 job id：预载异步执行，失败原因需通过 job 状态回传给界面。
-	s.setModelJobID(slot, res.JobID)
+	// 只保留本次预载 job：避免之前点过的其他槽位继续显示「下载中」。
+	s.setOnlyModelJob(slot, res.JobID)
 	return findSlotView(s.ModelGateway(ctx), slot), nil
 }
 
