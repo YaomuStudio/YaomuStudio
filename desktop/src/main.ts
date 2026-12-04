@@ -207,11 +207,11 @@ function openDiagnosticsFile(): void {
 }
 
 let logWindow: BrowserWindow | null = null;
-let logIpcRegistered = false;
+let logPushTimer: ReturnType<typeof setInterval> | undefined;
 
 /**
- * Ctrl/Cmd+Shift+L：打开应用内「实时日志窗口」，每 1.5s 拉取桌面 + Core 日志尾部，
- * 自动跟随底部。独立窗口、不影响主窗口。
+ * Ctrl/Cmd+Shift+L：打开应用内「实时日志窗口」。主进程每 1.5s 主动把桌面 + Core
+ * 日志尾部推进页面（用 executeJavaScript，不依赖 preload/IPC，data: 页面也能用）。
  */
 function openLogWindow(): void {
   if (logWindow && !logWindow.isDestroyed()) {
@@ -219,25 +219,34 @@ function openLogWindow(): void {
     logWindow.focus();
     return;
   }
-  if (!logIpcRegistered) {
-    ipcMain.handle("logs:tail", () => combinedDiagnosticsText());
-    logIpcRegistered = true;
-  }
   const win = new BrowserWindow({
     width: 960,
     height: 640,
     title: "YaomuStudio · Logs",
     backgroundColor: "#0f1115",
     webPreferences: {
-      preload: path.join(__dirname, "log-preload.js"),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
     },
   });
   logWindow = win;
+  const push = (): void => {
+    if (win.isDestroyed()) return;
+    const text = combinedDiagnosticsText();
+    void win.webContents
+      .executeJavaScript("window.__setLog && window.__setLog(" + JSON.stringify(text) + ");")
+      .catch(() => undefined);
+  };
+  win.webContents.on("did-finish-load", push);
+  if (logPushTimer) clearInterval(logPushTimer);
+  logPushTimer = setInterval(push, 1500);
   win.on("closed", () => {
     if (logWindow === win) logWindow = null;
+    if (logPushTimer) {
+      clearInterval(logPushTimer);
+      logPushTimer = undefined;
+    }
   });
   void win.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(logWindowHtml()));
 }
@@ -271,16 +280,12 @@ function logWindowHtml(): string {
     });
     el.textContent = kept.join('\n');
   }
-  async function tick(){
-    try{
-      const text = await window.logApi.tail();
-      last = text; render(text);
-      st.textContent = '已更新 ' + new Date().toLocaleTimeString();
-      if (stick) el.scrollTop = el.scrollHeight;
-    }catch(e){ st.textContent = '读取失败: ' + e; }
-  }
+  window.__setLog = function(text){
+    last = text; render(text);
+    st.textContent = '已更新 ' + new Date().toLocaleTimeString();
+    if (stick) el.scrollTop = el.scrollHeight;
+  };
   onlyErr.addEventListener('change', function(){ render(last); });
-  tick(); setInterval(tick, 1500);
 </script>
 </body></html>`;
 }
