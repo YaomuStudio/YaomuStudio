@@ -223,13 +223,22 @@ onBeforeUnmount(() => {
             <dd>{{ slot.activeRequests }}</dd>
           </div>
         </dl>
-        <p v-if="slot.jobError && slot.preload !== 'preloaded'" class="slot__error">
+        <p v-if="slot.jobError" class="slot__error">
           <strong>{{ t("models.gateway.jobFailed") }}</strong>
           <bdi>{{ slot.jobError }}</bdi>
         </p>
         <div class="slot__actions">
           <YmButton v-if="isSlotBusy(slot)" variant="secondary" size="sm" loading disabled>
             {{ t("models.gateway.preload.preloading") }}
+          </YmButton>
+          <YmButton
+            v-else-if="slot.jobState === 'failed'"
+            size="sm"
+            :loading="busySlot === slot.slot"
+            :disabled="busySlot !== null && busySlot !== slot.slot"
+            @click="runSlot(slot.slot, 'preload')"
+          >
+            {{ t("common.retry") }}
           </YmButton>
           <YmButton
             v-else-if="slot.preload === 'preloaded'"
@@ -248,7 +257,7 @@ onBeforeUnmount(() => {
             :disabled="busySlot !== null && busySlot !== slot.slot"
             @click="runSlot(slot.slot, 'preload')"
           >
-            {{ slot.jobState === "failed" ? t("common.retry") : t("models.gateway.preload") }}
+            {{ t("models.gateway.preload") }}
           </YmButton>
         </div>
       </article>

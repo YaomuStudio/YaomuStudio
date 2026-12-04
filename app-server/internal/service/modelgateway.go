@@ -48,9 +48,8 @@ type ModelGatewayView struct {
 }
 
 const (
-	preloadAbsent    = "absent"
-	preloadPreloaded = "preloaded"
-	residentStopped  = "stopped"
+	preloadAbsent   = "absent"
+	residentStopped = "stopped"
 )
 
 // ModelGateway 合并固定槽位与 flashserver 的预载/驻留状态。
@@ -83,16 +82,12 @@ func (s *Service) ModelGateway(ctx context.Context) ModelGatewayView {
 			item.WeightsCached = m.WeightsCached
 		}
 		if jobID := s.modelJobID(def.Slot); jobID != "" {
-			// 模型已下载：先前的失败/运行 job 不再相关，清掉以免误显示「预载失败」。
-			if item.Preload == preloadPreloaded {
-				s.setModelJobID(def.Slot, "")
-			} else {
-				item.JobID = jobID
-				if s.modelGateway != nil {
-					if job, err := s.modelGateway.Job(ctx, jobID); err == nil {
-						item.JobState = job.State
-						item.JobError = job.Error
-					}
+			// 接口返回的 job 状态/错误原样回传：即使模型已下载，失败原因也要能显示。
+			item.JobID = jobID
+			if s.modelGateway != nil {
+				if job, err := s.modelGateway.Job(ctx, jobID); err == nil {
+					item.JobState = job.State
+					item.JobError = job.Error
 				}
 			}
 		}
