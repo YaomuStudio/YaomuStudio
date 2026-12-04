@@ -185,11 +185,11 @@ function combinedDiagnosticsText(): string {
     `desktop: ${desktopLog}`,
     `core:    ${coreLog}`,
     "",
-    "===== Desktop log (tail 400) =====",
-    readTailLines(desktopLog, 400) || "(empty or not found)",
+    "===== Desktop log (tail 800) =====",
+    readTailLines(desktopLog, 800) || "(empty or not found)",
     "",
-    "===== Core log (tail 400) =====",
-    readTailLines(coreLog, 400) || "(empty or not found)",
+    "===== Core log (tail 800) =====",
+    readTailLines(coreLog, 800) || "(empty or not found)",
     "",
   ].join("\n");
 }
@@ -247,26 +247,39 @@ function logWindowHtml(): string {
 <style>
   :root{color-scheme:dark}
   html,body{margin:0;height:100%;background:#0f1115}
-  #bar{height:28px;display:flex;align-items:center;gap:12px;padding:0 12px;font:12px system-ui;color:#9aa4b2;background:#161a20;border-bottom:1px solid #232a33}
+  #bar{height:30px;display:flex;align-items:center;gap:14px;padding:0 12px;font:12px system-ui;color:#9aa4b2;background:#161a20;border-bottom:1px solid #232a33}
   #bar b{color:#e6e9ee}
+  #bar label{display:inline-flex;align-items:center;gap:6px;cursor:pointer;user-select:none}
   #st{margin-left:auto}
-  #log{margin:0;padding:10px 12px;height:calc(100% - 28px);box-sizing:border-box;overflow:auto;white-space:pre-wrap;word-break:break-word;font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#cdd3db}
+  #log{margin:0;padding:10px 12px;height:calc(100% - 30px);box-sizing:border-box;overflow:auto;white-space:pre-wrap;word-break:break-word;font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#cdd3db}
 </style></head><body>
-<div id="bar"><b>实时日志</b><span>桌面 + Core · 每 1.5 秒刷新 · 滚到底自动跟随</span><span id="st">…</span></div>
+<div id="bar"><b>实时日志</b><label><input type="checkbox" id="onlyErr"> 只看警告/错误</label><span id="st">…</span></div>
 <pre id="log"></pre>
 <script>
   const el = document.getElementById('log');
   const st = document.getElementById('st');
-  let stick = true;
+  const onlyErr = document.getElementById('onlyErr');
+  let stick = true, last = '';
   el.addEventListener('scroll', function(){ stick = (el.scrollHeight - el.scrollTop - el.clientHeight) < 24; });
+  function render(text){
+    if(!onlyErr.checked){ el.textContent = text; return; }
+    const kept = text.split('\n').filter(function(l){
+      return /=====/.test(l) ||
+        /"level":"(warn|error)"/.test(l) ||
+        /"event":"flashcli\.(error|request|response)"/.test(l) ||
+        /\[yaomu\].*(fail|error|warn)/i.test(l);
+    });
+    el.textContent = kept.join('\n');
+  }
   async function tick(){
     try{
       const text = await window.logApi.tail();
-      el.textContent = text;
+      last = text; render(text);
       st.textContent = '已更新 ' + new Date().toLocaleTimeString();
       if (stick) el.scrollTop = el.scrollHeight;
     }catch(e){ st.textContent = '读取失败: ' + e; }
   }
+  onlyErr.addEventListener('change', function(){ render(last); });
   tick(); setInterval(tick, 1500);
 </script>
 </body></html>`;

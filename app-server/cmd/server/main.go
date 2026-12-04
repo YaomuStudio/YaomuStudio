@@ -231,7 +231,10 @@ func run() error {
 	if openaiBaseURL != "" && adapterRulesOK {
 		// 翻译提示词 translate_prompts/ 与规则文件同目录；相对路径据此解析。
 		rulesPath := os.Getenv("YAOMU_MODEL_ADAPTER_RULES")
-		client := openai.New(openaiBaseURL, os.Getenv("FLASHCLI_OPENAI_TOKEN"), openai.WithPromptRoot(filepath.Dir(rulesPath)))
+		client := openai.New(openaiBaseURL, os.Getenv("FLASHCLI_OPENAI_TOKEN"),
+			openai.WithPromptRoot(filepath.Dir(rulesPath)),
+			openai.WithLogger(logger),
+		)
 		schedExecutor = openai.NewRouter(openai.NewExecutor(client, modeladapter.NewRegistry(adapterRules)), holder)
 		logger.Info("core", "core.flashcli_openai_enabled", map[string]any{"base_url": openaiBaseURL})
 	}
