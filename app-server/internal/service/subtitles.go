@@ -1,14 +1,60 @@
 package service
 
 import (
-	"bytes"
+	"encoding/binary"
 	"fmt"
 	"math"
 	"strconv"
 	"strings"
+	"unicode/utf16"
 
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/domain"
 )
+
+// normalizeSubtitleEncoding 把常见的非 UTF-8 字幕（Windows 导出的 UTF-16LE/BE，
+// 带或不带 BOM）转成 UTF-8，避免 `-->` 被 NUL 字节拆开导致解析失败。
+func normalizeSubtitleEncoding(data []byte) []byte {
+	if len(data) >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF {
+		return data[3:]
+	}
+	if len(data) >= 2 && data[0] == 0xFF && data[1] == 0xFE {
+		return utf16BytesToUTF8(data[2:], binary.LittleEndian)
+	}
+	if len(data) >= 2 && data[0] == 0xFE && data[1] == 0xFF {
+		return utf16BytesToUTF8(data[2:], binary.BigEndian)
+	}
+	// 无 BOM 的 UTF-16：纯文本里出现大量 NUL 字节基本只可能是 UTF-16。
+	if len(data) >= 4 && len(data)%2 == 0 {
+		var nul, nulOdd, nulEven int
+		for i := 0; i < len(data); i++ {
+			if data[i] != 0 {
+				continue
+			}
+			nul++
+			if i%2 == 0 {
+				nulEven++
+			} else {
+				nulOdd++
+			}
+		}
+		if nul > len(data)/8 {
+			if nulOdd >= nulEven {
+				return utf16BytesToUTF8(data, binary.LittleEndian)
+			}
+			return utf16BytesToUTF8(data, binary.BigEndian)
+		}
+	}
+	return data
+}
+
+func utf16BytesToUTF8(data []byte, order binary.ByteOrder) []byte {
+	n := len(data) / 2
+	units := make([]uint16, n)
+	for i := 0; i < n; i++ {
+		units[i] = order.Uint16(data[i*2:])
+	}
+	return []byte(string(utf16.Decode(units)))
+}
 
 // SRT 解析上限：节点产物是受控适配器输出，但仍按不可信输入处理，
 // 避免一个畸形字幕文件把 Core 内存打满。
@@ -26,7 +72,7 @@ func parseSRT(data []byte) ([]domain.SegmentInput, error) {
 	if len(data) > maxSubtitleBytes {
 		return nil, invalidRequestf("subtitle exceeds %d bytes", maxSubtitleBytes)
 	}
-	data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
+	data = normalizeSubtitleEncoding(data)
 	text := strings.ReplaceAll(string(data), "\r\n", "\n")
 	text = strings.ReplaceAll(text, "\r", "\n")
 
