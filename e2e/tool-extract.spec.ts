@@ -54,6 +54,28 @@ test.beforeEach(async ({ page }) => {
   await seedMockControl(page);
 });
 
+test("source language picker shows selected value and opens search on focus", async ({ page }) => {
+  await page.goto("/#/tools/extract");
+  await expect(page.getByRole("heading", { level: 1, name: "Subtitle extraction" })).toBeVisible();
+  const input = page.getByPlaceholder("Search languages");
+  // 关闭态：输入框显示当前已选语言（而非空白搜索框）。
+  const initial = await input.inputValue();
+  expect(initial.length).toBeGreaterThan(0);
+  // 聚焦：切成搜索态并弹出可选列表。
+  await input.click();
+  await expect(input).toHaveValue("");
+  const enOption = page
+    .locator(".langpick__item")
+    .filter({ has: page.locator(".langpick__code", { hasText: "en" }) })
+    .first();
+  await expect(enOption).toBeVisible();
+  await enOption.click();
+  // 选中后：输入框回填所选语言（非空且已变化），列表收起。
+  await expect(input).not.toHaveValue("");
+  await expect(input).not.toHaveValue(initial);
+  await expect(page.locator(".langpick__list")).toHaveCount(0);
+});
+
 test("extracts a source into a transcription track and completes an SRT export", async ({ page }) => {
   await openExtract(page);
   await createRun(page);

@@ -114,6 +114,31 @@ const mode = ref<ExtractMode>("asr");
 const ocrQuality = ref<"standard" | "fine">("fine");
 const selectedLanguage = ref("zh");
 const languageQuery = ref("");
+const pickerOpen = ref(false);
+
+function openLanguagePicker(): void {
+  pickerOpen.value = true;
+  languageQuery.value = "";
+}
+
+function chooseLanguage(code: string): void {
+  selectedLanguage.value = code;
+  pickerOpen.value = false;
+  languageQuery.value = "";
+}
+
+function onLanguageInput(value: string): void {
+  pickerOpen.value = true;
+  languageQuery.value = value;
+}
+
+function onLanguageFocusOut(event: FocusEvent): void {
+  const next = event.relatedTarget as Node | null;
+  const root = event.currentTarget as HTMLElement;
+  if (!next || !root.contains(next)) {
+    pickerOpen.value = false;
+  }
+}
 const showErrors = ref(false);
 const mediaPathError = ref("");
 const resultError = ref("");
@@ -638,12 +663,19 @@ async function restoreLastRun(): Promise<void> {
               :error="languageError"
               required
             >
-              <div class="langpick">
+              <div class="langpick" @focusout="onLanguageFocusOut">
                 <YmTextInput
-                  v-model="languageQuery"
+                  :model-value="pickerOpen ? languageQuery : (selectedOption?.label ?? '')"
                   :placeholder="t('tools.extract.language.search')"
+                  @focus="openLanguagePicker"
+                  @update:model-value="onLanguageInput"
                 />
-                <div class="langpick__list" role="listbox" :aria-label="t('tools.extract.language.label')">
+                <div
+                  v-if="pickerOpen"
+                  class="langpick__list"
+                  role="listbox"
+                  :aria-label="t('tools.extract.language.label')"
+                >
                   <button
                     v-for="language in filteredLanguages"
                     :key="language.code"
@@ -652,7 +684,8 @@ async function restoreLastRun(): Promise<void> {
                     :class="{ 'is-selected': selectedLanguage === language.code }"
                     role="option"
                     :aria-selected="selectedLanguage === language.code"
-                    @click="selectedLanguage = language.code"
+                    @mousedown.prevent
+                    @click="chooseLanguage(language.code)"
                   >
                     <span class="langpick__name">{{ language.label }}</span>
                     <YmBadge v-if="language.dialect" tone="neutral">
