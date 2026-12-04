@@ -32,7 +32,8 @@ func TestClientListPreloadUnload(t *testing.T) {
 		switch r.URL.Path {
 		case "/api/v1/models":
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"loaded": []string{"x"},
+				// 真实 loaded 是 resident 实例对象数组；确保对象形态也能解析。
+				"loaded": []map[string]any{{"ref": "x", "state": "ready"}},
 				"models": []map[string]any{{
 					"ref": "xym/Qwen3-ASR-1.0:1.0.3", "preload": "preloaded",
 					"resident": "ready", "active_requests": 2,

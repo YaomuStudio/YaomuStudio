@@ -34,8 +34,10 @@ type Model struct {
 
 // List is the GET /api/v1/models response.
 type List struct {
-	Models []Model  `json:"models"`
-	Loaded []string `json:"loaded"`
+	Models []Model `json:"models"`
+	// loaded 是 resident 实例数组（对象），本层不使用；用 RawMessage 容忍任意形状，
+	// 避免有实例驻留时整体解析失败把网关误判为不可达。
+	Loaded []json.RawMessage `json:"loaded"`
 }
 
 // PreloadResult is the POST /api/v1/models/preload response.
