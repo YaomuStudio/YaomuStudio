@@ -6,7 +6,6 @@ import { fallbackErrorNotice, renderNotice } from "@/i18n/notice";
 import { api } from "@/api";
 import type {
   ModelGatewayView,
-  ModelPreloadState,
   ModelResidentState,
   ModelSlotView,
 } from "@/domain/types";
@@ -50,19 +49,6 @@ function slotLabel(slot: string): string {
   }
 }
 
-function preloadLabel(state: ModelPreloadState): string {
-  switch (state) {
-    case "preloading":
-      return t("models.gateway.preload.preloading");
-    case "preloaded":
-      return t("models.gateway.preload.preloaded");
-    case "unloading":
-      return t("models.gateway.preload.unloading");
-    default:
-      return t("models.gateway.preload.absent");
-  }
-}
-
 function residentLabel(state: ModelResidentState): string {
   switch (state) {
     case "starting":
@@ -94,11 +80,7 @@ function residentTone(state: ModelResidentState): "neutral" | "success" | "warni
 
 function isTransient(state: ModelGatewayView | null): boolean {
   return !!state?.slots.some(
-    (slot) =>
-      slot.preload === "preloading" ||
-      slot.preload === "unloading" ||
-      slot.resident === "starting" ||
-      slot.resident === "stopping",
+    (slot) => slot.resident === "starting" || slot.resident === "stopping",
   );
 }
 
@@ -106,12 +88,19 @@ function hasActiveJob(state: ModelGatewayView | null): boolean {
   return !!state?.slots.some((slot) => slot.jobState === "running");
 }
 
+// 以本进程跟踪的 job 是否 running 作为「正在下载」的唯一判据：
+// flashserver 预载 job 失败后可能仍把模型留在 preloading，不能据此一直转圈。
 function isSlotBusy(slot: ModelSlotView): boolean {
-  return (
-    slot.preload === "preloading" ||
-    slot.preload === "unloading" ||
-    slot.jobState === "running"
-  );
+  return slot.jobState === "running";
+}
+
+// 预载状态展示：忽略没有本进程 job 的残留 preloading（失败后 flashserver 不复位）；
+// 失败原因由单独的红色错误块呈现，这里只显示「未下载」。
+function preloadText(slot: ModelSlotView): string {
+  if (slot.jobState === "running") return t("models.gateway.preload.preloading");
+  if (slot.preload === "preloaded") return t("models.gateway.preload.preloaded");
+  if (slot.preload === "unloading") return t("models.gateway.preload.unloading");
+  return t("models.gateway.preload.absent");
 }
 
 let pollTimer: ReturnType<typeof setInterval> | undefined;
@@ -224,7 +213,7 @@ onBeforeUnmount(() => {
           </div>
           <div class="meta__row">
             <dt>{{ t("models.gateway.preload") }}</dt>
-            <dd>{{ preloadLabel(slot.preload) }}</dd>
+            <dd>{{ preloadText(slot) }}</dd>
           </div>
           <div class="meta__row">
             <dt>{{ t("models.gateway.activeRequests") }}</dt>
