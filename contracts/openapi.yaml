@@ -749,6 +749,36 @@ paths:
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
 
+  /api/v1/projects/{id}/retry:
+    post:
+      operationId: retryProject
+      tags: [projects]
+      summary: 重试失败项目
+      description: >-
+        用项目最新一次失败/部分成功/取消的 Run 的冻结配置重新创建一次 Run（一键重试）。
+        最新 Run 若已完成或仍在运行，返回 409。
+      parameters:
+        - $ref: "#/components/parameters/RequestId"
+      responses:
+        "202":
+          description: 重开后的 Run（已重派失败节点）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkflowRun"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "507":
+          $ref: "#/components/responses/InsufficientStorage"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+
   /api/v1/assets/imports:
     post:
       operationId: importAssets

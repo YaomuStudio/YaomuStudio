@@ -301,6 +301,8 @@ export interface YaoMuApi {
   resumeRun(id: ID): Promise<WorkflowRun>;
   preflight(input: CreateWorkflowRunInput): Promise<PreflightResult>;
   createWorkflowRun(input: CreateWorkflowRunInput): Promise<WorkflowRun>;
+  /** 一键重试失败/部分成功项目的最新 Run：只重派失败节点，返回重开后的 Run。 */
+  retryProject(id: ID): Promise<WorkflowRun>;
   /** 恢复项目视图：同一读事务内返回项目/运行/任务元数据与事件高水位。 */
   getSnapshot(projectId: ID): Promise<ProjectSnapshot>;
 

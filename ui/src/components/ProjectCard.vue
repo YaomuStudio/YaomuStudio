@@ -38,6 +38,7 @@ const emit = defineEmits<{
   (e: "correct"): void;
   (e: "delete"): void;
   (e: "rename"): void;
+  (e: "retry"): void;
 }>();
 
 const TYPE_ICONS: Record<string, string> = {
@@ -317,6 +318,11 @@ const showCorrect = computed(
     (props.project.latestRunStatus === "WAITING_REVIEW" ||
       props.project.latestRunStatus === "SUCCEEDED") &&
     hasTranslationTrack.value,
+);
+
+/** 失败/部分成功的最新 Run 可一键重试（重开 Run，只重派失败节点）。 */
+const showRetry = computed(
+  () => statusValue.value === "FAILED" || statusValue.value === "PARTIAL",
 );
 
 /** 单点能力判定（用于下载门控，对齐文档第五节）。capErase 复用上方 modeType 增强版。 */
@@ -679,6 +685,16 @@ async function downloadAsset(asset: Asset, filename?: string): Promise<void> {
 
       <p v-if="fileNoticeText" class="file-notice" role="status"><bdi>{{ fileNoticeText }}</bdi></p>
       <div class="recent-card__foot" @click.stop @keydown.stop>
+        <YmButton
+          v-if="showRetry"
+          size="sm"
+          variant="ghost"
+          class="recent-card__retry"
+          :title="t('common.retry')"
+          @click="emit('retry')"
+        >
+          {{ t("common.retry") }}
+        </YmButton>
         <YmButton
           v-if="showCorrect"
           size="sm"

@@ -128,3 +128,15 @@ func (s *Server) handleAssetContent(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	http.ServeContent(w, r, content.Name, content.ModTime, file)
 }
+
+// handleRetryProject 用最新一次失败/部分成功/取消的 Run 配置重新创建 Run（一键重试）。
+func (s *Server) handleRetryProject(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r, "id")
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	s.writeCall(w, r, nil, true, func(idem serviceIdem) (serviceResponse, error) {
+		return s.svc.RetryProject(r.Context(), idem, id)
+	})
+}

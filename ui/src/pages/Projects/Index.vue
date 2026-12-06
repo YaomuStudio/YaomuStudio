@@ -15,6 +15,7 @@ import YmField from "@/components/ui/YmField.vue";
 import YmNotice from "@/components/ui/YmNotice.vue";
 import YmTextInput from "@/components/ui/YmTextInput.vue";
 import YmSelect from "@/components/ui/YmSelect.vue";
+import { api } from "@/api";
 import { useProjectsStore } from "@/stores/projects";
 import {
   projectStatusBucket,
@@ -29,6 +30,7 @@ import {
 const router = useRouter();
 const route = useRoute();
 const projects = useProjectsStore();
+const retryingId = ref<string | null>(null);
 
 const SORT_STORAGE_KEY = "yaomu.projects.sort";
 const PROJECT_TYPE_FILTERS: ProjectTypeKey[] = [
@@ -335,6 +337,20 @@ function correctProject(id: string): void {
   void router.push(`/manual-correction/${id}`);
 }
 
+async function retryProject(project: ProjectSummary): Promise<void> {
+  if (retryingId.value) return;
+  retryingId.value = project.id;
+  error.value = null;
+  try {
+    await api.retryProject(project.id);
+    await projects.load();
+  } catch (value) {
+    error.value = fallbackErrorNotice(value, "projects.error.generic");
+  } finally {
+    retryingId.value = null;
+  }
+}
+
 function requestDelete(project: ProjectSummary): void {
   deleteTarget.value = project;
 }
@@ -550,6 +566,7 @@ function openFolder(name: string): void {
         correction-available
         @open="openProject(project)"
         @correct="correctProject(project.id)"
+        @retry="retryProject(project)"
         @rename="requestRename(project)"
         @delete="requestDelete(project)"
       />

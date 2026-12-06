@@ -173,6 +173,7 @@ interface YaomuBridgeApi {
   createProject(input: unknown): Promise<YaomuBridgeResult<unknown>>;
   updateProject(id: string, input: unknown): Promise<YaomuBridgeResult<unknown>>;
   deleteProject(id: string): Promise<YaomuBridgeResult<unknown>>;
+  retryProject(id: string): Promise<YaomuBridgeResult<unknown>>;
   importAssets(input: unknown): Promise<YaomuBridgeResult<unknown>>;
   relocateAsset(assetId: string, input: unknown): Promise<YaomuBridgeResult<unknown>>;
 
