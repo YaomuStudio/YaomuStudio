@@ -1068,9 +1068,12 @@ func customNeedsLanguages(features []string) bool {
 		hasCustomFeature(features, featureMix)
 }
 
-// RetryProject 一键重试项目「最新一次失败/部分成功的 Run」：
-// 只把失败节点重新派发（重跑时执行器用当前 flashcli 模型），已完成节点保留，
-// 不整条重跑、也不复用旧 Run 的冻结配置。
+// RetryProject 一键重试项目「最新一次失败的 Run」：只重开该 Run 并重派失败节点，
+// 已完成节点/产物保留；失败节点重跑时执行器用当前 flashcli 模型，不整条重跑、
+// 不复用旧 Run 的冻结配置。
+//
+// 仅 FAILED 可重试：PARTIAL 可能已有通过审核的交付物，重开语义不清，明确拒绝。
+// 重开与审计事件在同一事务内提交；幂等重放命中回执时跳过回调，不会重复重派。
 func (s *Service) RetryProject(ctx context.Context, idem Idem, projectID string) (Response, error) {
 	if strings.TrimSpace(projectID) == "" {
 		return Response{}, invalidRequestf("project id required")
@@ -1088,50 +1091,71 @@ func (s *Service) RetryProject(ctx context.Context, idem Idem, projectID string)
 			latest = run
 		}
 	}
-	switch latest.Status {
-	case domain.RunStatusFailed, domain.RunStatusPartial:
-	default:
+	if latest.Status != domain.RunStatusFailed {
 		return Response{}, errConflictf(domain.ErrorCodeRevisionConflict,
-			"error.task_not_retryable", "project %s latest run %s is %s",
+			"error.task_not_retryable", "project %s latest run %s is %s, retry requires FAILED",
 			projectID, latest.ID, latest.Status)
 	}
 
-	// 1) 重开失败/部分成功的 Run（终态 → RUNNING），保留已完成节点。
-	//    幂等：已是 RUNNING 时 UpdateRunStatus 直接返回，不报错。
+	var (
+		events        []domain.DomainEvent
+		failedTaskIDs []domain.ID
+	)
 	resp, err := s.write(ctx, "projects.retry", idem, http.StatusAccepted,
 		func(ctx context.Context, tx *store.Tx) (any, error) {
 			current, err := tx.GetWorkflowRun(ctx, latest.ID)
 			if err != nil {
 				return nil, err
 			}
-			switch current.Status {
-			case domain.RunStatusFailed, domain.RunStatusPartial:
-				return tx.UpdateRunStatus(ctx, current.ID, domain.RunStatusRunning, current.StateVersion, s.Now())
-			case domain.RunStatusRunning:
+			// 并发/重放：已被并发请求重开为 RUNNING 时直接返回，不重复重派。
+			if current.Status == domain.RunStatusRunning {
+				normalizeRun(&current)
 				return current, nil
-			default:
+			}
+			if current.Status != domain.RunStatusFailed {
 				return nil, errConflictf(domain.ErrorCodeRevisionConflict,
-					"error.task_not_retryable", "project %s latest run %s is %s",
+					"error.task_not_retryable", "project %s latest run %s is %s, retry requires FAILED",
 					projectID, current.ID, current.Status)
 			}
+			failedTasks, err := tx.ListTasksByStatuses(ctx, current.ID, domain.TaskStatusFailed)
+			if err != nil {
+				return nil, err
+			}
+			if len(failedTasks) == 0 {
+				return nil, errConflictf(domain.ErrorCodeRevisionConflict,
+					"error.task_not_retryable", "run %s has no failed task to retry", current.ID)
+			}
+			updated, err := tx.UpdateRunStatus(ctx, current.ID, domain.RunStatusRunning, current.StateVersion, s.Now())
+			if err != nil {
+				return nil, err
+			}
+			for _, task := range failedTasks {
+				failedTaskIDs = append(failedTaskIDs, task.ID)
+			}
+			// 终态重开是非单调变迁，显式写审计事件，保留可解释的失败→重试轨迹。
+			if err := s.stageEvent(ctx, tx, &events, domain.DomainEvent{
+				Type:         "workflow.retried",
+				ProjectID:    updated.ProjectID,
+				StateVersion: updated.StateVersion,
+				Data:         map[string]any{"run_id": updated.ID, "failed_tasks": len(failedTasks)},
+			}); err != nil {
+				return nil, err
+			}
+			normalizeRun(&updated)
+			return updated, nil
 		})
 	if err != nil {
 		return Response{}, err
 	}
+	s.publish(events...)
+	s.notify()
 
-	// 2) 只重试失败节点任务（重新派发 → 直调当前 flashcli 模型）；已完成节点不动。
-	//    重放时失败任务已是 QUEUED/RUNNING，循环自然收敛为空操作。
-	failed, err := s.ListTasks(ctx, ListTasksQuery{RunID: string(latest.ID), Status: domain.TaskStatusFailed, Limit: 200})
-	if err != nil {
-		return Response{}, err
-	}
-	for _, task := range failed.Items {
-		if task.Status != domain.TaskStatusFailed {
-			continue
-		}
-		if _, err := s.RetryTask(ctx, Idem{}, string(task.ID)); err != nil {
+	// 只重派失败节点任务（→ 直调当前 flashcli 模型）；已完成节点不动。
+	// 若个别任务因输入不可重试而失败，Run 已回到 RUNNING，仍可到项目详情逐任务重试。
+	for _, id := range failedTaskIDs {
+		if _, err := s.RetryTask(ctx, Idem{}, string(id)); err != nil {
 			return Response{}, err
 		}
 	}
-	return resp, nil
+	return normalizeRunResponse(resp), nil
 }

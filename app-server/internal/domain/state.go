@@ -56,9 +56,9 @@ var runTransitions = map[RunStatus]map[RunStatus]bool{
 		RunStatusFailed:         true,
 		RunStatusCanceled:       true,
 	},
-	// FAILED / PARTIAL 允许显式「一键重试」重开为 RUNNING：
-	// 只重派失败节点、保留已完成节点；成功/取消不在此列。
-	RunStatusPartial:   {RunStatusRunning: true},
+	// 仅 FAILED 允许显式「一键重试」重开为 RUNNING：只重派失败节点、保留已完成节点。
+	// PARTIAL 可能已有通过审核的交付物，重开语义不清；SUCCEEDED/CANCELED 不在此列。
+	RunStatusPartial:   {},
 	RunStatusSucceeded: {},
 	RunStatusFailed:    {RunStatusRunning: true},
 	RunStatusCanceled:  {},

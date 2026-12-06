@@ -320,10 +320,8 @@ const showCorrect = computed(
     hasTranslationTrack.value,
 );
 
-/** 失败/部分成功的最新 Run 可一键重试（重开 Run，只重派失败节点）。 */
-const showRetry = computed(
-  () => statusValue.value === "FAILED" || statusValue.value === "PARTIAL",
-);
+/** 仅失败的最新 Run 可一键重试（重开 Run，只重派失败节点）。 */
+const showRetry = computed(() => statusValue.value === "FAILED");
 
 /** 单点能力判定（用于下载门控，对齐文档第五节）。capErase 复用上方 modeType 增强版。 */
 const capSep = computed(() => hasCap("03_separate"));
