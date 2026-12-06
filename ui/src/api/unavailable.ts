@@ -50,6 +50,7 @@ const unavailableMethods = {
   getTask: rejectNotReady,
   cancelTask: rejectNotReady,
   retryTask: rejectNotReady,
+  retryProject: rejectNotReady,
   getRun: rejectNotReady,
   pauseRun: rejectNotReady,
   resumeRun: rejectNotReady,

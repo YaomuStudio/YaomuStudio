@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 
@@ -1065,4 +1066,72 @@ func customNeedsLanguages(features []string) bool {
 	return hasCustomFeature(features, featureTranslate) ||
 		hasCustomFeature(features, featureClone) ||
 		hasCustomFeature(features, featureMix)
+}
+
+// RetryProject 一键重试项目「最新一次失败/部分成功的 Run」：
+// 只把失败节点重新派发（重跑时执行器用当前 flashcli 模型），已完成节点保留，
+// 不整条重跑、也不复用旧 Run 的冻结配置。
+func (s *Service) RetryProject(ctx context.Context, idem Idem, projectID string) (Response, error) {
+	if strings.TrimSpace(projectID) == "" {
+		return Response{}, invalidRequestf("project id required")
+	}
+	project, err := s.store.GetProject(ctx, domain.ID(projectID))
+	if err != nil {
+		return Response{}, err
+	}
+	if len(project.Runs) == 0 {
+		return Response{}, invalidRequestf("project has no run to retry")
+	}
+	latest := project.Runs[0]
+	for _, run := range project.Runs[1:] {
+		if run.CreatedAt.After(latest.CreatedAt) {
+			latest = run
+		}
+	}
+	switch latest.Status {
+	case domain.RunStatusFailed, domain.RunStatusPartial:
+	default:
+		return Response{}, errConflictf(domain.ErrorCodeRevisionConflict,
+			"error.task_not_retryable", "project %s latest run %s is %s",
+			projectID, latest.ID, latest.Status)
+	}
+
+	// 1) 重开失败/部分成功的 Run（终态 → RUNNING），保留已完成节点。
+	//    幂等：已是 RUNNING 时 UpdateRunStatus 直接返回，不报错。
+	resp, err := s.write(ctx, "projects.retry", idem, http.StatusAccepted,
+		func(ctx context.Context, tx *store.Tx) (any, error) {
+			current, err := tx.GetWorkflowRun(ctx, latest.ID)
+			if err != nil {
+				return nil, err
+			}
+			switch current.Status {
+			case domain.RunStatusFailed, domain.RunStatusPartial:
+				return tx.UpdateRunStatus(ctx, current.ID, domain.RunStatusRunning, current.StateVersion, s.Now())
+			case domain.RunStatusRunning:
+				return current, nil
+			default:
+				return nil, errConflictf(domain.ErrorCodeRevisionConflict,
+					"error.task_not_retryable", "project %s latest run %s is %s",
+					projectID, current.ID, current.Status)
+			}
+		})
+	if err != nil {
+		return Response{}, err
+	}
+
+	// 2) 只重试失败节点任务（重新派发 → 直调当前 flashcli 模型）；已完成节点不动。
+	//    重放时失败任务已是 QUEUED/RUNNING，循环自然收敛为空操作。
+	failed, err := s.ListTasks(ctx, ListTasksQuery{RunID: string(latest.ID), Status: domain.TaskStatusFailed, Limit: 200})
+	if err != nil {
+		return Response{}, err
+	}
+	for _, task := range failed.Items {
+		if task.Status != domain.TaskStatusFailed {
+			continue
+		}
+		if _, err := s.RetryTask(ctx, Idem{}, string(task.ID)); err != nil {
+			return Response{}, err
+		}
+	}
+	return resp, nil
 }

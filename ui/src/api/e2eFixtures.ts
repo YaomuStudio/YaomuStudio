@@ -1994,6 +1994,31 @@ export const fixtureApi: YaoMuApi = {
     const i = projects.findIndex((p) => p.id === projectId);
     if (i >= 0) projects.splice(i, 1);
   },
+  async retryProject(projectId) {
+    const project = projects.find((p) => p.id === projectId);
+    if (!project || project.runs.length === 0) throw notFound();
+    const latest = project.runs.reduce((a, b) => (a.createdAt >= b.createdAt ? a : b));
+    const status = mockControl()?.runStatusOverride ?? latest.status;
+    if (status !== "FAILED" && status !== "PARTIAL") {
+      throw new ApiError({
+        code: "REVISION_CONFLICT",
+        messageKey: "api.revisionConflict",
+        retryable: false,
+        actionIds: [],
+      });
+    }
+    latest.status = "RUNNING";
+    latest.updatedAt = now();
+    for (const t of tasks) {
+      if (t.runId === latest.id && t.status === "FAILED") {
+        t.status = "QUEUED";
+        t.error = undefined;
+        t.updatedAt = now();
+        emit("task.queued", { taskId: t.id });
+      }
+    }
+    return clone(latest);
+  },
   async importAssets(input): Promise<AssetImportResult> {
     const control = mockControl();
     if (control) control.lastImportInput = { ...input };

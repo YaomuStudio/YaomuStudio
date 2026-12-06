@@ -133,6 +133,7 @@ const api = {
   createProject: (input: unknown) => invoke<unknown>("createProject", input),
   updateProject: (id: string, input: unknown) => invoke<unknown>("updateProject", id, input),
   deleteProject: (id: string) => invoke<unknown>("deleteProject", id),
+  retryProject: (id: string) => invoke<unknown>("retryProject", id),
   importAssets: (input: unknown) => invoke<unknown>("importAssets", input),
   relocateAsset: (assetId: string, input: unknown) =>
     invoke<unknown>("relocateAsset", assetId, input),

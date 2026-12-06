@@ -224,6 +224,12 @@ const ROUTES: Record<string, ApiRoute> = {
     path: (args) => `/api/v1/projects/${idArg(args, 0, "id")}`,
     idempotent: true,
   },
+  retryProject: {
+    method: "POST",
+    path: (args) => `/api/v1/projects/${idArg(args, 0, "id")}/retry`,
+    idempotent: true,
+    timeoutMs: SUBMIT_TIMEOUT_MS,
+  },
   importAssets: {
     method: "POST",
     path: () => "/api/v1/assets/imports",

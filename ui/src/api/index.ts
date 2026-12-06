@@ -37,6 +37,7 @@ const BRIDGE_METHODS = {
   createProject: true,
   updateProject: true,
   deleteProject: true,
+  retryProject: true,
   importAssets: true,
   relocateAsset: true,
   listTasks: true,

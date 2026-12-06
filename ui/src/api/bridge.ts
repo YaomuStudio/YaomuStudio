@@ -1308,6 +1308,9 @@ export function createBridgeApi(bridge: YaomuBridgeApi): YaoMuApi {
     async deleteProject(id) {
       await call(bridge.deleteProject(id));
     },
+    async retryProject(id) {
+      return mapRun(await call(bridge.retryProject(id)));
+    },
     async importAssets(input) {
       const result = asRecord(await call(bridge.importAssets(importInputToWire(input))));
       return {

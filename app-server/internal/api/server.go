@@ -237,6 +237,7 @@ func (s *Server) routeTable() []routeEntry {
 		{http.MethodGet, "/api/v1/projects/{id}", s.handleGetProject},
 		{http.MethodPatch, "/api/v1/projects/{id}", s.handleUpdateProject},
 		{http.MethodDelete, "/api/v1/projects/{id}", s.handleDeleteProject},
+		{http.MethodPost, "/api/v1/projects/{id}/retry", s.handleRetryProject},
 
 		// assets
 		{http.MethodPost, "/api/v1/assets/imports", s.handleImportAssets},
