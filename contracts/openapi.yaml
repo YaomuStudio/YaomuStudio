@@ -755,8 +755,9 @@ paths:
       tags: [projects]
       summary: 重试失败项目
       description: >-
-        用项目最新一次失败/部分成功/取消的 Run 的冻结配置重新创建一次 Run（一键重试）。
-        最新 Run 若已完成或仍在运行，返回 409。
+        仅当项目最新 Run 为 FAILED 时可用：重开该 Run 并只重派失败节点（失败节点重跑时用当前
+        flashcli 模型，已完成节点与产物保留），同时写 workflow.retried 审计事件。
+        最新 Run 非 FAILED、或没有可重试的失败任务时返回 409。
       parameters:
         - $ref: "#/components/parameters/RequestId"
       responses:

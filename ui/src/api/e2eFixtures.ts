@@ -1999,7 +1999,7 @@ export const fixtureApi: YaoMuApi = {
     if (!project || project.runs.length === 0) throw notFound();
     const latest = project.runs.reduce((a, b) => (a.createdAt >= b.createdAt ? a : b));
     const status = mockControl()?.runStatusOverride ?? latest.status;
-    if (status !== "FAILED" && status !== "PARTIAL") {
+    if (status !== "FAILED") {
       throw new ApiError({
         code: "REVISION_CONFLICT",
         messageKey: "api.revisionConflict",
