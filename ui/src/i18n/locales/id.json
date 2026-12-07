@@ -873,6 +873,7 @@
   "pipeline.candidates.noSegmentTitle": "Pilih kalimat terlebih dahulu",
   "pipeline.candidates.noSegmentDesc": "Pilih kalimat di kiri untuk melihat kandidatnya.",
   "pipeline.candidates.error": "Pembuatan kandidat gagal",
+  "pipeline.candidates.terminal": "This run did not finish successfully, so candidates cannot be generated. Start a new run first.",
   "pipeline.candidates.pending": "Pembuatan kandidat masih berjalan; hasil akan muncul saat siap.",
   "pipeline.candidates.audition": "Audisi",
   "pipeline.candidates.count.one": "{count} kandidat",

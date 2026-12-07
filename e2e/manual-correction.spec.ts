@@ -689,6 +689,42 @@ test("disables remix for a terminal run with a readable reason", async ({ page }
   );
 });
 
+test("disables candidate generation for a failed run without reporting an API error", async ({
+  page,
+}) => {
+  await seedReviewScenario(page, { runStatus: "FAILED" });
+  await openCorrection(page);
+
+  await page.getByTestId("segment-row").first().getByTestId("candidate-toggle").click();
+  const inline = page.getByTestId("inline-candidates");
+  await expect(inline).toBeVisible();
+  await expect(
+    inline.getByRole("button", { name: /Generate candidates|Regenerate this sentence/ }),
+  ).toBeDisabled();
+  await expect(
+    inline.getByText(
+      "This run did not finish successfully, so candidates cannot be generated. Start a new run first.",
+    ),
+  ).toBeVisible();
+  await expect(inline.getByText("Candidate generation failed")).toHaveCount(0);
+});
+
+test("keeps candidate generation available after the run succeeds", async ({ page }) => {
+  await seedReviewScenario(page, { runStatus: "SUCCEEDED" });
+  await openCorrection(page);
+
+  await page.getByTestId("segment-row").first().getByTestId("candidate-toggle").click();
+  const inline = page.getByTestId("inline-candidates");
+  const button = inline.getByRole("button", {
+    name: /Generate candidates|Regenerate this sentence/,
+  });
+  await expect(button).toBeEnabled();
+  await button.click();
+  await expect(
+    inline.getByRole("button", { name: "Select", exact: true }).first(),
+  ).toBeVisible({ timeout: 10_000 });
+});
+
 test("opens the export panel with the default outputs folder and Core naming tokens", async ({
   page,
 }) => {

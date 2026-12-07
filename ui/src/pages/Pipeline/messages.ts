@@ -306,6 +306,8 @@ const messages: AreaMessages = {
     "pipeline.candidates.noSegmentTitle": "Select a sentence first",
     "pipeline.candidates.noSegmentDesc": "Pick a sentence on the left to view its candidates.",
     "pipeline.candidates.error": "Candidate generation failed",
+    "pipeline.candidates.terminal":
+      "This run did not finish successfully, so candidates cannot be generated. Start a new run first.",
     "pipeline.candidates.pending": "Candidate generation is still running; results will appear when ready.",
     "pipeline.candidates.audition": "Audition",
     "pipeline.candidates.count.one": "{count} candidate",
@@ -650,6 +652,7 @@ const messages: AreaMessages = {
     "pipeline.candidates.noSegmentTitle": "请先选择一句",
     "pipeline.candidates.noSegmentDesc": "在左侧选择句段后查看候选。",
     "pipeline.candidates.error": "候选生成失败",
+    "pipeline.candidates.terminal": "任务未成功结束，无法继续生成候选；请重新运行后再重抽配音。",
     "pipeline.candidates.pending": "候选仍在生成，完成后会出现在列表里。",
     "pipeline.candidates.audition": "试听",
     "pipeline.candidates.count.one": "{count} 个候选",

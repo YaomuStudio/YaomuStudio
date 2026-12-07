@@ -873,6 +873,7 @@
   "pipeline.candidates.noSegmentTitle": "เลือกประโยคก่อน",
   "pipeline.candidates.noSegmentDesc": "เลือกประโยคทางซ้ายเพื่อดูตัวเลือกของประโยคนั้น",
   "pipeline.candidates.error": "สร้างตัวเลือกล้มเหลว",
+  "pipeline.candidates.terminal": "This run did not finish successfully, so candidates cannot be generated. Start a new run first.",
   "pipeline.candidates.pending": "การสร้างตัวเลือกยังทำงานอยู่ ผลลัพธ์จะแสดงเมื่อพร้อม",
   "pipeline.candidates.audition": "ทดสอบเสียง",
   "pipeline.candidates.count.one": "{count} ตัวเลือก",

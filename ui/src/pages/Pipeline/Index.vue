@@ -403,6 +403,27 @@ const reviewTerminalBlocked = computed(
   () => !!currentRun.value && TERMINAL_RUN_STATUSES.has(currentRun.value.status),
 );
 
+/**
+ * 候选生成绑定当前 Run：已成功 Run 允许完成后句级重抽（只跑 07 收尾，不重开
+ * Run）；失败/部分/取消的 Run 会拒绝新派发，界面只读回既有候选。
+ */
+const candidateGenerationAllowed = computed(() => {
+  const run = currentRun.value;
+  if (!run) return false;
+  if (
+    run.status === "FAILED" ||
+    run.status === "PARTIAL" ||
+    run.status === "CANCELED"
+  ) {
+    return false;
+  }
+  if (!run.nodes.some((node) => node.key === "07_clone")) return false;
+  return run.languages.includes(candidateLanguage.value);
+});
+const candidateGenerationBlockedHint = computed(() =>
+  candidateGenerationAllowed.value ? "" : t("pipeline.candidates.terminal"),
+);
+
 /** 交付审核按导出语种选择当前绑定；预览/字幕修订也跟随该语种。 */
 const deliveryLanguage = computed(() => exportLanguage.value || candidateLanguage.value);
 const deliveryView = computed(() =>
@@ -830,9 +851,14 @@ async function ensureCandidates(force = false): Promise<void> {
       ? candidatesBySegment.value[segmentId] ?? []
       : await api.listCandidates(segmentId, language);
     if (force || candidates.length === 0) {
-      const knownCount = force ? candidates.length : 0;
-      await api.generateCandidates({ segmentId, language });
-      candidates = await readCandidates(segmentId, language, knownCount);
+      if (!candidateGenerationAllowed.value) {
+        // Run 已结束：只读回既有候选，不派发新的候选生成任务。
+        if (force) setNotice(messageNotice("pipeline.candidates.terminal"), "info");
+      } else {
+        const knownCount = force ? candidates.length : 0;
+        await api.generateCandidates({ segmentId, language });
+        candidates = await readCandidates(segmentId, language, knownCount);
+      }
     }
     candidatesBySegment.value = { ...candidatesBySegment.value, [segmentId]: candidates };
   } catch (err) {
@@ -2854,6 +2880,7 @@ onBeforeUnmount(() => {
                 :selected-candidate-id="selectedCandidateId"
                 :language-label="translationLanguageLabel"
                 :error="candidateErrorText"
+                :generation-blocked="candidateGenerationBlockedHint"
                 :playing-candidate-id="playingCandidateId"
                 @select-segment="selectSegment"
                 @regenerate="regenerateCandidates"

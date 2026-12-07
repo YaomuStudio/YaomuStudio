@@ -873,6 +873,7 @@
   "pipeline.candidates.noSegmentTitle": "請先選擇句子",
   "pipeline.candidates.noSegmentDesc": "在左側選擇一句以檢視其候選。",
   "pipeline.candidates.error": "候選生成失敗",
+  "pipeline.candidates.terminal": "任務未成功結束，無法繼續產生候選；請重新執行後再重抽配音。",
   "pipeline.candidates.pending": "候選仍在生成中，完成後展示。",
   "pipeline.candidates.audition": "試聽",
   "pipeline.candidates.count.one": "{count} 個候選",

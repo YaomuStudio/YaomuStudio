@@ -1565,6 +1565,31 @@ const expandedCandidateId = computed(() =>
 );
 const candidateLanguage = computed(() => translationTrack.value?.language ?? "");
 
+/**
+ * 候选生成绑定最近一次 Run（Core 取项目最新 Run 派发）。已成功 Run 在完成后
+ * 仍允许句级重抽（Core 只执行 07 收尾，不重开 Run）；失败/部分/取消的 Run
+ * 会拒绝新执行，界面不再发起请求，避免把可预期的状态提示成“候选生成失败”。
+ */
+const candidateGenerationAllowed = computed(() => {
+  const runs = [...(project.value?.runs ?? [])].sort(
+    (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt),
+  );
+  const run = runs.at(-1);
+  if (!run) return false;
+  if (
+    run.status === "FAILED" ||
+    run.status === "PARTIAL" ||
+    run.status === "CANCELED"
+  ) {
+    return false;
+  }
+  if (!run.nodes.some((node) => node.key === "07_clone")) return false;
+  return run.languages.includes(candidateLanguage.value);
+});
+const candidateTerminalHint = computed(() =>
+  candidateGenerationAllowed.value ? "" : t("pipeline.candidates.terminal"),
+);
+
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -1639,9 +1664,14 @@ async function ensureCandidates(force = false): Promise<void> {
       ? candidatesBySegment.value[segmentId] ?? []
       : await api.listCandidates(segmentId, candidateLanguage.value);
     if (force || candidates.length === 0) {
-      const knownCount = force ? candidates.length : 0;
-      await api.generateCandidates({ segmentId, language: candidateLanguage.value });
-      candidates = await readCandidates(segmentId, candidateLanguage.value, knownCount);
+      if (!candidateGenerationAllowed.value) {
+        // 运行已结束：只读回既有候选，不再派发新任务。
+        if (force) notice.value = messageNotice("pipeline.candidates.terminal");
+      } else {
+        const knownCount = force ? candidates.length : 0;
+        await api.generateCandidates({ segmentId, language: candidateLanguage.value });
+        candidates = await readCandidates(segmentId, candidateLanguage.value, knownCount);
+      }
     }
     candidatesBySegment.value = { ...candidatesBySegment.value, [segmentId]: candidates };
   } catch (err) {
@@ -2013,6 +2043,8 @@ onBeforeUnmount(() => {
             :candidates="expandedCandidates"
             :candidate-loading="candidateLoading"
             :candidate-error="candidateErrorText"
+            :candidate-disabled="!candidateGenerationAllowed"
+            :candidate-disabled-reason="candidateTerminalHint"
             :selected-candidate-id="expandedCandidateId"
             :playing-candidate-id="playingCandidateId"
             @select="selectedSegmentId = $event"

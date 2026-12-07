@@ -873,6 +873,7 @@
   "pipeline.candidates.noSegmentTitle": "Velg en setning først",
   "pipeline.candidates.noSegmentDesc": "Velg en setning til venstre for å se kandidatene dens.",
   "pipeline.candidates.error": "Kandidatgenerering mislyktes",
+  "pipeline.candidates.terminal": "This run did not finish successfully, so candidates cannot be generated. Start a new run first.",
   "pipeline.candidates.pending": "Kandidatgenerering kjører fortsatt; resultatene vises når de er klare.",
   "pipeline.candidates.audition": "Prøvespill",
   "pipeline.candidates.count.one": "{count} kandidat",

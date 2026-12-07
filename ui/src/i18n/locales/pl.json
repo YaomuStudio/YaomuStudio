@@ -873,6 +873,7 @@
   "pipeline.candidates.noSegmentTitle": "Najpierw wybierz zdanie",
   "pipeline.candidates.noSegmentDesc": "Wybierz zdanie po lewej, aby zobaczyć jego kandydatów.",
   "pipeline.candidates.error": "Generowanie kandydatów nie powiodło się",
+  "pipeline.candidates.terminal": "This run did not finish successfully, so candidates cannot be generated. Start a new run first.",
   "pipeline.candidates.pending": "Generowanie kandydatów wciąż trwa; wyniki pojawią się, gdy będą gotowe.",
   "pipeline.candidates.audition": "Odsłuch",
   "pipeline.candidates.count.one": "{count} kandydat",

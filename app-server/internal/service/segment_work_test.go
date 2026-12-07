@@ -209,6 +209,27 @@ func TestGenerateCandidatesMatchesAutomaticFrozenWorkAndRetryDigest(t *testing.T
 	}
 }
 
+func TestGenerateCandidatesAllowedOnSucceededRun(t *testing.T) {
+	env, run, _ := seedFrozenCloneRun(t)
+	ctx := context.Background()
+	if _, err := env.store.DB().Exec(`UPDATE workflow_runs SET status = ? WHERE id = ?`,
+		string(domain.RunStatusSucceeded), run.ID); err != nil {
+		t.Fatalf("mark run succeeded: %v", err)
+	}
+	response, err := env.svc.GenerateCandidates(ctx, Idem{}, "sentence-1", CreateCandidatesRequest{Language: "zh"})
+	if err != nil {
+		t.Fatalf("GenerateCandidates on SUCCEEDED run: %v", err)
+	}
+	job := response.Body.(SegmentCandidateJob)
+	generated, err := env.store.GetTask(ctx, job.TaskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if generated.RunID != run.ID || generated.Status != domain.TaskStatusQueued {
+		t.Fatalf("generated task = %+v, want QUEUED on succeeded run", generated)
+	}
+}
+
 func verifyTaskInputDigest(task domain.Task) error {
 	digest, err := taskInputDigest(CreateTaskRequest{
 		RunID: task.RunID, Kind: task.Kind, NodeKey: task.NodeKey, SegmentID: task.SegmentID,

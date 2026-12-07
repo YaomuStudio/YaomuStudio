@@ -174,15 +174,17 @@ func (q *querier) nextDispatchableTask(ctx context.Context, includeExport bool) 
 
 // dispatchableTaskWhere 是“可派发任务”的唯一 SQL 谓词：QUEUED/WAITING_RESOURCE，
 // 且所属 Run 允许派发（无 Run 的独立任务与导出不受 Run 暂停/终止闸门约束）。
-// 已成功 Run 上补齐完整配音的 07 assemble 任务是唯一的节点例外。
+// 已成功 Run 上的收尾工作例外：07 补齐完整音轨（op=assemble）与 07 句级重抽
+// （segment 任务）都不重开 Run，继续消费既有产物/输入。
 // 单条派发与批量等待原因扫描共用它，避免两套候选口径漂移。
 func dispatchableTaskWhere(includeExport bool) (string, []any) {
 	args := []any{
 		string(domain.TaskStatusQueued), string(domain.TaskStatusWaitingResource),
 		string(domain.TaskKindExport),
 		string(domain.RunStatusSucceeded),
-		string(domain.TaskKindNode),
 		string(domain.NodeKeyClone),
+		string(domain.TaskKindNode),
+		string(domain.TaskKindSegment),
 	}
 	clause := `tasks.status IN (?, ?)
 		  AND (tasks.run_id IS NULL OR tasks.run_id = '' OR tasks.kind = ?
@@ -190,9 +192,10 @@ func dispatchableTaskWhere(includeExport bool) (string, []any) {
 			SELECT 1 FROM workflow_runs r
 			WHERE r.id = tasks.run_id AND (
 				r.status IN ('QUEUED', 'RUNNING', 'WAITING_REVIEW')
-				OR (r.status = ? AND tasks.kind = ? AND tasks.node_key = ?
-				    AND COALESCE(tasks.segment_id, '') = ''
-				    AND json_extract(tasks.params_json, '$.op') = 'assemble'))))`
+				OR (r.status = ? AND tasks.node_key = ? AND (
+					(tasks.kind = ? AND COALESCE(tasks.segment_id, '') = ''
+					 AND json_extract(tasks.params_json, '$.op') = 'assemble')
+					OR (tasks.kind = ? AND COALESCE(tasks.segment_id, '') <> ''))))))`
 	if !includeExport {
 		clause += ` AND tasks.kind != ?`
 		args = append(args, string(domain.TaskKindExport))

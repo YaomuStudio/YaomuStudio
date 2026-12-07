@@ -452,8 +452,9 @@ func (s *Scheduler) claim(ctx context.Context, taskID domain.ID) (*claim, bool, 
 				return err
 			}
 			if !domain.RunAllowsDispatch(current.Status) {
-				// 已成功的专属链路/克隆工具可以补跑缺失的完整音轨，不重开 Run。
-				if current.Status != domain.RunStatusSucceeded || !taskAssemblesCloneAudio(task) {
+				// 已成功的专属链路/克隆工具可以补跑缺失的完整音轨，也可以
+				// 在完成后继续句级重抽候选；两者都不重开 Run。
+				if current.Status != domain.RunStatusSucceeded || !taskRunsAfterSuccess(task) {
 					return errSkip
 				}
 			}
@@ -1080,6 +1081,17 @@ func taskAssemblesCloneAudio(task domain.Task) bool {
 	}
 	op, _ := task.Params["op"].(string)
 	return op == "assemble"
+}
+
+// taskRunsAfterSuccess 识别已成功 Run 上仍可执行的 07 收尾工作：完整音轨补齐与
+// 句级重抽候选。它们复用既有输入/产物，不把 Run 重新打开。
+func taskRunsAfterSuccess(task domain.Task) bool {
+	if taskAssemblesCloneAudio(task) {
+		return true
+	}
+	return task.Kind == domain.TaskKindSegment &&
+		task.NodeKey == domain.NodeKeyClone &&
+		task.SegmentID != ""
 }
 
 // adapterForTask 按任务类型选择执行适配器。

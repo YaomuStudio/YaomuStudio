@@ -39,6 +39,9 @@ const props = defineProps<{
   candidates: AudioCandidate[];
   candidateLoading: boolean;
   candidateError: string;
+  /** 任务已结束/Run 不含克隆节点：禁止发起新候选生成的派发。 */
+  candidateDisabled?: boolean;
+  candidateDisabledReason?: string;
   selectedCandidateId?: string;
   playingCandidateId?: string;
 }>();
@@ -397,7 +400,8 @@ function rowMemo(row: EditorRow, index: number): unknown[] {
               size="sm"
               icon="refresh"
               :loading="candidateLoading"
-              :disabled="candidateLoading"
+              :disabled="candidateLoading || candidateDisabled"
+              :title="candidateDisabled ? candidateDisabledReason : undefined"
               @click="emit('generateCandidates')"
             >
               {{ hasCandidates ? rowLabels.regenerate : rowLabels.generate }}
@@ -410,6 +414,9 @@ function rowMemo(row: EditorRow, index: number): unknown[] {
           </div>
           <p v-else-if="candidateError" class="sub__dub-error" role="alert">
             <bdi>{{ candidateError }}</bdi>
+          </p>
+          <p v-else-if="candidateDisabled && !hasCandidates" class="sub__dub-state">
+            {{ candidateDisabledReason }}
           </p>
           <p v-else-if="!hasCandidates" class="sub__dub-state">
             {{ rowLabels.empty }}

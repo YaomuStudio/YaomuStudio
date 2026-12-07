@@ -873,6 +873,7 @@
   "pipeline.candidates.noSegmentTitle": "Nejprve vyberte větu",
   "pipeline.candidates.noSegmentDesc": "Vyberte větu vlevo pro zobrazení jejích kandidátů.",
   "pipeline.candidates.error": "Generování kandidátů selhalo",
+  "pipeline.candidates.terminal": "This run did not finish successfully, so candidates cannot be generated. Start a new run first.",
   "pipeline.candidates.pending": "Generování kandidátů stále běží; výsledky se zobrazí, až budou hotové.",
   "pipeline.candidates.audition": "Konkurz",
   "pipeline.candidates.count.one": "{count} kandidát",

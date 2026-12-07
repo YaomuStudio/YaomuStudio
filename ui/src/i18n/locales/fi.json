@@ -873,6 +873,7 @@
   "pipeline.candidates.noSegmentTitle": "Valitse ensin lause",
   "pipeline.candidates.noSegmentDesc": "Valitse lause vasemmalta nähdäksesi sen ehdokkaat.",
   "pipeline.candidates.error": "Ehdokkaiden tuottaminen epäonnistui",
+  "pipeline.candidates.terminal": "This run did not finish successfully, so candidates cannot be generated. Start a new run first.",
   "pipeline.candidates.pending": "Ehdokkaiden tuottaminen on vielä käynnissä; tulokset näkyvät, kun ne ovat valmiita.",
   "pipeline.candidates.audition": "Koe-esiintyminen",
   "pipeline.candidates.count.one": "{count} kandidaatti",

@@ -873,6 +873,7 @@
   "pipeline.candidates.noSegmentTitle": "Chọn một câu trước",
   "pipeline.candidates.noSegmentDesc": "Chọn một câu bên trái để xem ứng viên của nó.",
   "pipeline.candidates.error": "Tạo ứng viên thất bại",
+  "pipeline.candidates.terminal": "This run did not finish successfully, so candidates cannot be generated. Start a new run first.",
   "pipeline.candidates.pending": "Việc tạo ứng viên vẫn đang chạy; kết quả sẽ hiện khi sẵn sàng.",
   "pipeline.candidates.audition": "Thử giọng",
   "pipeline.candidates.count.one": "{count} ứng viên",

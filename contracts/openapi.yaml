@@ -1473,6 +1473,8 @@ paths:
         为指定句段与语言新建候选与新的 attempt，不覆盖旧候选或其他句。候选生成属于模型执行，
         返回 202 与新 attempt 的任务 ID/编号；完成后候选追加到该句段，通过
         GET /segments/{id}/candidates?language= 读回（或订阅任务事件）。候选文件不可变。
+        来源 Run 已 SUCCEEDED 时仍可重抽：只执行 07 句级任务，不重开 Run、不改变交付状态；
+        Run 为 FAILED/PARTIAL/CANCELED 时拒绝新派发并返回 409。
       parameters:
         - name: id
           in: path
@@ -3801,8 +3803,8 @@ components:
         input_revision_id:
           type: string
           description: >-
-            生成或保存该 revision 时使用的源输入 revision。translation revision 记录
-            当前源 transcription revision（系统生成与人工保存均由 Core 设置）；
+            生成、导入或保存该 revision 时使用的源输入 revision。translation revision 记录
+            当前源 transcription revision（系统生成、导入译稿与人工保存均由 Core 设置）；
             transcription revision 可为空。缺失表示旧数据或无法确定，客户端不得推断为最新，
             可用当前源 transcription revision 与该字段比较检测译文过期。
         style:
