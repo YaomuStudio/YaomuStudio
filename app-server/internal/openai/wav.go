@@ -186,3 +186,53 @@ func fileExists(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && !info.IsDir()
 }
+
+// ffmpegBinary 返回可用的 ffmpeg 可执行文件路径（优先 FFMPEG_BIN）。
+func ffmpegBinary() (string, error) {
+	if binary := strings.TrimSpace(os.Getenv("FFMPEG_BIN")); binary != "" {
+		return binary, nil
+	}
+	found, err := exec.LookPath("ffmpeg")
+	if err != nil || found == "" {
+		return "", fmt.Errorf("openai: ffmpeg unavailable for audio conversion")
+	}
+	return found, nil
+}
+
+// ensureAudioWAV 把网关不支持的媒体输入（如 mp4）转成 PCM WAV。
+//
+// ASR / 分离的网关端点只接受 wav/flac/ogg/mp3；视频输入必须先抽音频。
+// 已经是 .wav 的输入原样复用（不重复转码，模型侧自行重采样）。
+// sampleRate/channels <= 0 时沿用源参数；输出到 dstDir/prefix.wav。
+func ensureAudioWAV(ctx context.Context, src, dstDir, prefix string, sampleRate, channels int) (string, error) {
+	if strings.TrimSpace(src) == "" {
+		return "", fmt.Errorf("openai: empty audio input")
+	}
+	if strings.EqualFold(filepath.Ext(src), ".wav") {
+		return src, nil
+	}
+	binary, err := ffmpegBinary()
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(dstDir, 0o755); err != nil {
+		return "", fmt.Errorf("openai: create audio dir: %w", err)
+	}
+	out := filepath.Join(dstDir, prefix+".wav")
+	args := []string{"-y", "-i", src, "-vn", "-c:a", "pcm_s16le"}
+	if sampleRate > 0 {
+		args = append(args, "-ar", strconv.Itoa(sampleRate))
+	}
+	if channels > 0 {
+		args = append(args, "-ac", strconv.Itoa(channels))
+	}
+	args = append(args, out)
+	cmd := exec.CommandContext(ctx, binary, args...)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		return "", fmt.Errorf("openai: ffmpeg audio conversion failed: %v: %s", err, strings.TrimSpace(string(output)))
+	}
+	if !fileExists(out) {
+		return "", fmt.Errorf("openai: ffmpeg produced no audio")
+	}
+	return out, nil
+}
