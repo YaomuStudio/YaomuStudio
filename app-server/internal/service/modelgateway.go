@@ -81,7 +81,7 @@ func (s *Service) ModelGateway(ctx context.Context) ModelGatewayView {
 		matchDef := ModelSlot{Slot: def.Slot, ModelID: modelID, ModelRef: ref,
 			Aliases: def.Aliases, Capabilities: def.Capabilities}
 		if m, ok := matchModel(matchDef, models); ok {
-			item.Ref = m.Ref
+			item.Ref = m.Identity()
 			item.Preload = m.Preload
 			item.Resident = m.Resident
 			item.ActiveRequests = m.ActiveRequests
@@ -210,7 +210,7 @@ func matchModel(def ModelSlot, models []modelgateway.Model) (modelgateway.Model,
 	for _, m := range models {
 		// ref 名可能被 flashserver 改写（omnivoice_flashrt / hymt2_7b_fp8），
 		// 再用上游 weights_repo（k2-fsa/OmniVoice、Tencent-Hunyuan/Hy-MT2-7B）兜底。
-		for _, key := range []string{m.Ref, m.WeightsRepo} {
+		for _, key := range []string{m.Identity(), m.Ref, m.Model, m.BundleRef, m.WeightsRepo} {
 			slug := modelgateway.Slug(key)
 			if slug == "" {
 				continue
