@@ -166,7 +166,7 @@ test("sorts by recent use or creation time and remembers the choice", async ({ p
   await expect(names).toHaveText(["Alpha", "Beta", "Gamma"]);
 });
 
-test("shows a frozen duration adjustment as recorded but not applied", async ({ page }) => {
+test("shows a frozen duration adjustment as on", async ({ page }) => {
   await seedRunParams(page, { "proj-demo": { adjustDuration: true } });
   await page.goto("/#/projects");
   const card = page
@@ -175,7 +175,7 @@ test("shows a frozen duration adjustment as recorded but not applied", async ({ 
   const row = card
     .locator(".recent-card__detail")
     .filter({ hasText: "Dynamic duration adjustment" });
-  await expect(row).toContainText("Recorded on · not applied");
+  await expect(row).toContainText("On");
 });
 
 test("does not guess false for an unrecorded duration adjustment", async ({ page }) => {

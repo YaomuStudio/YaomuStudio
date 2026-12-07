@@ -133,9 +133,7 @@ test("shows frozen historical run options without replacing form defaults", asyn
 
   const frozen = page.getByTestId("run-options");
   await expect(frozen.locator('[data-option="validateTimestamps"]')).toContainText("Off");
-  await expect(frozen.locator('[data-option="adjustDuration"]')).toContainText(
-    "Recorded on · not applied",
-  );
+  await expect(frozen.locator('[data-option="adjustDuration"]')).toContainText("On");
 
   // 打开配置页时仍使用新建表单默认值，不把历史冻结值回填为表单值。
   await page.getByRole("button", { name: "Edit configuration" }).click();
