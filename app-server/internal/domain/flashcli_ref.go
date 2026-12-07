@@ -8,8 +8,6 @@ var admittedFlashCLIRefs = map[string]struct{}{
 	"asr/qwen3_asr:1.0.1":             {},
 	"aodianyun/paddleocr_v6:1.0.3":    {},
 	"aodianyun/MiniMax-Remover:1.0.5": {},
-	// 8790 网关登记的同一擦除模型 id；Runner 的 flashcli serve 用它。
-	"zibojia/minimax-remover:1.0.5": {},
 }
 
 // AdmittedFlashCLIRef 报告 ref 是否是当前产品允许预拉的模型。
