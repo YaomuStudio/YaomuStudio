@@ -41,6 +41,24 @@ func TestParseSRT(t *testing.T) {
 		}
 	})
 
+	t.Run("non-standard arrows and leading lines", func(t *testing.T) {
+		for _, raw := range []string{
+			"1\n00:00:01,000 -> 00:00:02,000\nA\n",
+			"1\n00:00:01,000 → 00:00:02,000\nA\n",
+			"1\n00:00:01,000 –> 00:00:02,000\nA\n",
+			"note\n1\n00:00:01,000 --> 00:00:02,000\nA\n",
+		} {
+			segments, err := parseSRT([]byte(raw))
+			if err != nil {
+				t.Fatalf("parseSRT(%q): %v", raw, err)
+			}
+			if len(segments) != 1 || segments[0].StartMs != 1000 ||
+				segments[0].EndMs != 2000 || strings.TrimSpace(segments[0].Text) != "A" {
+				t.Fatalf("parseSRT(%q) = %+v", raw, segments)
+			}
+		}
+	})
+
 	invalid := []struct {
 		name string
 		raw  string
