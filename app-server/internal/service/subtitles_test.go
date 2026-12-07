@@ -98,6 +98,16 @@ func TestParseSRT(t *testing.T) {
 		}
 	})
 
+	t.Run("no-cues hint carries structure", func(t *testing.T) {
+		_, err := parseSRT([]byte("hello\nworld\n"))
+		if err == nil {
+			t.Fatal("expected error")
+		}
+		if !strings.Contains(err.Error(), "has_arrow=false") || !strings.Contains(err.Error(), "lines=2") {
+			t.Fatalf("hint missing structure: %v", err)
+		}
+	})
+
 	invalid := []struct {
 		name string
 		raw  string
