@@ -73,6 +73,7 @@ func parseSRT(data []byte) ([]domain.SegmentInput, error) {
 	if len(data) > maxSubtitleBytes {
 		return nil, invalidRequestf("subtitle exceeds %d bytes", maxSubtitleBytes)
 	}
+	original := data
 	data = normalizeSubtitleEncoding(data)
 	text := strings.ReplaceAll(string(data), "\r\n", "\n")
 	text = strings.ReplaceAll(text, "\r", "\n")
@@ -95,7 +96,7 @@ func parseSRT(data []byte) ([]domain.SegmentInput, error) {
 		segments = append(segments, segment)
 	}
 	if len(segments) == 0 {
-		return nil, invalidRequestf("subtitle has no cues%s", subtitleFormatHint(text))
+		return nil, invalidRequestf("subtitle has no cues%s", subtitleFormatHint(original, text))
 	}
 	if err := domain.ValidateSegmentInputs(segments); err != nil {
 		return nil, err
@@ -105,7 +106,7 @@ func parseSRT(data []byte) ([]domain.SegmentInput, error) {
 
 // subtitleFormatHint 在“无可用 cue”时回带结构化线索，便于在本地日志里直接判断格式，
 // 无需外传整份字幕：非空行数、是否含 `-->`/`:`、以及一行时间轴样本（不含对白正文）。
-func subtitleFormatHint(text string) string {
+func subtitleFormatHint(original []byte, text string) string {
 	nonEmpty := 0
 	hasArrow := false
 	hasColon := false
@@ -141,7 +142,11 @@ func subtitleFormatHint(text string) string {
 	if len(runes) > 60 {
 		sample = string(runes[:60]) + "…"
 	}
-	return fmt.Sprintf(" (lines=%d, has_arrow=%v, has_colon=%v, sample=%q)", nonEmpty, hasArrow, hasColon, sample)
+	head := original
+	if len(head) > 16 {
+		head = head[:16]
+	}
+	return fmt.Sprintf(" (lines=%d, has_arrow=%v, has_colon=%v, bytes=%d, head=%x, sample=%q)", nonEmpty, hasArrow, hasColon, len(original), head, sample)
 }
 
 // splitSRTBlocks 按空行切分 cue；忽略文件首尾与块间的多余空白。
