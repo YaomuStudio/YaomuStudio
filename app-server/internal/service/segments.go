@@ -241,11 +241,17 @@ func (s *Service) SelectCandidate(ctx context.Context, idem Idem, segmentID stri
 		}); err != nil {
 			return nil, err
 		}
+		// 抽卡采用后重新合成完整音轨：音色克隆工具/含克隆的专属链路把新的
+		// 选用投影成一条新的 07 完整音轨任务（旧产物保留为历史）。
+		if err := s.refreshCloneAudioAssembly(ctx, tx, segment.ProjectID, req.Language, segmentID, &events); err != nil {
+			return nil, err
+		}
 		return selection, nil
 	})
 	if err != nil {
 		return Response{}, err
 	}
 	s.publish(events...)
+	s.notify()
 	return resp, nil
 }
