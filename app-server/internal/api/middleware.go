@@ -6,10 +6,12 @@ package api
 // 随机端口与 CORS 都不能代替授权（docs/local-api-contract.md §1）。
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -17,6 +19,7 @@ import (
 	"time"
 
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/domain"
+	"github.com/YaomuStudio/YaomuStudio/app-server/internal/logging"
 )
 
 type contextKey int
@@ -195,25 +198,67 @@ func updateAdmissionExcluded(r *http.Request) bool {
 	}
 }
 
-// accessLog 记录方法、路径、状态与耗时；不记录请求体或令牌。
+// 访问日志体量上限：记录用头部有界，超出的部分不读入内存、原样交还 handler。
+const (
+	maxAccessLogBody  = 256 * 1024
+	maxAccessLogField = 4096
+)
+
+func requestHasBody(method string) bool {
+	switch method {
+	case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+		return true
+	default:
+		return false
+	}
+}
+
+func truncateAccess(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n] + "…(truncated)"
+}
+
+// accessLog 记录本地接口方法/路径/查询参数/请求体（脱敏、截断）、状态与耗时。
+// 凭证类只在请求头，不进 body；文本统一 RedactText 脱敏。超大 body 只记前段，
+// 其余用 MultiReader 原样交还 handler，不把整个体读进内存。
 func (s *Server) accessLog(next http.Handler) http.Handler {
 	if s.log == nil {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		started := time.Now()
+		var bodyLog string
+		if r.Body != nil && requestHasBody(r.Method) {
+			head, _ := io.ReadAll(io.LimitReader(r.Body, maxAccessLogBody+1))
+			if len(head) <= maxAccessLogBody {
+				r.Body = io.NopCloser(bytes.NewReader(head))
+				bodyLog = string(head)
+			} else {
+				r.Body = io.NopCloser(io.MultiReader(bytes.NewReader(head), r.Body))
+				bodyLog = string(head[:maxAccessLogBody]) + "…(truncated)"
+			}
+		}
 		recorder := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(recorder, r)
 		if r.URL.Path == "/health/live" && recorder.status == http.StatusOK {
 			return
 		}
-		s.log.Info("api", "api.request", map[string]any{
+		fields := map[string]any{
 			"request_id":  requestIDFrom(r),
 			"method":      r.Method,
 			"path":        r.URL.Path,
 			"status":      recorder.status,
 			"duration_ms": time.Since(started).Milliseconds(),
-		})
+		}
+		if r.URL.RawQuery != "" {
+			fields["query"] = truncateAccess(logging.RedactText(r.URL.RawQuery), 1024)
+		}
+		if strings.TrimSpace(bodyLog) != "" {
+			fields["body"] = truncateAccess(logging.RedactText(bodyLog), maxAccessLogField)
+		}
+		s.log.Info("api", "api.request", fields)
 	})
 }
 
