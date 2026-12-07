@@ -1104,12 +1104,12 @@ func adapterForTask(task domain.Task) (adapter, runtime, model execadapter.Compo
 	case task.Kind == domain.TaskKindNode && task.NodeKey == domain.NodeKeyTranslate:
 		ref := execadapter.ComponentRef{ID: translateAdapterID, Digest: translateAdapterDigest}
 		return ref, ref, model
-	case task.NodeKey == domain.NodeKeyExtract && extractModeForTask(task) == string(domain.ExtractModeASR):
+	case task.NodeKey == domain.NodeKeyExtract && (extractModeForTask(task) == string(domain.ExtractModeASR) || extractModeForTask(task) == string(domain.ExtractModeASROCR)):
+		// asr 与 asr_ocr 都走 ASR 适配器；asr_ocr 由执行器内部同时跑 OCR 并用 OCR
+		// 字幕校正 ASR 文本/时间戳（见 openai/extract_asr_ocr.go）。
 		ref := execadapter.ComponentRef{ID: asrAdapterID, Digest: asrAdapterDigest}
 		return ref, ref, model
-	case task.NodeKey == domain.NodeKeyExtract && (extractModeForTask(task) == string(domain.ExtractModeOCR) || extractModeForTask(task) == string(domain.ExtractModeASROCR)):
-		// asr_ocr（全链路默认“同时”）必须产出 OCR 字幕区域供 05 擦除使用；
-		// 网关 ASR 无位置信息，因此统一走 OCR 适配器（OCR 同时产出 source.srt 与位置）。
+	case task.NodeKey == domain.NodeKeyExtract && extractModeForTask(task) == string(domain.ExtractModeOCR):
 		ref := execadapter.ComponentRef{ID: ocrAdapterID, Digest: ocrAdapterDigest}
 		return ref, ref, model
 	case task.NodeKey == domain.NodeKeyErase:

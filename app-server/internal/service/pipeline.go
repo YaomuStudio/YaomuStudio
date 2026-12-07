@@ -107,7 +107,14 @@ func (s *Service) advancePipeline(ctx context.Context, tx *store.Tx, runID domai
 			}
 		} else {
 			inputs := snap.run.Config.InputRevisionIDs
-			if snap.run.Config.ReuseAudioTrackID != "" {
+			extractMode := domain.ExtractModeASR
+			if snap.run.Config.Extract != nil && snap.run.Config.Extract.Mode.Valid() {
+				extractMode = snap.run.Config.Extract.Mode
+			}
+			if extractMode == domain.ExtractModeOCR || extractMode == domain.ExtractModeASROCR {
+				// OCR / ASR+OCR 需要原始画面做字幕区域识别（ASR+OCR 再从同一媒体抽音频），
+				// 不能换成 03 分离出的人声轨。
+			} else if snap.run.Config.ReuseAudioTrackID != "" {
 				inputs = []string{snap.run.Config.ReuseAudioTrackID}
 			} else if tpl.Has(domain.NodeKeySeparate) {
 				if artifacts := latestSucceededArtifacts(snap.tasks, domain.NodeKeySeparate, ""); len(artifacts) > 0 {

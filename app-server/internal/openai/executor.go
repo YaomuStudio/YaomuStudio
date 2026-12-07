@@ -105,27 +105,13 @@ func (e *Executor) Execute(ctx context.Context, req execadapter.Request, progres
 }
 
 func (e *Executor) executeASR(ctx context.Context, req execadapter.Request, binding execadapter.Binding, progress execadapter.ProgressFunc, logf execadapter.LogFunc) execadapter.Result {
-	adapter, ok := e.adapterForSlot("asr")
-	if !ok {
-		return execadapter.Result{Error: &execadapter.ExecError{Code: string(domain.ErrorCodeCapabilityUnverified), Message: "no asr adapter rule", Retryable: false}, Binding: binding, OutputDir: req.OutputDir}
+	// asr_ocr = ASR 转写 + OCR 字幕校正（文本/时间戳）；见 extract_asr_ocr.go。
+	if extractModeOf(req.Params) == string(domain.ExtractModeASROCR) {
+		return e.executeExtractASROCR(ctx, req, binding, progress, logf)
 	}
-	audioPath, _ := req.Params["input"].(string)
-	if strings.TrimSpace(audioPath) == "" {
-		return execadapter.Result{Error: &execadapter.ExecError{Code: string(domain.ErrorCodeInvalidRequest), Message: "asr input audio missing", Retryable: false}, Binding: binding, OutputDir: req.OutputDir}
-	}
-	language, _ := req.Params["language"].(string)
-	// 网关 ASR 只接受 wav/flac/ogg/mp3；视频输入先抽成 16k 单声道 WAV。
-	if wavPath, convErr := ensureAudioWAV(ctx, audioPath, req.OutputDir, "asr-input", 16000, 1); convErr != nil {
-		return execadapter.Result{Error: &execadapter.ExecError{Code: string(domain.ErrorCodeInvalidRequest), Message: convErr.Error(), Retryable: false}, Binding: binding, OutputDir: req.OutputDir}
-	} else {
-		audioPath = wavPath
-	}
-	if logf != nil {
-		logf("runner", "asr via flashcli gateway", 1)
-	}
-	srt, err := e.client.TranscribeSRT(ctx, adapter, audioPath, language)
-	if err != nil {
-		return execadapter.Result{Error: callFailure(err), Binding: binding, OutputDir: req.OutputDir}
+	srt, execErr := e.transcribe(ctx, req, logf)
+	if execErr != nil {
+		return execadapter.Result{Error: execErr, Binding: binding, OutputDir: req.OutputDir}
 	}
 	if err := writeOutput(req.OutputDir, asrOutputName, srt); err != nil {
 		return execadapter.Result{Error: &execadapter.ExecError{Code: string(domain.ErrorCodeWorkerExited), Message: "write asr srt failed", Retryable: false}, Binding: binding, OutputDir: req.OutputDir}
@@ -134,6 +120,33 @@ func (e *Executor) executeASR(ctx context.Context, req execadapter.Request, bind
 		progress("asr", 1, 1)
 	}
 	return execadapter.Result{Binding: binding, OutputDir: req.OutputDir, Outputs: []execadapter.Output{{RelPath: asrOutputName, SizeBytes: int64(len(srt))}}}
+}
+
+// transcribe 跑一次网关 ASR 并返回 SRT 文本（不落盘）。供 ASR 与 ASR+OCR 复用。
+func (e *Executor) transcribe(ctx context.Context, req execadapter.Request, logf execadapter.LogFunc) (string, *execadapter.ExecError) {
+	adapter, ok := e.adapterForSlot("asr")
+	if !ok {
+		return "", &execadapter.ExecError{Code: string(domain.ErrorCodeCapabilityUnverified), Message: "no asr adapter rule", Retryable: false}
+	}
+	audioPath, _ := req.Params["input"].(string)
+	if strings.TrimSpace(audioPath) == "" {
+		return "", &execadapter.ExecError{Code: string(domain.ErrorCodeInvalidRequest), Message: "asr input audio missing", Retryable: false}
+	}
+	language, _ := req.Params["language"].(string)
+	// 网关 ASR 只接受 wav/flac/ogg/mp3；视频输入先抽成 16k 单声道 WAV。
+	if wavPath, convErr := ensureAudioWAV(ctx, audioPath, req.OutputDir, "asr-input", 16000, 1); convErr != nil {
+		return "", &execadapter.ExecError{Code: string(domain.ErrorCodeInvalidRequest), Message: convErr.Error(), Retryable: false}
+	} else {
+		audioPath = wavPath
+	}
+	if logf != nil {
+		logf("runner", "asr via flashcli gateway", 1)
+	}
+	srt, err := e.client.TranscribeSRT(ctx, adapter, audioPath, language)
+	if err != nil {
+		return "", callFailure(err)
+	}
+	return srt, nil
 }
 
 func (e *Executor) executeTranslate(ctx context.Context, req execadapter.Request, binding execadapter.Binding, progress execadapter.ProgressFunc, logf execadapter.LogFunc) execadapter.Result {

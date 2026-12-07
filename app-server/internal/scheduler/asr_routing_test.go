@@ -36,10 +36,10 @@ func TestAdapterForTaskRoutesASRExtract(t *testing.T) {
 			wantDigest: ocrAdapterDigest,
 		},
 		{
-			name:       "asr-ocr-uses-ocr",
+			name:       "asr-ocr-uses-asr",
 			params:     map[string]any{"extract": map[string]any{"mode": "asr_ocr"}},
-			wantID:     ocrAdapterID,
-			wantDigest: ocrAdapterDigest,
+			wantID:     asrAdapterID,
+			wantDigest: asrAdapterDigest,
 		},
 	}
 	for _, tc := range cases {
