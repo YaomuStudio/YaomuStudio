@@ -408,6 +408,11 @@ func (s *Service) preflightWith(ctx context.Context, q preflightQuerier, in Crea
 		if ok && capability.State == domain.SlotStateReady {
 			continue
 		}
+		// flashserver 网关托管模型时，Core 没有对应的「安装记录」并不代表模型不可用；
+		// 这里不阻断预检，真实可用性由执行期网关返回（FFmpeg 仍按本机工具准入）。
+		if s.modelGateway != nil && slot != domain.CapabilitySlotFFmpeg {
+			continue
+		}
 		code := capability.ReasonCode
 		if code == "" {
 			code = string(domain.ErrorCodeModelNotInstalled)

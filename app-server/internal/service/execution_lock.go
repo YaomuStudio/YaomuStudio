@@ -164,6 +164,24 @@ func (s *Service) freezeExecutionConfig(
 			continue
 		}
 		if !ok || !installationAdmissible(installation) {
+			// flashserver 网关托管模型：Core 没有安装记录时，冻结一个占位完整锁交由
+			// 网关执行（真正的模型/设备由 flashserver 负责）；保持既有存储/运行校验不变。
+			if s.modelGateway != nil && slot != domain.CapabilitySlotFFmpeg {
+				tool, err := cloneExecutionConfig(domain.ExecutionConfig{
+					ModelLock: domain.ReleaseRef{
+						ReleaseID: "flashserver:" + string(slot),
+						Version:   "flashserver",
+						Digest:    "flashserver",
+					},
+					DeviceID: "cpu",
+					Params:   map[string]any{},
+				})
+				if err != nil {
+					return nil, err
+				}
+				frozen[slot] = tool
+				continue
+			}
 			return nil, executionUnverified()
 		}
 		cfg := domain.ExecutionConfig{ModelLock: *installation.Release, Params: map[string]any{}}

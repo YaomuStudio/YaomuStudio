@@ -126,12 +126,17 @@ func parseSRTBlock(lines []string) (domain.SegmentInput, error) {
 	if len(lines) == 0 {
 		return domain.SegmentInput{}, invalidRequestf("empty cue")
 	}
-	timingIndex := 0
-	if isSRTIndex(strings.TrimSpace(lines[0])) {
-		timingIndex = 1
+	// 不假定序号/时间轴的固定行号：块内扫描第一行含时间轴箭头的行，
+	// 兼容前置多余行、缺序号、以及非标准箭头等第三方导出变体。
+	timingIndex := -1
+	for i, line := range lines {
+		if strings.Contains(normalizeTimingArrows(line), "-->") {
+			timingIndex = i
+			break
+		}
 	}
-	if timingIndex >= len(lines) {
-		return domain.SegmentInput{}, invalidRequestf("missing timing line")
+	if timingIndex < 0 {
+		return domain.SegmentInput{}, invalidRequestf("timing line missing -->")
 	}
 	start, end, err := parseSRTTiming(lines[timingIndex])
 	if err != nil {
@@ -160,9 +165,26 @@ func isSRTIndex(value string) bool {
 	return true
 }
 
+// normalizeTimingArrows 把常见非标准时间轴箭头统一为 `-->`，兼容第三方工具导出的 SRT。
+// 先把合法的 `-->` 用占位符保护起来，避免把 `->` 再次替换成 `--->`。
+func normalizeTimingArrows(line string) string {
+	const marker = "\x00srt-arrow\x00"
+	line = strings.ReplaceAll(line, "-->", marker)
+	replacer := strings.NewReplacer(
+		"->", "-->",
+		"–>", "-->",
+		"—>", "-->",
+		"→", "-->",
+		"⇒", "-->",
+		"⟶", "-->",
+	)
+	line = replacer.Replace(line)
+	return strings.ReplaceAll(line, marker, "-->")
+}
+
 // parseSRTTiming 解析 `start --> end`，忽略时间戳后的定位/样式提示。
 func parseSRTTiming(line string) (domain.Millis, domain.Millis, error) {
-	parts := strings.SplitN(line, "-->", 2)
+	parts := strings.SplitN(normalizeTimingArrows(line), "-->", 2)
 	if len(parts) != 2 {
 		return 0, 0, invalidRequestf("timing line missing -->")
 	}
