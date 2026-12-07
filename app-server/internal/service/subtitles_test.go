@@ -81,6 +81,23 @@ func TestParseSRT(t *testing.T) {
 		}
 	})
 
+	t.Run("timestamps without milliseconds", func(t *testing.T) {
+		raw := "1\n00:00:01 --> 00:00:02\nA\n\n2\n00:05 --> 00:06\nB\n"
+		segments, err := parseSRT([]byte(raw))
+		if err != nil {
+			t.Fatalf("parseSRT: %v", err)
+		}
+		if len(segments) != 2 {
+			t.Fatalf("segments = %d, want 2", len(segments))
+		}
+		if segments[0].StartMs != 1000 || segments[0].EndMs != 2000 || segments[0].Text != "A" {
+			t.Fatalf("cue0 = %+v", segments[0])
+		}
+		if segments[1].StartMs != 5000 || segments[1].EndMs != 6000 || segments[1].Text != "B" {
+			t.Fatalf("cue1 (MM:SS no ms) = %+v", segments[1])
+		}
+	})
+
 	invalid := []struct {
 		name string
 		raw  string

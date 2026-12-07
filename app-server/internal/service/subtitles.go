@@ -95,12 +95,29 @@ func parseSRT(data []byte) ([]domain.SegmentInput, error) {
 		segments = append(segments, segment)
 	}
 	if len(segments) == 0 {
-		return nil, invalidRequestf("subtitle has no cues")
+		return nil, invalidRequestf("subtitle has no cues%s", subtitleFormatHint(text))
 	}
 	if err := domain.ValidateSegmentInputs(segments); err != nil {
 		return nil, err
 	}
 	return segments, nil
+}
+
+// subtitleFormatHint 在“无可用 cue”时回带一行疑似时间轴样本（截断），
+// 便于在本地日志里直接看到实际格式，而无需外传整份字幕。
+func subtitleFormatHint(text string) string {
+	for _, line := range strings.Split(text, "\n") {
+		t := strings.TrimSpace(line)
+		if t == "" || !strings.Contains(t, ":") {
+			continue
+		}
+		runes := []rune(t)
+		if len(runes) > 80 {
+			t = string(runes[:80]) + "…"
+		}
+		return fmt.Sprintf(" (sample: %q)", t)
+	}
+	return ""
 }
 
 // splitSRTBlocks 按空行切分 cue；忽略文件首尾与块间的多余空白。
@@ -174,9 +191,9 @@ func isSRTIndex(value string) bool {
 	return true
 }
 
-// srtTimeTokenRe 匹配字幕时间戳：HH:MM:SS,mmm 或 MM:SS,mmm（毫秒分隔符可为逗号或点）。
+// srtTimeTokenRe 匹配字幕时间戳：HH:MM:SS 或 MM:SS，毫秒(,mmm/.mmm)可省略。
 // 用「一行内两个时间戳」定位时间轴，因此不依赖具体箭头字符（`-->`/`->`/`→`/`~>`…）。
-var srtTimeTokenRe = regexp.MustCompile(`(?:\d{1,2}:)?\d{1,2}:\d{2}[,.]\d{1,3}`)
+var srtTimeTokenRe = regexp.MustCompile(`(?:\d{1,2}:)?\d{1,2}:\d{2}(?:[,.]\d{1,3})?`)
 
 // srtTimingTokens 返回一行内合法的时间戳文本；毫秒位多于 3 位（如 ,1234）的视为非法忽略。
 func srtTimingTokens(line string) []string {
