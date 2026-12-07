@@ -103,8 +103,9 @@ func TestParseSRT(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error")
 		}
-		if !strings.Contains(err.Error(), "has_arrow=false") || !strings.Contains(err.Error(), "lines=2") {
-			t.Fatalf("hint missing structure: %v", err)
+		if !strings.Contains(err.Error(), "has_arrow=false") || !strings.Contains(err.Error(), "lines=2") ||
+			!strings.Contains(err.Error(), `sample="hello"`) {
+			t.Fatalf("hint missing structure/first-line sample: %v", err)
 		}
 	})
 
