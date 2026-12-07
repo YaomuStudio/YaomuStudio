@@ -24,6 +24,8 @@ type subtitleCue struct {
 	start float64
 	end   float64
 	text  string
+	// boxes 是 OCR cue 的字幕区域（源视频坐标，[x1,y1,x2,y2]）；ASR 不用。
+	boxes [][4]int
 }
 
 // TranscribeSRT 调用 ASR 转写并把 verbose_json 合成为 SRT 文本。

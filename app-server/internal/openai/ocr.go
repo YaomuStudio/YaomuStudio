@@ -15,9 +15,11 @@ type OCRLine struct {
 
 // OCRImage 是单张图的 OCR 结果。
 type OCRImage struct {
-	Index int       `json:"index"`
-	Text  string    `json:"text"`
-	Lines []OCRLine `json:"lines"`
+	Index  int       `json:"index"`
+	Width  int       `json:"width"`
+	Height int       `json:"height"`
+	Text   string    `json:"text"`
+	Lines  []OCRLine `json:"lines"`
 }
 
 // OCRResult 是 /v1/ocr 返回的 ocr.result 结构（文字 + 每图行与多边形）。
@@ -35,36 +37,47 @@ func (c *Client) OCR(ctx context.Context, adapter modeladapter.Adapter, imagePat
 	if err != nil {
 		return OCRResult{}, err
 	}
+	return parseOCRResult(result.Object), nil
+}
+
+// parseOCRResult 解析 /v1/ocr 的 {text, images} 结构；单图与批量结果共用。
+func parseOCRResult(object map[string]any) OCRResult {
 	var ocr OCRResult
-	ocr.Text, _ = result.Object["text"].(string)
-	if rawImages, ok := result.Object["images"].([]any); ok {
+	ocr.Text, _ = object["text"].(string)
+	if rawImages, ok := object["images"].([]any); ok {
 		for _, raw := range rawImages {
 			image, ok := raw.(map[string]any)
 			if !ok {
 				continue
 			}
-			item := OCRImage{}
-			item.Index, _ = toInt(image["index"])
-			item.Text, _ = image["text"].(string)
-			if rawLines, ok := image["lines"].([]any); ok {
-				for _, rawLine := range rawLines {
-					line, ok := rawLine.(map[string]any)
-					if !ok {
-						continue
-					}
-					l := OCRLine{}
-					l.Text, _ = line["text"].(string)
-					l.Score, _ = toFloat(line["score"])
-					if poly, ok := line["polygon"].([]any); ok {
-						l.Polygon = poly
-					}
-					item.Lines = append(item.Lines, l)
-				}
-			}
-			ocr.Images = append(ocr.Images, item)
+			ocr.Images = append(ocr.Images, parseOCRImage(image))
 		}
 	}
-	return ocr, nil
+	return ocr
+}
+
+func parseOCRImage(image map[string]any) OCRImage {
+	item := OCRImage{}
+	item.Index, _ = toInt(image["index"])
+	item.Width, _ = toInt(image["width"])
+	item.Height, _ = toInt(image["height"])
+	item.Text, _ = image["text"].(string)
+	if rawLines, ok := image["lines"].([]any); ok {
+		for _, rawLine := range rawLines {
+			line, ok := rawLine.(map[string]any)
+			if !ok {
+				continue
+			}
+			l := OCRLine{}
+			l.Text, _ = line["text"].(string)
+			l.Score, _ = toFloat(line["score"])
+			if poly, ok := line["polygon"].([]any); ok {
+				l.Polygon = poly
+			}
+			item.Lines = append(item.Lines, l)
+		}
+	}
+	return item
 }
 
 func toInt(value any) (int, bool) {

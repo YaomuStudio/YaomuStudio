@@ -825,6 +825,11 @@ func (s *Service) CheckTaskDispatchable(ctx context.Context, q CatalogQuerier, t
 		if capability.State == domain.SlotStateReady {
 			return nil
 		}
+		if s.modelGateway != nil && slot != domain.CapabilitySlotFFmpeg {
+			// 网关托管模型：本地能力目录没有安装记录不代表不可用；真实可用性
+			// 由执行期网关返回，派发不能把它转成无限等待（对齐预检策略）。
+			return nil
+		}
 		code := domain.ErrorCodeModelNotInstalled
 		if capability.State == domain.SlotStateUnverified {
 			code = domain.ErrorCodeCapabilityUnverified
@@ -842,6 +847,9 @@ func (s *Service) CheckTaskDispatchable(ctx context.Context, q CatalogQuerier, t
 			Retryable:  true,
 			ActionIDs:  actions,
 		}
+	}
+	if s.modelGateway != nil && slot != domain.CapabilitySlotFFmpeg {
+		return nil
 	}
 	return &domain.Error{
 		Code:       domain.ErrorCodeModelNotInstalled,

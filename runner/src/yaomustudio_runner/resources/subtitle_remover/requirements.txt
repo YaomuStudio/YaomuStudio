@@ -1,0 +1,9 @@
+# 客户端只做帧/mask 预处理、镜头检测、裁剪与回填，不需要 torch/CUDA。
+# 上界放宽以适配执行镜像 Python 3.14 的可用轮；行为仍以随包客户端为准。
+numpy>=1.24
+scipy>=1.10
+Pillow>=9.2
+opencv-python-headless>=4.8
+scenedetect>=0.6.4
+requests>=2.28
+tqdm>=4.66

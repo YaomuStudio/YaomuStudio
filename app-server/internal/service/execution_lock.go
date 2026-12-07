@@ -19,6 +19,16 @@ func validRelease(ref domain.ReleaseRef) bool {
 		strings.TrimSpace(ref.Version) != "" && strings.TrimSpace(ref.Digest) != ""
 }
 
+// gatewayManagedLock 报告冻结配置是否使用 flashserver 网关占位锁。
+// 该锁只在没有本地安装记录、且 Core 已接入模型网关时由 freezeExecutionConfig
+// 生成；派发复核必须与创建/预检保持同一准入事实，否则任务会永久等待资源。
+func gatewayManagedLock(slot domain.CapabilitySlotKey, ref domain.ReleaseRef) bool {
+	return slot != domain.CapabilitySlotFFmpeg &&
+		ref.ReleaseID == "flashserver:"+string(slot) &&
+		ref.Version == "flashserver" &&
+		ref.Digest == "flashserver"
+}
+
 // installationAdmissible reports the MVP control-plane evidence for an installed
 // model slot: a completed installation with at least one verified file and an
 // immutable release reference. ProbePassed is intentionally not required here
@@ -448,6 +458,14 @@ func (s *Service) checkTaskExecutionLock(ctx context.Context, q CatalogQuerier, 
 		}
 		if !validRelease(cfg.ModelLock) {
 			return executionUnverified()
+		}
+		if gatewayManagedLock(dependencySlot, cfg.ModelLock) {
+			// 网关占位锁没有本地安装记录；只有 Core 确实接入模型网关时才准入，
+			// 真正可用性由执行期网关返回（与预检策略一致）。
+			if s.modelGateway == nil {
+				return executionUnverified()
+			}
+			continue
 		}
 		if fixture, ok := s.executionFixture(dependencySlot); ok && fixture.ModelLock == cfg.ModelLock {
 			continue

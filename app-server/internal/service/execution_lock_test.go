@@ -923,3 +923,37 @@ func TestFreezeExecutionGatewaySynthesizesModelLock(t *testing.T) {
 		t.Fatalf("frozenExecution should accept gateway lock: %v", err)
 	}
 }
+
+// TestGatewayPlaceholderLockIsDispatchable 覆盖创建与派发准入一致：
+// flashserver 网关占位锁在派发复核时不再被当成“缺本地安装记录”，
+// 且网关存在时能力目录未就绪也不转为无限等待。
+func TestGatewayPlaceholderLockIsDispatchable(t *testing.T) {
+	ctx := context.Background()
+	env := newExportTestEnv(t)
+	in := CreateWorkflowRunInput{
+		Template: templateToolExtract,
+		Extract:  &domain.ExtractOptions{Mode: domain.ExtractModeOCR, OCRLanguage: domain.OCRLanguageEnglish},
+	}
+	tpl, err := pipelineTemplateForInput(in)
+	if err != nil {
+		t.Fatalf("template: %v", err)
+	}
+	env.svc.modelGateway = &modelgateway.Client{}
+	env.svc.opts.Capabilities = StaticCapabilities{States: map[domain.CapabilitySlotKey]domain.SlotState{
+		domain.CapabilitySlotOCR: domain.SlotStateUnverified,
+	}}
+	frozen, err := env.svc.freezeExecutionConfig(ctx, env.store, in, tpl)
+	if err != nil {
+		t.Fatalf("freeze with gateway: %v", err)
+	}
+	run := domain.WorkflowRun{Config: domain.RunConfig{Execution: frozen, Extract: in.Extract}}
+	task := frozenTask(t, run, domain.NodeKeyExtract, domain.TaskKindNode, map[string]any{"language": "en"})
+	if err := env.svc.CheckTaskDispatchable(ctx, env.store, task); err != nil {
+		t.Fatalf("gateway OCR dispatch should be admitted: %v", err)
+	}
+
+	env.svc.modelGateway = nil
+	if err := env.svc.CheckTaskDispatchable(ctx, env.store, task); !errors.Is(err, domain.ErrCapabilityUnverified) {
+		t.Fatalf("without gateway dispatch error = %v, want capability unverified", err)
+	}
+}

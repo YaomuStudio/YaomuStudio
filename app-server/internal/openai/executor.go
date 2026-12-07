@@ -19,6 +19,7 @@ const (
 	translateAdapterID  = "translate"
 	voiceCloneAdapterID = "voice_clone"
 	separateAdapterID   = "separate"
+	ocrAdapterID        = "ocr"
 )
 
 // asrOutputName 是 04 节点产物契约要求的唯一 UTF-8 SRT 文件名。
@@ -31,7 +32,7 @@ const voiceCloneOutputName = "candidate.wav"
 // voice_clone 只承接句级重抽（text 存在且非脚本整轨）；整轨/脚本仍回落 Runner。
 func isHandled(adapterID string, params map[string]any) bool {
 	switch adapterID {
-	case asrAdapterID, translateAdapterID, separateAdapterID:
+	case asrAdapterID, translateAdapterID, separateAdapterID, ocrAdapterID:
 		return true
 	case voiceCloneAdapterID:
 		if op, _ := params["op"].(string); op == "script" {
@@ -44,8 +45,8 @@ func isHandled(adapterID string, params map[string]any) bool {
 	}
 }
 
-// Executor 用 OpenAI 网关执行 asr / translate 槽位，实现 scheduler.Executor 接口。
-// 其余适配器由 Router 回落到进程 Runner。
+// Executor 用 OpenAI 网关执行 asr / translate / ocr / voice_clone / separation
+// 槽位，实现 scheduler.Executor 接口。其余适配器由 Router 回落到进程 Runner。
 type Executor struct {
 	client   *Client
 	registry *modeladapter.Registry
@@ -92,6 +93,8 @@ func (e *Executor) Execute(ctx context.Context, req execadapter.Request, progres
 		return e.executeVoiceClone(ctx, req, binding, progress, logf)
 	case separateAdapterID:
 		return e.executeSeparate(ctx, req, binding, progress, logf)
+	case ocrAdapterID:
+		return e.executeOCR(ctx, req, binding, progress, logf)
 	default:
 		return execadapter.Result{
 			Error:     &execadapter.ExecError{Code: string(domain.ErrorCodeInvalidRequest), Message: "adapter not handled", Retryable: false},
