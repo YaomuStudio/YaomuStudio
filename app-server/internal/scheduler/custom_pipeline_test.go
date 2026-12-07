@@ -225,6 +225,20 @@ func TestCustomPipelineEraseKeepsOCRBoundToImportedSource(t *testing.T) {
 		translateTask.InputRevisionIDs[0] != source.CurrentRevisionID {
 		t.Fatalf("06 task = %+v, want imported source revision %s", translateTask, source.CurrentRevisionID)
 	}
+
+	// 04 OCR 结果只作为历史追加，导入的原文 revision 保持为 current，
+	// 否则人工校正会把“译文基于导入原文”误报成“原文已更新”。
+	updated, err := e.st.GetSubtitleTrack(context.Background(), source.ID)
+	if err != nil {
+		t.Fatalf("GetSubtitleTrack: %v", err)
+	}
+	if updated.CurrentRevisionID != source.CurrentRevisionID {
+		t.Fatalf("source current = %s, want imported revision %s",
+			updated.CurrentRevisionID, source.CurrentRevisionID)
+	}
+	if len(updated.Revisions) < 2 {
+		t.Fatalf("OCR result was not kept as history: %+v", updated.Revisions)
+	}
 }
 
 func TestCustomPipelineRejectsAudioForErase(t *testing.T) {
