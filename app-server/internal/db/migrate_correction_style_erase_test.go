@@ -21,9 +21,9 @@ func TestCorrectionStyleEraseMigrationRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newMigrator() error = %v", err)
 	}
-	// 先回滚更新的 0013，隔离 0012 的可回滚性。
-	if err := m.Steps(-1); err != nil {
-		t.Fatalf("down 0013: %v", err)
+	// 先回滚到 0012（与迁移头无关），隔离 0012 的可回滚性。
+	if err := m.Migrate(12); err != nil {
+		t.Fatalf("migrate to 0012: %v", err)
 	}
 	if err := m.Steps(-1); err != nil {
 		t.Fatalf("down 0012: %v", err)
