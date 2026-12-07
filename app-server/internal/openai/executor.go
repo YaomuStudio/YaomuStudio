@@ -341,25 +341,6 @@ func NewRouter(http *Executor, fallback Fallback) *Router {
 	return &Router{http: http, fallback: fallback}
 }
 
-// Readiness 透传回落执行器（Runner）的就绪状态：Runner 初始化/不可用时调度器应把
-// 任务挂起为“等待资源”，而不是派发进未就绪的回落路径（否则组装/ffmpeg 步会失败）。
-func (r *Router) Readiness() execadapter.ExecutorReadiness {
-	if rd, ok := r.fallback.(interface {
-		Readiness() execadapter.ExecutorReadiness
-	}); ok {
-		return rd.Readiness()
-	}
-	return execadapter.ExecutorReadinessReady
-}
-
-// IsolationErr 透传回落执行器的永久隔离状态。
-func (r *Router) IsolationErr() error {
-	if iso, ok := r.fallback.(interface{ IsolationErr() error }); ok {
-		return iso.IsolationErr()
-	}
-	return nil
-}
-
 // Execute 实现 scheduler.Executor 接口。
 func (r *Router) Execute(ctx context.Context, req execadapter.Request, progress execadapter.ProgressFunc, logf execadapter.LogFunc) execadapter.Result {
 	if isHandled(req.Adapter.ID, req.Params) {
