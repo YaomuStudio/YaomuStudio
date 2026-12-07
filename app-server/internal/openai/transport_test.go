@@ -457,3 +457,31 @@ func TestAuthHeaders(t *testing.T) {
 		t.Fatalf("Invoke: %v", err)
 	}
 }
+
+// TestTranslateFlashserverPaths 验证发往 WSL flashserver 的盘符绝对路径被翻译成
+// /mnt/<drive>/...，而非路径取值（language/texts）保持原样不被误伤。
+func TestTranslateFlashserverPaths(t *testing.T) {
+	in := map[string]string{
+		"input":            `C:\Users\Administrator\media\x.wav`,
+		"output_directory": `D:\work\task-1\attempt-1`,
+		"language":         "zh",
+		"texts":            `["带\\斜杠的文本","b"]`,
+		"posix":            "/mnt/c/already/wsl",
+	}
+	out := translateFlashserverPaths(in)
+	if out["input"] != "/mnt/c/Users/Administrator/media/x.wav" {
+		t.Fatalf("input = %q", out["input"])
+	}
+	if out["output_directory"] != "/mnt/d/work/task-1/attempt-1" {
+		t.Fatalf("output_directory = %q", out["output_directory"])
+	}
+	if out["language"] != "zh" {
+		t.Fatalf("language changed: %q", out["language"])
+	}
+	if out["texts"] != in["texts"] {
+		t.Fatalf("texts corrupted: %q", out["texts"])
+	}
+	if out["posix"] != "/mnt/c/already/wsl" {
+		t.Fatalf("posix changed: %q", out["posix"])
+	}
+}
