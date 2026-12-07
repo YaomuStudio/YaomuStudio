@@ -85,7 +85,7 @@ func WithWSLPaths(enabled bool) Option {
 }
 
 // maxLogBody 限制单条请求/响应体日志的字符数，避免超长文本撑爆日志。
-const maxLogBody = 16 * 1024
+const maxLogBody = 64 * 1024
 
 func truncateLog(text string) string {
 	text = logging.RedactText(text)

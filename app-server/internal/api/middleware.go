@@ -213,6 +213,19 @@ func requestHasBody(method string) bool {
 	}
 }
 
+// isRoutinePolling 报告是否为界面高频轮询（任务/运行/导出/快照），这类成功请求
+// 不写访问日志，避免把本地模型（8790）调用等关键日志淹没。
+func isRoutinePolling(r *http.Request) bool {
+	if r.Method != http.MethodGet {
+		return false
+	}
+	switch r.URL.Path {
+	case "/api/v1/tasks", "/api/v1/exports", "/api/v1/snapshot":
+		return true
+	}
+	return strings.HasPrefix(r.URL.Path, "/api/v1/workflow-runs/")
+}
+
 func truncateAccess(s string, n int) string {
 	if len(s) <= n {
 		return s
@@ -243,6 +256,10 @@ func (s *Server) accessLog(next http.Handler) http.Handler {
 		recorder := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(recorder, r)
 		if r.URL.Path == "/health/live" && recorder.status == http.StatusOK {
+			return
+		}
+		// 常规轮询成功不记访问日志，保证本地模型(8790)调用与错误日志不被淹没。
+		if recorder.status < http.StatusBadRequest && isRoutinePolling(r) {
 			return
 		}
 		fields := map[string]any{
