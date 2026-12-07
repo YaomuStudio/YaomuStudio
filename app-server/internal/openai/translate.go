@@ -41,10 +41,21 @@ var promptNames = map[string]string{
 	"sw": "swahili", "kk": "kazakh", "km": "khmer", "uz": "uzbek",
 }
 
-// translatePromptName 把目标语言 code 映射到提示词文件名；未知 code 返回原文。
+// translatePromptName 把目标语言 code 映射到提示词文件名。
+//
+// 区域变体（en-US / fr-CA / de-AT…）回落到基础语言提示词；中文方言
+// （chinese-粤语 等）保留原 code，命中各自方言提示词文件，不会被误判为基础语言。
+// 未知 code 返回原文。
 func translatePromptName(code string) string {
 	if name, ok := promptNames[code]; ok {
 		return name
+	}
+	if !strings.HasPrefix(code, "chinese-") {
+		if idx := strings.IndexAny(code, "-_"); idx > 0 {
+			if name, ok := promptNames[code[:idx]]; ok {
+				return name
+			}
+		}
 	}
 	return code
 }

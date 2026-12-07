@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -68,8 +67,8 @@ func (e *Executor) executeExtractASROCR(ctx context.Context, req execadapter.Req
 		return execadapter.Result{Binding: binding, OutputDir: req.OutputDir, Outputs: []execadapter.Output{{RelPath: asrOutputName, SizeBytes: int64(len(asrSrt))}}}
 	}
 
-	// 3. 合并校正：OCR 校正 ASR 文本与时间戳。
-	merged := mergeASRSRTWithOCR(asrSrt, ocrSrt)
+	// 3. 合并校正：OCR 提供分段/时间戳/位置，ASR 校正文本（先 OCR 提取再用 ASR 校正）。
+	merged := mergeOCRWithASR(ocrSrt, asrSrt)
 	if err := writeOutput(req.OutputDir, asrOutputName, merged); err != nil {
 		return execadapter.Result{Error: &execadapter.ExecError{Code: string(domain.ErrorCodeWorkerExited), Message: "write asr srt failed", Retryable: false}, Binding: binding, OutputDir: req.OutputDir}
 	}
@@ -88,54 +87,54 @@ func (e *Executor) executeExtractASROCR(ctx context.Context, req execadapter.Req
 	return execadapter.Result{Binding: binding, OutputDir: req.OutputDir, Outputs: outputs}
 }
 
-// mergeASRSRTWithOCR 用 OCR 字幕行校正 ASR 转写。
+// mergeOCRWithASR 按文档「先 OCR 提取、再用 ASR 校正」合并：
 //
-// 对每条 ASR 句，找时间重叠最多的未用 OCR 行；重叠占 ASR 时长 ≥50% 时采用 OCR 的
-// 文本与起止时间（文本 + 时间戳修正），否则保留 ASR。未被任何 ASR 句命中的 OCR 行
-// （画面上有字幕但没识别到对应语音）也保留，最后按时间排序并修正重叠。
-func mergeASRSRTWithOCR(asrSrt, ocrSrt string) string {
-	asr := parseSRTCues(asrSrt)
+//   - OCR 提供字幕分段、起止时间戳（以及 05 擦除用的位置，由调用方另存）。
+//   - ASR 提供语音转写，用来校正 OCR 行的文本：每条 ASR 句只校正与其时间重叠最大、
+//     且重叠占该 OCR 行时长 ≥50% 的那一行，避免同一句 ASR 文本重复落到多行。
+//   - 没有 ASR 覆盖的 OCR 行保留 OCR 原文（例如纯画面文字）。
+//
+// OCR 为空回退 ASR；ASR 为空回退 OCR。注：逐字校正需要词级强制对齐，当前用句级
+// 时间重叠做保守校正，不会用低置信 ASR 覆盖整行。
+func mergeOCRWithASR(ocrSrt, asrSrt string) string {
 	ocr := parseSRTCues(ocrSrt)
+	asr := parseSRTCues(asrSrt)
 	if len(ocr) == 0 {
 		return asrSrt
 	}
 	if len(asr) == 0 {
 		return ocrSrt
 	}
-	used := make([]bool, len(ocr))
-	out := make([]subtitleCue, 0, len(asr)+len(ocr))
-	for _, a := range asr {
-		asrDur := a.end - a.start
-		var idxs []int
-		totalOverlap := 0.0
-		for i, o := range ocr {
-			if used[i] {
+	corrected := make([]string, len(ocr))
+	for i := range corrected {
+		corrected[i] = ocr[i].text
+	}
+	used := make([]bool, len(asr))
+	for oi, o := range ocr {
+		ocrDur := o.end - o.start
+		best := -1
+		bestOverlap := 0.0
+		for ai, a := range asr {
+			if used[ai] {
 				continue
 			}
-			if ov := cueOverlap(a, o); ov > 0 {
-				idxs = append(idxs, i)
-				totalOverlap += ov
+			if ov := cueOverlap(o, a); ov > bestOverlap {
+				bestOverlap = ov
+				best = ai
 			}
 		}
-		// ASR 一句常覆盖多行字幕：用其覆盖的全部 OCR 行（各自文本+时间戳）替换，
-		// 而不是只取一条，避免剩余 OCR 行被挤成 1ms 碎窗。
-		if asrDur > 0 && len(idxs) > 0 && totalOverlap/asrDur >= 0.5 {
-			sort.SliceStable(idxs, func(x, y int) bool { return ocr[idxs[x]].start < ocr[idxs[y]].start })
-			for _, i := range idxs {
-				used[i] = true
-				out = append(out, ocr[i])
+		if best >= 0 && ocrDur > 0 && bestOverlap/ocrDur >= 0.5 {
+			used[best] = true
+			if text := strings.TrimSpace(asr[best].text); text != "" {
+				corrected[oi] = text
 			}
-			continue
 		}
-		out = append(out, a)
 	}
+	cues := make([]subtitleCue, 0, len(ocr))
 	for i, o := range ocr {
-		if !used[i] {
-			out = append(out, o)
-		}
+		cues = append(cues, subtitleCue{start: o.start, end: o.end, text: corrected[i]})
 	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].start < out[j].start })
-	return renderSRT(fixCues(out))
+	return renderSRT(fixCues(cues))
 }
 
 // cueOverlap 返回两条字幕的时间重叠秒数。
