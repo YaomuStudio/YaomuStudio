@@ -335,11 +335,15 @@ def wait_erase_serve_ready(
     cancel_event: threading.Event,
     timeout_s: float = DEFAULT_SERVE_READY_TIMEOUT_S,
     opener: Callable[..., Any] | None = None,
+    is_alive: Callable[[], bool] | None = None,
 ) -> None:
     """等待 MiniMax-Remover serve 就绪。
 
     ``/health`` 接受 ``ok``/``healthy``；``/v1/video/erase/info`` 有 ``model``
     或 ``limits`` 即视为能力说明可用。
+
+    ``is_alive`` 为托管 serve 的存活探针：serve 一退出（例如模型 ref 无效
+    导致 404）立即失败，而不是空等满 ``timeout_s``（默认 900s）。
     """
 
     import urllib.error
@@ -350,6 +354,8 @@ def wait_erase_serve_ready(
     while True:
         if cancel_event.is_set():
             raise CapabilityCanceled("等待 FlashCLI 擦除 serve 时已取消")
+        if is_alive is not None and not is_alive():
+            raise CapabilityFailed("FlashCLI 擦除 serve 启动后提前退出（进程已结束）")
         for path, check in (
             (
                 "/health",
@@ -702,10 +708,16 @@ class SubtitleEraseAdapter:
             if log is not None:
                 log("runner", "启动受管 FlashCLI 擦除 serve")
             base_url = f"http://127.0.0.1:{serve_port}"
-            (self._health_waiter or wait_erase_serve_ready)(
-                base_url,
-                cancel_event=active_cancel,
-            )
+            if self._health_waiter is not None:
+                # 测试注入的替身不接管进程探针。
+                self._health_waiter(base_url, cancel_event=active_cancel)
+            else:
+                # 托管 serve：process 一退出立即失败，避免空等 900s。
+                wait_erase_serve_ready(
+                    base_url,
+                    cancel_event=active_cancel,
+                    is_alive=lambda: serve.poll() is None,
+                )
             if serve.poll() is not None:
                 raise CapabilityFailed("FlashCLI 擦除 serve 在健康检查后提前退出")
             if log is not None:
