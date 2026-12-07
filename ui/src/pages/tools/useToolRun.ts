@@ -1,6 +1,7 @@
 import { ref } from "vue";
 import { api, ApiError } from "@/api";
 import type { CreateWorkflowRunInput } from "@/api/types";
+import { useProjectsStore } from "@/stores/projects";
 import type { Asset, PipelineNodeKey, PreflightIssue, Project, RunStatus, WorkflowRun } from "@/domain/types";
 import {
   dedupePreflightIssues,
@@ -121,6 +122,7 @@ export async function loadAllNodeArtifacts(
  * 只读取 Core 状态，不在本地推进节点或伪造成功。
  */
 export function useToolRun() {
+  const projectsStore = useProjectsStore();
   const busy = ref(false);
   const phase = ref<ToolRunPhase>("idle");
   const projectId = ref("");
@@ -212,12 +214,17 @@ export function useToolRun() {
         await api.deleteProject(orphan);
       } catch {
         // 回滚失败不掩盖原始错误；用户仍可在项目列表手动删除。
+      } finally {
+        await projectsStore.load();
       }
     };
     try {
       const project = await api.createProject({ name: opts.projectName });
       createdProjectId = project.id;
       projectId.value = project.id;
+      // 工具页直接调用 Core，不经过 projects store；创建后立即刷新列表，
+      // 避免「任务已完成但项目页看不到」。
+      await projectsStore.load();
       const imported = await api.importAssets({
         projectId: project.id,
         paths: [opts.filePath],
@@ -259,12 +266,14 @@ export function useToolRun() {
       runStarted = true;
       run.value = created;
       rememberLastRun(payload.template, created.id);
+      await projectsStore.load();
       const final = await pollRun(
         created.id,
         opts.pollMs ?? 500,
         opts.timeoutMs ?? 60 * 60 * 1000,
         opts.waitForReview,
       );
+      await projectsStore.load();
       if (!final) {
         error.value = { messageKey: "tools.flow.timeout" };
         phase.value = "failed";
