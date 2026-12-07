@@ -104,6 +104,14 @@ mkdir -p "$out/config"
 cp "$root/app-server/config/model-adapter-rules.json" "$out/config/"
 cp -R "$root/app-server/config/translate_prompts" "$out/config/"
 
+# 随包克隆配音合成脚本（Runner 通过 YAOMU_VOICE_CLONE_SCRIPT 定位）。
+if [ -f "$root/voice-clone/voice-clone.py" ]; then
+  cp "$root/voice-clone/voice-clone.py" "$out/voice-clone.py"
+  echo "[build-core] staged voice-clone.py"
+else
+  echo "[build-core] warn: voice-clone/voice-clone.py not found; clone assembly will be unavailable"
+fi
+
 # 随包 Runner 资源清单：版本 + 逐文件 SHA-256，供 Main 异步校验。
 rm -f "$out/runner-manifest.json"
 echo "[build-core] generate runner manifest -> $out/runner-manifest.json"

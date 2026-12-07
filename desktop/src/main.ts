@@ -669,14 +669,23 @@ function createRuntimeController(dataDir: string): RuntimeController {
       } else if (process.platform !== "win32") {
         log(`[bootstrap] bundled host runtime not injected (${hostRuntime.reason})`);
       }
+      const gatewayEnv = resolveOpenAIGatewayEnv();
+      const voiceCloneScript =
+        process.platform === "win32"
+          ? app.isPackaged
+            ? path.join(process.resourcesPath, "core", "voice-clone.py")
+            : path.join(app.getAppPath(), "..", "voice-clone", "voice-clone.py")
+          : undefined;
       runtimeEnv = {
         ...resolveReleaseEnv(),
-        ...resolveOpenAIGatewayEnv(),
+        ...gatewayEnv,
         ...hostRuntime.env,
         ...resolveWslRunnerEnv({
           tools: wslPreparation.tools,
           runtimeReady: wslPreparation.runtimeReady,
           bundledRunner,
+          openaiBaseUrl: gatewayEnv.FLASHCLI_OPENAI_BASE_URL,
+          voiceCloneScript,
         }),
       };
       if (runtimeEnv.YAOMU_WSL_RUNNER_COMMAND) {

@@ -82,6 +82,10 @@ export type WslRunnerOptions = {
   bundledRunner?: BundledRunnerDescriptor | null;
   /** 读取环境变量；默认 process.env。 */
   env?: NodeJS.ProcessEnv;
+  /** 随包的 voice-clone.py 路径（Windows 路径；Runner 侧会映射为 /mnt）。 */
+  voiceCloneScript?: string;
+  /** OpenAI 网关基址；注入给 Runner，使 voice-clone.py 走 /v1 而非自起 flashcli。 */
+  openaiBaseUrl?: string;
 };
 
 export interface WslProbeOptions {
@@ -798,6 +802,13 @@ export function resolveWslRunnerEnv(options: WslRunnerOptions = {}): NodeJS.Proc
 
   const python = env.YAOMU_WSL_PYTHON?.trim() || "python3";
   const envPairs = runnerEnvPairs(env, options.tools);
+  // 让 Runner 能找到随包的 voice-clone.py 合成脚本，并优先用 8790 网关做 TTS。
+  if (options.voiceCloneScript?.trim()) {
+    envPairs.push(`YAOMU_VOICE_CLONE_SCRIPT=${options.voiceCloneScript.trim()}`);
+  }
+  if (options.openaiBaseUrl?.trim()) {
+    envPairs.push(`FLASHCLI_OPENAI_BASE_URL=${options.openaiBaseUrl.trim()}`);
+  }
   const packaged = options.packaged ?? app.isPackaged;
   if (packaged) {
     // 打包态绝不推导仓库内 Runner；只接受 Main 异步校验后的随包描述。
