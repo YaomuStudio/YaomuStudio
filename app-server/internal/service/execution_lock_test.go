@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/domain"
+	"github.com/YaomuStudio/YaomuStudio/app-server/internal/modelgateway"
 )
 
 func TestCheckTaskDispatchableRejectsMissingLock(t *testing.T) {
@@ -883,5 +884,42 @@ func TestFreezeExecutionTranslateUsesToolReadiness(t *testing.T) {
 	}
 	if _, err := env.svc.freezeExecutionConfig(ctx, env.store, in, tpl); !errors.Is(err, domain.ErrCapabilityUnverified) {
 		t.Fatalf("freeze without mlstools error = %v, want capability unverified", err)
+	}
+}
+
+// TestFreezeExecutionGatewaySynthesizesModelLock 覆盖 flashserver 网关模式：
+// 模型槽没有 Core 安装记录时，冻结出占位完整锁(cpu)并可被运行时校验接受；
+// 未接网关时保持既有「能力未验证」拒绝。
+func TestFreezeExecutionGatewaySynthesizesModelLock(t *testing.T) {
+	ctx := context.Background()
+	env := newExportTestEnv(t)
+	in := CreateWorkflowRunInput{
+		Template: templateToolExtract,
+		Extract:  &domain.ExtractOptions{Mode: domain.ExtractModeOCR, OCRLanguage: domain.OCRLanguageEnglish},
+	}
+	tpl, err := pipelineTemplateForInput(in)
+	if err != nil {
+		t.Fatalf("template: %v", err)
+	}
+
+	if _, err := env.svc.freezeExecutionConfig(ctx, env.store, in, tpl); !errors.Is(err, domain.ErrCapabilityUnverified) {
+		t.Fatalf("freeze without gateway error = %v, want capability unverified", err)
+	}
+
+	env.svc.modelGateway = &modelgateway.Client{}
+	frozen, err := env.svc.freezeExecutionConfig(ctx, env.store, in, tpl)
+	if err != nil {
+		t.Fatalf("freeze with gateway: %v", err)
+	}
+	ocr, ok := frozen[domain.CapabilitySlotOCR]
+	if !ok {
+		t.Fatal("frozen execution missing OCR slot")
+	}
+	if ocr.DeviceID != "cpu" || !validRelease(ocr.ModelLock) {
+		t.Fatalf("OCR lock = %+v, want cpu + complete release", ocr)
+	}
+	run := domain.WorkflowRun{Config: domain.RunConfig{Execution: frozen, Extract: in.Extract}}
+	if _, err := frozenExecution(run, domain.NodeKeyExtract); err != nil {
+		t.Fatalf("frozenExecution should accept gateway lock: %v", err)
 	}
 }
