@@ -124,8 +124,18 @@ def _parse_audio_inputs(value: object) -> list[AudioMixInput]:
     return items
 
 
-def _subtitle_entry(subtitle_path: str, overlay_type: str) -> dict[str, Any]:
-    return {"url": subtitle_path, "overlay": True, "overlay_type": overlay_type}
+def _subtitle_entry(
+    subtitle_path: str, overlay_type: str, overlay_style: Any | None
+) -> dict[str, Any]:
+    entry: dict[str, Any] = {
+        "url": subtitle_path,
+        "overlay": True,
+        "overlay_type": overlay_type,
+    }
+    # Core 已按分辨率把字号等换算成归一化 overlay_style，透传即可。
+    if isinstance(overlay_style, dict) and overlay_style:
+        entry["overlay_style"] = overlay_style
+    return entry
 
 
 def _build_payload(
@@ -135,11 +145,12 @@ def _build_payload(
     subtitle_path: str,
     output_path: str,
     overlay_type: str,
+    overlay_style: Any | None = None,
 ) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "video_url": video_url,
         "video_an": True,
-        "subtitle_list": [_subtitle_entry(subtitle_path, overlay_type)],
+        "subtitle_list": [_subtitle_entry(subtitle_path, overlay_type, overlay_style)],
         "output_path": output_path,
     }
     if voice_url:
@@ -240,7 +251,13 @@ class MlstoolsVideoMerge:
                 voice_url = voice_abs
 
         payload = _build_payload(
-            video_url, voice_url, ambience, subtitle_path, output_abs, overlay_type
+            video_url,
+            voice_url,
+            ambience,
+            subtitle_path,
+            output_abs,
+            overlay_type,
+            params.get("style"),
         )
         argv = [mlstools_bin, "--tool", "video_merge", "--input", json.dumps(payload, ensure_ascii=False)]
         with self._lock:
