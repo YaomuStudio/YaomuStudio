@@ -59,6 +59,28 @@ func TestParseSRT(t *testing.T) {
 		}
 	})
 
+	t.Run("skips webvtt header and accepts mm:ss and odd separators", func(t *testing.T) {
+		raw := "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nA\n\n" +
+			"00:00:03,000 ~> 00:00:04,000\nB\n\n" +
+			"01:05,000 ＞ 01:06,000\nC\n"
+		segments, err := parseSRT([]byte(raw))
+		if err != nil {
+			t.Fatalf("parseSRT: %v", err)
+		}
+		if len(segments) != 3 {
+			t.Fatalf("segments = %d, want 3: %+v", len(segments), segments)
+		}
+		if segments[0].StartMs != 1000 || segments[0].EndMs != 2000 || segments[0].Text != "A" {
+			t.Fatalf("cue0 = %+v", segments[0])
+		}
+		if segments[1].StartMs != 3000 || segments[1].EndMs != 4000 || segments[1].Text != "B" {
+			t.Fatalf("cue1 = %+v", segments[1])
+		}
+		if segments[2].StartMs != 65000 || segments[2].EndMs != 66000 || segments[2].Text != "C" {
+			t.Fatalf("cue2 (MM:SS) = %+v", segments[2])
+		}
+	})
+
 	invalid := []struct {
 		name string
 		raw  string

@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode/utf16"
@@ -82,11 +83,19 @@ func parseSRT(data []byte) ([]domain.SegmentInput, error) {
 	}
 	segments := make([]domain.SegmentInput, 0, len(blocks))
 	for i, block := range blocks {
+		// 跳过不含时间轴的非 cue 块（WEBVTT 头、标题/元数据等），
+		// 避免因为第 1 块是头部而整份文件被判为畸形。
+		if !blockHasTiming(block) {
+			continue
+		}
 		segment, err := parseSRTBlock(block)
 		if err != nil {
 			return nil, fmt.Errorf("subtitle cue %d: %w", i+1, err)
 		}
 		segments = append(segments, segment)
+	}
+	if len(segments) == 0 {
+		return nil, invalidRequestf("subtitle has no cues")
 	}
 	if err := domain.ValidateSegmentInputs(segments); err != nil {
 		return nil, err
@@ -126,11 +135,11 @@ func parseSRTBlock(lines []string) (domain.SegmentInput, error) {
 	if len(lines) == 0 {
 		return domain.SegmentInput{}, invalidRequestf("empty cue")
 	}
-	// 不假定序号/时间轴的固定行号：块内扫描第一行含时间轴箭头的行，
-	// 兼容前置多余行、缺序号、以及非标准箭头等第三方导出变体。
+	// 不假定序号/时间轴的固定行号：块内扫描「一行内出现 ≥2 个时间戳」的行作为
+	// 时间轴，兼容前置多余行、缺序号、以及任意箭头/分隔符（`-->`/`->`/`→`/`~>`…）。
 	timingIndex := -1
 	for i, line := range lines {
-		if strings.Contains(normalizeTimingArrows(line), "-->") {
+		if len(srtTimingTokens(line)) >= 2 {
 			timingIndex = i
 			break
 		}
@@ -165,34 +174,44 @@ func isSRTIndex(value string) bool {
 	return true
 }
 
-// normalizeTimingArrows 把常见非标准时间轴箭头统一为 `-->`，兼容第三方工具导出的 SRT。
-// 先把合法的 `-->` 用占位符保护起来，避免把 `->` 再次替换成 `--->`。
-func normalizeTimingArrows(line string) string {
-	const marker = "\x00srt-arrow\x00"
-	line = strings.ReplaceAll(line, "-->", marker)
-	replacer := strings.NewReplacer(
-		"->", "-->",
-		"–>", "-->",
-		"—>", "-->",
-		"→", "-->",
-		"⇒", "-->",
-		"⟶", "-->",
-	)
-	line = replacer.Replace(line)
-	return strings.ReplaceAll(line, marker, "-->")
+// srtTimeTokenRe 匹配字幕时间戳：HH:MM:SS,mmm 或 MM:SS,mmm（毫秒分隔符可为逗号或点）。
+// 用「一行内两个时间戳」定位时间轴，因此不依赖具体箭头字符（`-->`/`->`/`→`/`~>`…）。
+var srtTimeTokenRe = regexp.MustCompile(`(?:\d{1,2}:)?\d{1,2}:\d{2}[,.]\d{1,3}`)
+
+// srtTimingTokens 返回一行内合法的时间戳文本；毫秒位多于 3 位（如 ,1234）的视为非法忽略。
+func srtTimingTokens(line string) []string {
+	locs := srtTimeTokenRe.FindAllStringIndex(line, -1)
+	tokens := make([]string, 0, len(locs))
+	for _, loc := range locs {
+		if loc[1] < len(line) && line[loc[1]] >= '0' && line[loc[1]] <= '9' {
+			continue
+		}
+		tokens = append(tokens, line[loc[0]:loc[1]])
+	}
+	return tokens
 }
 
-// parseSRTTiming 解析 `start --> end`，忽略时间戳后的定位/样式提示。
+// blockHasTiming 报告块内是否存在时间轴行（含 ≥2 个时间戳）。
+func blockHasTiming(lines []string) bool {
+	for _, line := range lines {
+		if len(srtTimingTokens(line)) >= 2 {
+			return true
+		}
+	}
+	return false
+}
+
+// parseSRTTiming 解析一行的起止时间戳；不依赖具体箭头/分隔符。
 func parseSRTTiming(line string) (domain.Millis, domain.Millis, error) {
-	parts := strings.SplitN(normalizeTimingArrows(line), "-->", 2)
-	if len(parts) != 2 {
+	tokens := srtTimingTokens(line)
+	if len(tokens) < 2 {
 		return 0, 0, invalidRequestf("timing line missing -->")
 	}
-	start, err := parseSRTTime(parts[0])
+	start, err := parseSRTTime(tokens[0])
 	if err != nil {
 		return 0, 0, err
 	}
-	end, err := parseSRTTime(parts[1])
+	end, err := parseSRTTime(tokens[1])
 	if err != nil {
 		return 0, 0, err
 	}
@@ -214,18 +233,23 @@ func parseSRTTime(raw string) (domain.Millis, error) {
 	}
 	value = strings.Replace(value, ",", ".", 1)
 	parts := strings.Split(value, ":")
-	if len(parts) != 3 {
+	var hoursPart, minutesPart, secondsPart string
+	switch len(parts) {
+	case 3:
+		hoursPart, minutesPart, secondsPart = parts[0], parts[1], parts[2]
+	case 2: // 兼容省略小时的 MM:SS,mmm
+		hoursPart, minutesPart, secondsPart = "0", parts[0], parts[1]
+	default:
 		return 0, invalidRequestf("timestamp %q must be HH:MM:SS,mmm", raw)
 	}
-	hours, err := strconv.ParseInt(parts[0], 10, 64)
+	hours, err := strconv.ParseInt(hoursPart, 10, 64)
 	if err != nil || hours < 0 {
 		return 0, invalidRequestf("invalid timestamp hours in %q", raw)
 	}
-	minutes, err := strconv.ParseInt(parts[1], 10, 64)
+	minutes, err := strconv.ParseInt(minutesPart, 10, 64)
 	if err != nil || minutes < 0 || minutes > 59 {
 		return 0, invalidRequestf("invalid timestamp minutes in %q", raw)
 	}
-	secondsPart := parts[2]
 	seconds, millis, err := parseSRTSeconds(secondsPart)
 	if err != nil {
 		return 0, invalidRequestf("invalid timestamp seconds in %q", raw)
