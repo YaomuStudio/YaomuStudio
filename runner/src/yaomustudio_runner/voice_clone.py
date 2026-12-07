@@ -88,6 +88,7 @@ _PARAM_KEYS = frozenset(
         "output_path",
         "segments_out",
         "candidates",
+        "adjust_duration",
         "device",
         "mock_delay_ms",
         "mock_fail",
