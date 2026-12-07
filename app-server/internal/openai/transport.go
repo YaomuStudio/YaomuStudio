@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/domain"
+	"github.com/YaomuStudio/YaomuStudio/app-server/internal/execadapter"
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/logging"
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/modeladapter"
 )
@@ -280,9 +281,27 @@ func (c *Client) buildRequest(ctx context.Context, adapter modeladapter.Adapter,
 	return req, nil
 }
 
+// translateFlashserverPaths 把发往 WSL flashserver 的 Windows 盘符绝对路径翻译成
+// /mnt/<drive>/...。只转换盘符绝对路径；language/texts 等非路径取值保持原样，
+// 避免误伤含反斜杠的文本。multipart 上传（in.Files）由宿主打开，不在此翻译。
+func translateFlashserverPaths(in map[string]string) map[string]string {
+	if len(in) == 0 {
+		return in
+	}
+	out := make(map[string]string, len(in))
+	for key, value := range in {
+		if execadapter.IsWindowsAbsPath(value) {
+			out[key] = execadapter.WindowsToWSL(value)
+		} else {
+			out[key] = value
+		}
+	}
+	return out
+}
+
 // buildBody 依据端点和规则构造请求体。
 func (c *Client) buildBody(adapter modeladapter.Adapter, spec endpointSpec, in Input) (io.Reader, string, error) {
-	values := in.Values
+	values := translateFlashserverPaths(in.Values)
 	if values == nil {
 		values = map[string]string{}
 	}

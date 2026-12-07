@@ -124,3 +124,8 @@ func looksLikeWindowsAbs(p string) bool {
 	// UNC 暂不转换。
 	return false
 }
+
+// IsWindowsAbsPath 报告 p 是否为盘符绝对路径（供跨包判断是否需要 WSL 路径翻译）。
+func IsWindowsAbsPath(p string) bool {
+	return looksLikeWindowsAbs(strings.TrimSpace(p))
+}
