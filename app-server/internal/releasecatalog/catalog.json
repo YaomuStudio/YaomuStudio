@@ -439,6 +439,480 @@
           "size": 10767
         }
       ]
+    },
+    {
+      "slots": [
+        "ocr"
+      ],
+      "release": {
+        "release_id": "fh-ocr-paddleocr_v6-1.0.3",
+        "version": "1.0.3",
+        "digest": "sha256:511d6e0b4b181604a34ca6b7d727b206d04c936e2d301216e0b9a90d646ff1f8",
+        "channel": "product-admitted-interim"
+      },
+      "download_bytes": 84414685,
+      "cache_reuse_bytes": 0,
+      "install_bytes": 84414685,
+      "peak_staging_bytes": 84414685,
+      "permissions": [
+        "filesystem_write"
+      ],
+      "license": {
+        "license_id": "flashhub-candidate-unverified",
+        "license_name": "FlashHub candidate (license unverified; product interim lock)",
+        "notice_keys": [
+          "installation.license_unverified"
+        ]
+      },
+      "requires_restart": false,
+      "flashcli_ref": "aodianyun/paddleocr_v6:1.0.3",
+      "source": {
+        "flashhub_repo": "aodianyun/paddleocr_v6",
+        "flashhub_repo_id": 34,
+        "flashhub_version_id": 194,
+        "release_status": "released",
+        "note": "Product-admitted interim SHA-256 lock computed from CDN bytes. NOT a signed ReleaseManifest. release.digest = sha256 over sorted rel_path\nsha256\n lines."
+      },
+      "files": [
+        {
+          "rel_path": "README.md",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/34/versions/194/README.md",
+          "sha256": "581ca670a9b018ea4cf33931895eb90d24839e5bcd458c897aa564801f819ef0",
+          "size": 8735
+        },
+        {
+          "rel_path": "flash_rt/BUNDLE_VERSION",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/34/versions/194/flash_rt/BUNDLE_VERSION",
+          "sha256": "3ade0dbaeb6e3def4bbe4efe13e5fbf68eefb0d16395fcb59e0cb4aaf8a61cc8",
+          "size": 322
+        },
+        {
+          "rel_path": "flash_rt/__init__.py",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/34/versions/194/flash_rt/__init__.py",
+          "sha256": "b470f13ccf7a52e15dd596014d509332272525c40756af103de67838a5b46269",
+          "size": 4004
+        },
+        {
+          "rel_path": "flash_rt/_extensions.py",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/34/versions/194/flash_rt/_extensions.py",
+          "sha256": "5dff3a027d7f046a9e8ec8a3220357ac283d28d6e67db4dc44aa59a88ce482d0",
+          "size": 5174
+        },
+        {
+          "rel_path": "flash_rt/models/__init__.py",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/34/versions/194/flash_rt/models/__init__.py",
+          "sha256": "beddefcd6a1fe2dc23b881ea48de26a680c73694b49c44398b40faaf6aa141b6",
+          "size": 500
+        },
+        {
+          "rel_path": "flash_rt/models/paddleocr_v6/model_rtx.py",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/34/versions/194/flash_rt/models/paddleocr_v6/model_rtx.py",
+          "sha256": "ebab6785991759c79de5e04392b6b1627babe08525dd6cc18f839dbba8eae95e",
+          "size": 54857
+        },
+        {
+          "rel_path": "flash_rt/models/paddleocr_v6/ops.py",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/34/versions/194/flash_rt/models/paddleocr_v6/ops.py",
+          "sha256": "ca2f133eb26a1998663397bae2eceb73e6190c9ebd29998c81c6d519ba553e8e",
+          "size": 10502
+        },
+        {
+          "rel_path": "flash_rt/models/paddleocr_v6/pipeline_rtx.py",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/34/versions/194/flash_rt/models/paddleocr_v6/pipeline_rtx.py",
+          "sha256": "4f2294998d0e668530e85e96c937a31d7cdbf8bef86269c520884e2151bec889",
+          "size": 45829
+        },
+        {
+          "rel_path": "flash_rt/models/paddleocr_v6/weights.py",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/34/versions/194/flash_rt/models/paddleocr_v6/weights.py",
+          "sha256": "513b19aab56f6c151414d59423034f687c2fb61d1fabc67281f26baa6d1cd295",
+          "size": 5107
+        },
+        {
+          "rel_path": "flashcli-bundle.json",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/34/versions/194/flashcli-bundle.json",
+          "sha256": "a147c8c1a14b7beb4279db5489e4283871843e4bb4ec12a550b554ff87be3e96",
+          "size": 8192
+        },
+        {
+          "rel_path": "ocr_serve/__init__.py",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/34/versions/194/ocr_serve/__init__.py",
+          "sha256": "ebad60d52c93f458ea476f57a59699a4144510fbdc4e92be8e6f72ed2b73f597",
+          "size": 412
+        },
+        {
+          "rel_path": "ocr_serve/backend.py",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/34/versions/194/ocr_serve/backend.py",
+          "sha256": "96bf8e6ae00d12be39e2f9e9afb96c4b7bee20055111c3f5390a5f707bde8a1f",
+          "size": 10888
+        },
+        {
+          "rel_path": "ocr_serve/datatypes.py",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/34/versions/194/ocr_serve/datatypes.py",
+          "sha256": "60af652e1ad4b261b9ddc67b45e3702ab20a0ac24199c02b4ee6003820ebbfa5",
+          "size": 6645
+        },
+        {
+          "rel_path": "ocr_serve/media.py",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/34/versions/194/ocr_serve/media.py",
+          "sha256": "f2351853bf0d25fa5493a44651be31adaae3467db8231b8b42882c9db9dbafe8",
+          "size": 14427
+        },
+        {
+          "rel_path": "ocr_serve/openai_api.py",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/34/versions/194/ocr_serve/openai_api.py",
+          "sha256": "7d83284f63bc9dfbd9df063fdd7a0dcd1efd16d6e6b8af47c12b6d6b3fb00d9f",
+          "size": 21061
+        },
+        {
+          "rel_path": "ocr_serve/server.py",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/34/versions/194/ocr_serve/server.py",
+          "sha256": "58aa423b9699315148b361f1d0ecec34f1bf616769a622074faeb573c6a64674",
+          "size": 36091
+        },
+        {
+          "rel_path": "run.py",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/34/versions/194/run.py",
+          "sha256": "3cef05d0f2a37057f8d976703c8cc61060fd3ae550c0e732362d2ee342be6fb7",
+          "size": 6910
+        },
+        {
+          "rel_path": "runtime/sm120-cu130-linux-x86_64-py312/flash_rt_fa2-7717f197-sm120-cu130-linux-x86_64-py312.so",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/34/versions/194/runtime/sm120-cu130-linux-x86_64-py312/flash_rt_fa2-7717f197-sm120-cu130-linux-x86_64-py312.so",
+          "sha256": "d0bb3fb548845209885f64803de4cfa67e7ac07310f94ff47ccf3919a6c0a634",
+          "size": 10052096
+        },
+        {
+          "rel_path": "runtime/sm120-cu130-linux-x86_64-py312/flash_rt_kernels-7717f197-sm120-cu130-linux-x86_64-py312.so",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/34/versions/194/runtime/sm120-cu130-linux-x86_64-py312/flash_rt_kernels-7717f197-sm120-cu130-linux-x86_64-py312.so",
+          "sha256": "1cf8f272e272ea9a0d18e9d097926da4266668d4385c2bdcf7a032f6f49a31d6",
+          "size": 36628136
+        },
+        {
+          "rel_path": "runtime/sm86-cu130-linux-x86_64-py312/flash_rt_fa2-7717f197-sm86-cu130-linux-x86_64-py312.so",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/34/versions/194/runtime/sm86-cu130-linux-x86_64-py312/flash_rt_fa2-7717f197-sm86-cu130-linux-x86_64-py312.so",
+          "sha256": "ce7149d30771a0fa321238b6fb2256df6967f9528098ba923cacb76f234f8851",
+          "size": 1864192
+        },
+        {
+          "rel_path": "runtime/sm86-cu130-linux-x86_64-py312/flash_rt_kernels-7717f197-sm86-cu130-linux-x86_64-py312.so",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/34/versions/194/runtime/sm86-cu130-linux-x86_64-py312/flash_rt_kernels-7717f197-sm86-cu130-linux-x86_64-py312.so",
+          "sha256": "0ff3defcfc1a1ca67f92173b33410d4d57fd25d68e58b8dc3f8f13cbe524581f",
+          "size": 16919728
+        },
+        {
+          "rel_path": "runtime/sm89-cu130-linux-x86_64-py312/flash_rt_fa2-7717f197-sm89-cu130-linux-x86_64-py312.so",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/34/versions/194/runtime/sm89-cu130-linux-x86_64-py312/flash_rt_fa2-7717f197-sm89-cu130-linux-x86_64-py312.so",
+          "sha256": "0488a1d0c7ec7674cf6cf77576e94029c7bad61520878e6a8b3e69b918455c51",
+          "size": 1864192
+        },
+        {
+          "rel_path": "runtime/sm89-cu130-linux-x86_64-py312/flash_rt_kernels-7717f197-sm89-cu130-linux-x86_64-py312.so",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/34/versions/194/runtime/sm89-cu130-linux-x86_64-py312/flash_rt_kernels-7717f197-sm89-cu130-linux-x86_64-py312.so",
+          "sha256": "a6fb4d34963ece7b99c81a4c29d2163ced57cc0caea00726c31dfc86397f31a7",
+          "size": 16846128
+        },
+        {
+          "rel_path": "serve.py",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/34/versions/194/serve.py",
+          "sha256": "37a106900ef08487ded3e97d3bc843d7966a6b10a4797b73ba08491f0257d739",
+          "size": 557
+        }
+      ]
+    },
+    {
+      "slots": [
+        "subtitle-erase"
+      ],
+      "release": {
+        "release_id": "fh-aodianyun-minimax-remover-1.0.5",
+        "version": "1.0.5",
+        "digest": "sha256:00e8546fc4a2bba7746220c31fc44eff37e2714774dbe16f92e94854e39a8ae1",
+        "channel": "product-admitted-interim"
+      },
+      "download_bytes": 118754261,
+      "cache_reuse_bytes": 0,
+      "install_bytes": 118754261,
+      "peak_staging_bytes": 118754261,
+      "permissions": [
+        "filesystem_write"
+      ],
+      "license": {
+        "license_id": "flashhub-candidate-unverified",
+        "license_name": "FlashHub candidate (license unverified; product interim lock)",
+        "notice_keys": [
+          "installation.license_unverified"
+        ]
+      },
+      "requires_restart": false,
+      "source": {
+        "flashhub_repo": "aodianyun/MiniMax-Remover",
+        "flashhub_repo_id": 35,
+        "flashhub_version_id": 212,
+        "release_status": "released",
+        "note": "Product-admitted interim SHA-256 lock computed from CDN bytes. NOT a signed ReleaseManifest."
+      },
+      "files": [
+        {
+          "rel_path": "_minimax_bundle.py",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/35/versions/212/_minimax_bundle.py",
+          "sha256": "e85c6b89ddd6e510d7bbc474825ec6589fab2056f6d675dd313b2a949f4488b6",
+          "size": 25004
+        },
+        {
+          "rel_path": "flashcli-bundle.json",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/35/versions/212/flashcli-bundle.json",
+          "sha256": "86d4aa8a4e60c8c237e6e61aa576d3ca2bd38ce9ce6b15363b2da605f8a8526a",
+          "size": 12463
+        },
+        {
+          "rel_path": "run.py",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/35/versions/212/run.py",
+          "sha256": "3cce0dd43589a7a46653f0e8b27b54d17fe34e1b8281ca355abfe77b80f17a58",
+          "size": 9947
+        },
+        {
+          "rel_path": "serve.py",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/35/versions/212/serve.py",
+          "sha256": "c50252f1ac18f54d7f3cb3bed5e1d60faf540ccd34cccc7093c2056e1aa6b72c",
+          "size": 848
+        },
+        {
+          "rel_path": "flash_rt/__init__.py",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/35/versions/212/flash_rt/__init__.py",
+          "sha256": "b470f13ccf7a52e15dd596014d509332272525c40756af103de67838a5b46269",
+          "size": 4004
+        },
+        {
+          "rel_path": "flash_rt/_extensions.py",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/35/versions/212/flash_rt/_extensions.py",
+          "sha256": "846b3a5fca031adf4580bb79a0bad1f1d60c0a988cbf63a290b5666f0121366f",
+          "size": 5347
+        },
+        {
+          "rel_path": "flash_rt/models/__init__.py",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/35/versions/212/flash_rt/models/__init__.py",
+          "sha256": "beddefcd6a1fe2dc23b881ea48de26a680c73694b49c44398b40faaf6aa141b6",
+          "size": 500
+        },
+        {
+          "rel_path": "flash_rt/models/minimax_remover/__init__.py",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/35/versions/212/flash_rt/models/minimax_remover/__init__.py",
+          "sha256": "f88e9f8f150985abb57776b3c07f9b7c23e8bf3938dda46701790721180f0ae7",
+          "size": 1982
+        },
+        {
+          "rel_path": "flash_rt/models/minimax_remover/_attention.py",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/35/versions/212/flash_rt/models/minimax_remover/_attention.py",
+          "sha256": "c3881eb176067e5801f19dd1582900c5647926c94a70f4f0bfabd2deed73a59c",
+          "size": 25126
+        },
+        {
+          "rel_path": "flash_rt/models/minimax_remover/_auto.py",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/35/versions/212/flash_rt/models/minimax_remover/_auto.py",
+          "sha256": "6dd83131caef7dc4a2ce43355f3106e44c0da3f899405c43638803e557e1ea90",
+          "size": 9672
+        },
+        {
+          "rel_path": "flash_rt/models/minimax_remover/_fp4_block.py",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/35/versions/212/flash_rt/models/minimax_remover/_fp4_block.py",
+          "sha256": "bec34eff907290911cb0eb8a9a304c11fa92f384a3da666aa56afc2a60442f76",
+          "size": 11560
+        },
+        {
+          "rel_path": "flash_rt/models/minimax_remover/_fp8_linear.py",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/35/versions/212/flash_rt/models/minimax_remover/_fp8_linear.py",
+          "sha256": "28ee06557462d4f2db62250fc312cfd5d982ae5884427ffe5d4d6ece78471bce",
+          "size": 18839
+        },
+        {
+          "rel_path": "flash_rt/models/minimax_remover/_fp8_manual_denoise.py",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/35/versions/212/flash_rt/models/minimax_remover/_fp8_manual_denoise.py",
+          "sha256": "cc31b900011a13bfe6026c3c2007bdd1521eb164898eff1277fac46e2d6f57f1",
+          "size": 19728
+        },
+        {
+          "rel_path": "flash_rt/models/minimax_remover/_fp8_pipeline.py",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/35/versions/212/flash_rt/models/minimax_remover/_fp8_pipeline.py",
+          "sha256": "f17c1ba59217b4562e8c44c37e6d4f2bf0c00c02a505b5ed191404255ca41122",
+          "size": 28198
+        },
+        {
+          "rel_path": "flash_rt/models/minimax_remover/_full_graph.py",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/35/versions/212/flash_rt/models/minimax_remover/_full_graph.py",
+          "sha256": "e4c12f7f1330f1acc2cabc47af89eceb8d44103f5a2a8ec9bbf3b4394242059c",
+          "size": 26150
+        },
+        {
+          "rel_path": "flash_rt/models/minimax_remover/_int8_linear.py",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/35/versions/212/flash_rt/models/minimax_remover/_int8_linear.py",
+          "sha256": "cfb8ebf520d1e92750b97b2e6459950d1171d891d09cc16c51c902be3cf882ef",
+          "size": 10184
+        },
+        {
+          "rel_path": "flash_rt/models/minimax_remover/_int8_pipeline.py",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/35/versions/212/flash_rt/models/minimax_remover/_int8_pipeline.py",
+          "sha256": "237ce6f7fa1e8ca080d6783219285f9d29b6ce483306206cb6742af0de5037c6",
+          "size": 42545
+        },
+        {
+          "rel_path": "flash_rt/models/minimax_remover/_int8_vae.py",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/35/versions/212/flash_rt/models/minimax_remover/_int8_vae.py",
+          "sha256": "1a513f59e4f84f1147a96a5fb004c01aadcf4b7e552457baf5ad29fb19cef443",
+          "size": 20591
+        },
+        {
+          "rel_path": "flash_rt/models/minimax_remover/_kern_block.py",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/35/versions/212/flash_rt/models/minimax_remover/_kern_block.py",
+          "sha256": "5f944906c74ad9fd302afe025ff7ecf35da9b35c6a155d562e329ec7656633c8",
+          "size": 17476
+        },
+        {
+          "rel_path": "flash_rt/models/minimax_remover/_kernels.py",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/35/versions/212/flash_rt/models/minimax_remover/_kernels.py",
+          "sha256": "ba703e34a8824dff50ae427b3b3c305327ef05655d791ab6395cb0d84b53f03c",
+          "size": 11232
+        },
+        {
+          "rel_path": "flash_rt/models/minimax_remover/_manual_denoise.py",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/35/versions/212/flash_rt/models/minimax_remover/_manual_denoise.py",
+          "sha256": "f6fd8eb0d74b48bf9ec3cbcbd2e40bf9220027fe91913051e452224e8913ca73",
+          "size": 17866
+        },
+        {
+          "rel_path": "flash_rt/models/minimax_remover/_nvfp4_linear.py",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/35/versions/212/flash_rt/models/minimax_remover/_nvfp4_linear.py",
+          "sha256": "999202197c965a0e8cce3a8a0cd7393b293da1437a9d02abc5237eca00ec3e07",
+          "size": 8620
+        },
+        {
+          "rel_path": "flash_rt/models/minimax_remover/_triton_flash_attn.py",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/35/versions/212/flash_rt/models/minimax_remover/_triton_flash_attn.py",
+          "sha256": "eba7c970cceb83784088176159ad15f0e9daaf313d258cb1ea716b9ec8f3dfe2",
+          "size": 5473
+        },
+        {
+          "rel_path": "flash_rt/models/minimax_remover/_utils.py",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/35/versions/212/flash_rt/models/minimax_remover/_utils.py",
+          "sha256": "51489c4a4029bdf5fdf165d3872d3d1af7b7f6d0fa999c5ecd58cbadd0e508db",
+          "size": 3497
+        },
+        {
+          "rel_path": "flash_rt/models/minimax_remover/_vae_native.py",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/35/versions/212/flash_rt/models/minimax_remover/_vae_native.py",
+          "sha256": "addae3e3ad6f6c60d25e76ce8c6baa9319d1a3b536acaba110396af958351f14",
+          "size": 49421
+        },
+        {
+          "rel_path": "flash_rt/models/minimax_remover/_vae_nvfp4_canonical.py",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/35/versions/212/flash_rt/models/minimax_remover/_vae_nvfp4_canonical.py",
+          "sha256": "0f055c756d0a41515bb0a4018755d380435152390c98018f429786cf6b09743f",
+          "size": 21031
+        },
+        {
+          "rel_path": "flash_rt/models/minimax_remover/_vae_opt.py",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/35/versions/212/flash_rt/models/minimax_remover/_vae_opt.py",
+          "sha256": "5754de230d70d69a1ccb9a24e85c8121b3689b2fdc09689f86ad5d35794bc8d8",
+          "size": 50155
+        },
+        {
+          "rel_path": "flash_rt/models/minimax_remover/_vae_opt_canonical.py",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/35/versions/212/flash_rt/models/minimax_remover/_vae_opt_canonical.py",
+          "sha256": "7db3c9bcd2aa181203bd9ac2ce194269cab4592d81f1b4cbf3529d04988a0979",
+          "size": 39110
+        },
+        {
+          "rel_path": "flash_rt/models/minimax_remover/pipeline.py",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/35/versions/212/flash_rt/models/minimax_remover/pipeline.py",
+          "sha256": "d702862b303c081a489d62d98669cfa2633c3d0be60f22d8f30419dfdf59f64a",
+          "size": 8867
+        },
+        {
+          "rel_path": "runtime/sm120-cu130-linux-x86_64-py312/flash_rt_kernels-4ad99bd3f3f1-sm120-cu130-linux-x86_64-py312.so",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/35/versions/212/runtime/sm120-cu130-linux-x86_64-py312/flash_rt_kernels-4ad99bd3f3f1-sm120-cu130-linux-x86_64-py312.so",
+          "sha256": "44e33c3ac82d9f3d05e2bb792b71bf3f015e790b03b8c1756e2e9d5540b1a082",
+          "size": 25699440
+        },
+        {
+          "rel_path": "runtime/sm120-cu130-linux-x86_64-py312/flash_rt_minimax_remover-4ad99bd3f3f1-sm120-cu130-linux-x86_64-py312.so",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/35/versions/212/runtime/sm120-cu130-linux-x86_64-py312/flash_rt_minimax_remover-4ad99bd3f3f1-sm120-cu130-linux-x86_64-py312.so",
+          "sha256": "4d36b7f90391c374701c6c840c1285fd92ac6d8ef8b90191f1096ce16585e3ea",
+          "size": 4199400
+        },
+        {
+          "rel_path": "runtime/sm86-cu130-linux-x86_64-py312/flash_rt_fa2-4ad99bd3f3f1-sm86-cu130-linux-x86_64-py312.so",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/35/versions/212/runtime/sm86-cu130-linux-x86_64-py312/flash_rt_fa2-4ad99bd3f3f1-sm86-cu130-linux-x86_64-py312.so",
+          "sha256": "a0c1986a2bacaf1e0ecd871af74db57395d17473b24235c1fcf0293f8943fd67",
+          "size": 64313984
+        },
+        {
+          "rel_path": "runtime/sm86-cu130-linux-x86_64-py312/flash_rt_kernels-4ad99bd3f3f1-sm86-cu130-linux-x86_64-py312.so",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/35/versions/212/runtime/sm86-cu130-linux-x86_64-py312/flash_rt_kernels-4ad99bd3f3f1-sm86-cu130-linux-x86_64-py312.so",
+          "sha256": "fbd95e81fc62e04489ef0dc7152950aa0ea107899f4349f31af5af54e2a497ea",
+          "size": 9997200
+        },
+        {
+          "rel_path": "runtime/sm86-cu130-linux-x86_64-py312/flash_rt_minimax_remover-4ad99bd3f3f1-sm86-cu130-linux-x86_64-py312.so",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/35/versions/212/runtime/sm86-cu130-linux-x86_64-py312/flash_rt_minimax_remover-4ad99bd3f3f1-sm86-cu130-linux-x86_64-py312.so",
+          "sha256": "8be8551896f9e6a066e49f939e5677c378254ad35accd70e4dd1e1600f11393f",
+          "size": 1737632
+        },
+        {
+          "rel_path": "runtime/sm89-cu130-linux-x86_64-py312/flash_rt_kernels-4ad99bd3f3f1-sm89-cu130-linux-x86_64-py312.so",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/35/versions/212/runtime/sm89-cu130-linux-x86_64-py312/flash_rt_kernels-4ad99bd3f3f1-sm89-cu130-linux-x86_64-py312.so",
+          "sha256": "fbbd81e8572b353881cdfa0474bc4b8288b9e7da7b5e7b927110c9c17c00e2d0",
+          "size": 9153328
+        },
+        {
+          "rel_path": "runtime/sm89-cu130-linux-x86_64-py312/flash_rt_minimax_remover-4ad99bd3f3f1-sm89-cu130-linux-x86_64-py312.so",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/35/versions/212/runtime/sm89-cu130-linux-x86_64-py312/flash_rt_minimax_remover-4ad99bd3f3f1-sm89-cu130-linux-x86_64-py312.so",
+          "sha256": "cc584bb7c757e7ca9bcd96311136e7c5f6be47ecf81f5cf3d658f0903a2aef1f",
+          "size": 2999224
+        },
+        {
+          "rel_path": "video_serve/__init__.py",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/35/versions/212/video_serve/__init__.py",
+          "sha256": "efc96ca6b98055c3a6a0f50e0d4ee6f7b12f3325071ef711cc3be4f243450659",
+          "size": 485
+        },
+        {
+          "rel_path": "video_serve/backend.py",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/35/versions/212/video_serve/backend.py",
+          "sha256": "0e4f6ef3b25e3eef7785b0d635b461dea26d7756a87164339147cfc06c1f39cf",
+          "size": 11478
+        },
+        {
+          "rel_path": "video_serve/datatypes.py",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/35/versions/212/video_serve/datatypes.py",
+          "sha256": "37fe78eb8dcf4ddc508b897315cede680c60a037b7a5ef1d802a3359e1d1a8ef",
+          "size": 12838
+        },
+        {
+          "rel_path": "video_serve/jobs.py",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/35/versions/212/video_serve/jobs.py",
+          "sha256": "ecc6037796d86cc2cc983c3e0a7e68c2bfc74fc411022ad42259f7222ab63554",
+          "size": 10707
+        },
+        {
+          "rel_path": "video_serve/media.py",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/35/versions/212/video_serve/media.py",
+          "sha256": "624db7e1f7dabd42003898746de7d629058d39b7a8bb3094e7adb7193fe167e8",
+          "size": 28944
+        },
+        {
+          "rel_path": "video_serve/openai_api.py",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/35/versions/212/video_serve/openai_api.py",
+          "sha256": "f678dab95383e97704eb433eeb7421efd6c2e13262efde671cfd1521696204aa",
+          "size": 23551
+        },
+        {
+          "rel_path": "video_serve/server.py",
+          "url": "https://flashhub-cdn.aodianyun.com/repo/35/versions/212/video_serve/server.py",
+          "sha256": "f4d794ffadbf47a043b5d15d77388c1be01db7d2820136d51436ea21b5e2276b",
+          "size": 60614
+        }
+      ],
+      "flashcli_ref": "zibojia/minimax-remover:1.0.5"
     }
   ]
 }

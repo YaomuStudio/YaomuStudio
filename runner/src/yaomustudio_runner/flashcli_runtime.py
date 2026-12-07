@@ -32,6 +32,9 @@ ENV_FLASHCLI = "FLASHCLI_BIN"
 SEPARATE_MODEL_REF = "xym/melband-roformer:1.0.10"
 VOICE_CLONE_MODEL_REF = "tts/omnivoice_flashrt:1.0.3"
 ASR_MODEL_REF = "asr/qwen3_asr:1.0.1"
+# 擦除模型 ref 来自 FlashHub 已发布版本（repo 35 / version 212，2026-11-20 准入）。
+# 8780/8790 网关登记的模型 id 是 zibojia/minimax-remover:1.0.5，serve 必须用同一 id。
+ERASE_MODEL_REF = "zibojia/minimax-remover:1.0.5"
 
 # Bundle 的 KV/编码器缓冲按 chunk_seconds 预分配；默认 180s 在 12 GiB 卡
 # 的 WSL 显存预算下会在加载/推理时 OOM（本机 RTX 3060 实测）。30s 分块
@@ -213,14 +216,15 @@ def build_serve_argv(
     model_ref: str = VOICE_CLONE_MODEL_REF,
     host: str = "127.0.0.1",
     port: int,
+    max_pixels: int | None = None,
 ) -> list[str]:
-    """回环 serve：host/port 属于进程托管，不是模型业务参数扩展。"""
+    """回环 serve：host/port 属于进程托管；擦除可附带已准入的 --max-pixels。"""
 
     if not (1 <= port <= 65535):
         raise CapabilityFailed("serve port 非法")
     if host not in ("127.0.0.1", "localhost"):
         raise CapabilityFailed("serve 仅允许回环地址")
-    return [
+    argv = [
         flashcli_bin,
         "serve",
         model_ref,
@@ -229,6 +233,11 @@ def build_serve_argv(
         "--port",
         str(int(port)),
     ]
+    if max_pixels is not None:
+        if max_pixels < 1:
+            raise CapabilityFailed("serve max_pixels 非法")
+        argv.extend(["--max-pixels", str(int(max_pixels))])
+    return argv
 
 
 class ManagedFlashCliProcess:

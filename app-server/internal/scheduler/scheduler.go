@@ -990,6 +990,10 @@ const (
 	translateAdapterDigest  = "mlstools-subtitle-v1"
 	asrAdapterID            = "asr"
 	asrAdapterDigest        = "asr-flashcli-v1"
+	ocrAdapterID            = "ocr"
+	ocrAdapterDigest        = "ocr-flashcli-v1"
+	subtitleEraseAdapterID  = "subtitle_erase"
+	subtitleEraseDigest     = "subtitle-erase-flashcli-v1"
 )
 
 func componentRef(lock *domain.ReleaseRef, fallbackID string) execadapter.ComponentRef {
@@ -1006,9 +1010,10 @@ func componentRef(lock *domain.ReleaseRef, fallbackID string) execadapter.Compon
 	return ref
 }
 
-// projectFileInputParam 把首个输入资产路径写入 params.input（若尚未设置）。
-// separate / voice_clone / asr 需要绝对路径输入；asr 的输入是原始媒体或
-// 分离后的人声资产，由 Core 冻结的 InputRevisionIDs 顺序决定。
+// projectFileInputParam 把输入资产路径写入 params（若尚未设置）。
+// separate / voice_clone / asr / ocr 需要绝对路径输入；asr 的输入是原始媒体或
+// 分离后的人声资产，ocr 的输入是原始视频，由 Core 冻结的 InputRevisionIDs
+// 顺序决定。擦除另需从 OCR 产物中投影 positions / subtitle_positions。
 func projectFileInputParam(
 	ctx context.Context,
 	st *store.Store,
@@ -1017,7 +1022,7 @@ func projectFileInputParam(
 	params map[string]any,
 ) map[string]any {
 	switch adapterID {
-	case separateAdapterID, voiceCloneAdapterID, asrAdapterID:
+	case separateAdapterID, voiceCloneAdapterID, asrAdapterID, ocrAdapterID, subtitleEraseAdapterID:
 	default:
 		return params
 	}
@@ -1028,14 +1033,36 @@ func projectFileInputParam(
 	if out == nil {
 		out = map[string]any{}
 	} else {
-		cloned := make(map[string]any, len(params)+1)
+		cloned := make(map[string]any, len(params)+3)
 		for k, v := range params {
 			cloned[k] = v
 		}
 		out = cloned
 	}
-	if raw, ok := out["input"].(string); ok && strings.TrimSpace(raw) != "" {
+	if raw, ok := out["input"].(string); ok && strings.TrimSpace(raw) != "" && adapterID != subtitleEraseAdapterID {
 		return out
+	}
+	if adapterID == subtitleEraseAdapterID {
+		// 05 的输入列表 = 源视频 + 04 的 SRT/positions 产物；按资产名投影。
+		for _, id := range task.InputRevisionIDs {
+			asset, err := st.GetAsset(ctx, id)
+			if err != nil || strings.TrimSpace(asset.Path) == "" {
+				continue
+			}
+			switch asset.Name {
+			case "srt_positions.json":
+				out["positions"] = asset.Path
+			case "subtitle_positions.json":
+				out["subtitle_positions"] = asset.Path
+			default:
+				if _, exists := out["input"]; !exists && asset.Type == domain.AssetTypeVideo {
+					out["input"] = asset.Path
+				}
+			}
+		}
+		if raw, ok := out["input"].(string); ok && strings.TrimSpace(raw) != "" {
+			return out
+		}
 	}
 	asset, err := st.GetAsset(ctx, task.InputRevisionIDs[0])
 	if err != nil || strings.TrimSpace(asset.Path) == "" {
@@ -1059,8 +1086,8 @@ func taskAssemblesCloneAudio(task domain.Task) bool {
 //
 // 03 分离 → separate；07 克隆 / 句段任务 → voice_clone；06 翻译 → translate
 // （mlstools 字幕翻译）；04 ASR 提取 → asr（直调 FlashCLI Qwen3-ASR）；
-// 08 混音与导出走 ffmpeg。其余模型节点暂走 flashcli 门控桩。
-// ModelLock 只作模型引用，不决定 adapter.id。
+// 04 OCR 提取 → ocr（flashserver 网关 /v1/ocr）；08 混音与导出走 ffmpeg。
+// 其余模型节点暂走 flashcli 门控桩。ModelLock 只作模型引用，不决定 adapter.id。
 func adapterForTask(task domain.Task) (adapter, runtime, model execadapter.ComponentRef) {
 	model = componentRef(task.ModelLock, "model")
 	if task.Kind == domain.TaskKindExport || task.NodeKey == domain.NodeKeyMix || taskAssemblesCloneAudio(task) {
@@ -1079,6 +1106,12 @@ func adapterForTask(task domain.Task) (adapter, runtime, model execadapter.Compo
 		return ref, ref, model
 	case task.NodeKey == domain.NodeKeyExtract && extractModeForTask(task) == string(domain.ExtractModeASR):
 		ref := execadapter.ComponentRef{ID: asrAdapterID, Digest: asrAdapterDigest}
+		return ref, ref, model
+	case task.NodeKey == domain.NodeKeyExtract && extractModeForTask(task) == string(domain.ExtractModeOCR):
+		ref := execadapter.ComponentRef{ID: ocrAdapterID, Digest: ocrAdapterDigest}
+		return ref, ref, model
+	case task.NodeKey == domain.NodeKeyErase:
+		ref := execadapter.ComponentRef{ID: subtitleEraseAdapterID, Digest: subtitleEraseDigest}
 		return ref, ref, model
 	default:
 		ref := execadapter.ComponentRef{ID: flashcliAdapterID, Digest: flashcliAdapterDigest}

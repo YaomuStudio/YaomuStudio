@@ -1,0 +1,598 @@
+"""HTTP client for the FlashRT / ``flashcli serve`` video-erase endpoint.
+
+This module contains **no model code and no CUDA dependency**.  It speaks the
+native ``POST /v1/video/erase`` protocol implemented by the MiniMax-Remover
+bundle (``video_serve``), using:
+
+* ``frames_archive`` -- a ZIP of RGB PNG frames,
+* ``mask_video``      -- a ZIP of grayscale PNG masks (same count/size),
+* ``output.format=zip`` -- one ZIP of erased PNG frames back,
+* ``async=true``      -- submit, poll ``/v1/video/erase/jobs/{id}``, download.
+
+The server thresholds masks at ``options.mask_threshold``; this client sends
+``mask_threshold=0`` so every non-zero mask pixel is part of the region, which
+matches the reference pipeline's ``mask > 0`` test exactly.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import time
+import zipfile
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable, Iterable, Optional
+from urllib.parse import urlsplit, urlunsplit
+
+import numpy as np
+import requests
+from PIL import Image
+
+__all__ = [
+    "ServeConfig",
+    "ServeClient",
+    "ServeError",
+    "ServeFrameResult",
+]
+
+
+class ServeError(RuntimeError):
+    """A failed server request or job, with the remote error details attached."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: Optional[int] = None,
+        code: Optional[str] = None,
+        job_id: Optional[str] = None,
+        payload: Any = None,
+    ) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.code = code
+        self.job_id = job_id
+        self.payload = payload
+
+
+@dataclass
+class ServeFrameResult:
+    """Decoded erased frames plus the server's structured result block."""
+
+    frames: np.ndarray
+    job_id: str
+    result: dict[str, Any]
+    upload_bytes: int = 0
+    download_bytes: int = 0
+    request_elapsed_ms: float = 0.0
+
+    @property
+    def timing(self) -> dict[str, Any]:
+        return dict(self.result.get("timing") or {})
+
+    @property
+    def memory(self) -> dict[str, Any]:
+        return dict(self.result.get("memory") or {})
+
+    @property
+    def route(self) -> str:
+        return str(self.result.get("route") or "")
+
+    @property
+    def precision(self) -> str:
+        return str(self.result.get("precision") or "")
+
+    def summary(self) -> str:
+        timing = self.timing
+        memory = self.memory
+        parts = [
+            f"job={self.job_id}",
+            f"route={self.route or '?'}",
+            f"e2e={float(timing.get('e2e_ms') or 0.0) / 1000.0:.2f}s",
+            f"infer={float(timing.get('inference_ms') or 0.0) / 1000.0:.2f}s",
+            f"up={self.upload_bytes / 2 ** 20:.1f}MiB",
+            f"down={self.download_bytes / 2 ** 20:.1f}MiB",
+        ]
+        peak = memory.get("peak_allocated_gib")
+        if isinstance(peak, (int, float)) and peak > 0:
+            parts.append(f"peak={float(peak):.2f}GiB")
+        return " ".join(parts)
+
+
+@dataclass
+class ServeConfig:
+    """Connection and protocol settings for one server."""
+
+    base_url: str
+    api_key: str = ""
+    request_timeout: float = 300.0
+    job_timeout: float = 3600.0
+    poll_interval: float = 0.5
+    retries: int = 2
+    verify_tls: bool = True
+    keep_jobs: bool = False
+    user_agent: str = "video-subtitle-remover/1.0"
+    log: Callable[[str], None] = print
+
+    def __post_init__(self) -> None:
+        self.base_url = normalize_base_url(self.base_url)
+        self.api_key = (self.api_key or "").strip()
+        self.request_timeout = max(1.0, float(self.request_timeout))
+        self.job_timeout = max(1.0, float(self.job_timeout))
+        self.poll_interval = max(0.05, float(self.poll_interval))
+        self.retries = max(0, int(self.retries))
+
+
+def normalize_base_url(url: str) -> str:
+    """Accept ``http://host:port`` or ``http://host:port/v1``; strip ``/v1``."""
+    text = str(url or "").strip()
+    if not text:
+        raise ServeError("server URL is empty; pass --server-url "
+                         "(e.g. http://192.168.2.36:8080)")
+    parts = urlsplit(text)
+    if parts.scheme not in ("http", "https"):
+        raise ServeError(
+            f"server URL must start with http:// or https://: {text!r}")
+    if not parts.netloc:
+        raise ServeError(f"server URL has no host: {text!r}")
+    path = parts.path.rstrip("/")
+    if path.endswith("/v1"):
+        path = path[:-3]
+    return urlunsplit((parts.scheme, parts.netloc, path, "", "")).rstrip("/")
+
+
+def _png_bytes(arr: np.ndarray, *, gray: bool = False) -> bytes:
+    if gray:
+        image = Image.fromarray(np.ascontiguousarray(arr), mode="L")
+    else:
+        image = Image.fromarray(np.ascontiguousarray(arr), mode="RGB")
+    buffer = io.BytesIO()
+    # PNG is lossless; compression level only trades encode time for size.
+    image.save(buffer, format="PNG", compress_level=1)
+    return buffer.getvalue()
+
+
+def _encode_png_zip(images: Iterable[np.ndarray], *, gray: bool,
+                    workers: int = 8) -> bytes:
+    """Encode frames/masks to ``000000.png`` members of one ZIP (in order)."""
+    items = list(images)
+    if not items:
+        raise ServeError("internal error: refusing to upload an empty frame set")
+
+    def encode(item: np.ndarray) -> bytes:
+        return _png_bytes(item, gray=gray)
+
+    worker_count = max(1, min(int(workers), os.cpu_count() or 4, len(items)))
+    if worker_count > 1:
+        with ThreadPoolExecutor(max_workers=worker_count) as pool:
+            encoded = list(pool.map(encode, items))
+    else:
+        encoded = [encode(item) for item in items]
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED,
+                         compresslevel=1) as archive:
+        for index, data in enumerate(encoded):
+            archive.writestr(f"{index:06d}.png", data)
+    return buffer.getvalue()
+
+
+def _frame_sort_key(name: str) -> tuple[int, Any]:
+    stem = Path(name).stem
+    try:
+        return (0, int(stem))
+    except ValueError:
+        return (1, name)
+
+
+def _decode_frames_zip(data: bytes, *, expected: int,
+                       expected_size: tuple[int, int]) -> np.ndarray:
+    """Read ``frames/*.png`` from the server ZIP, sorted by numeric stem."""
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile as exc:
+        raise ServeError(f"server returned an invalid ZIP: {exc}",
+                         code="invalid_server_output") from exc
+    with archive:
+        # 1.0.x writes frames/<index>.png; accept root-level PNGs too so the
+        # client keeps working with other packaging implementations.
+        names = [
+            name for name in archive.namelist()
+            if not name.endswith("/") and Path(name).suffix.lower() == ".png"
+            and "result" not in Path(name).name.lower()
+        ]
+        names.sort(key=_frame_sort_key)
+        if not names:
+            raise ServeError("server ZIP contains no frames/*.png members",
+                             code="invalid_server_output")
+        frames = []
+        for name in names:
+            try:
+                with Image.open(io.BytesIO(archive.read(name))) as image:
+                    rgb = np.asarray(image.convert("RGB"), dtype=np.uint8)
+            except Exception as exc:  # noqa: BLE001 - surfaced to the caller
+                raise ServeError(
+                    f"cannot decode server frame {name!r}: {exc}",
+                    code="invalid_server_output") from exc
+            frames.append(rgb)
+    if len(frames) != expected:
+        raise ServeError(
+            f"server returned {len(frames)} frame(s), expected {expected}; "
+            "the server may have truncated the input (check its --max-frames)",
+            code="frame_count_mismatch")
+    height, width = expected_size[1], expected_size[0]
+    for index, frame in enumerate(frames):
+        if frame.shape[:2] != (height, width):
+            raise ServeError(
+                f"server frame {index} is {frame.shape[1]}x{frame.shape[0]}, "
+                f"expected {width}x{height}",
+                code="frame_size_mismatch")
+    return np.stack(frames, axis=0)
+
+
+class ServeClient:
+    """Blocking client with async-job submission and retry for safe calls."""
+
+    def __init__(self, config: ServeConfig) -> None:
+        self.config = config
+        self.session = requests.Session()
+        self.session.headers.update({
+            "Accept": "application/json",
+            "User-Agent": config.user_agent,
+        })
+        if config.api_key:
+            self.session.headers["Authorization"] = f"Bearer {config.api_key}"
+        self._info: Optional[dict[str, Any]] = None
+        # Counters only: keeping decoded windows here would retain every crop
+        # of a long movie in memory.
+        self.calls = 0
+        self.upload_bytes = 0
+        self.download_bytes = 0
+        self.inference_ms = 0.0
+        self.server_e2e_ms = 0.0
+        self.routes: set[str] = set()
+
+    # --------------------------------------------------------------- helpers
+    def _url(self, path: str) -> str:
+        if path.startswith(("http://", "https://")):
+            return path
+        return self.config.base_url + ("" if path.startswith("/") else "/") + path
+
+    def _log(self, message: str) -> None:
+        try:
+            self.config.log(message)
+        except Exception:  # pragma: no cover - logging must never break a run
+            pass
+
+    @staticmethod
+    def _error_payload(response: requests.Response) -> tuple[str, Optional[str], Any]:
+        try:
+            payload = response.json()
+        except ValueError:
+            payload = None
+        error = (payload or {}).get("error") if isinstance(payload, dict) else None
+        if isinstance(error, dict):
+            message = str(error.get("message") or "")
+            code = error.get("code")
+        else:
+            message = ""
+            code = None
+        if not message:
+            message = (response.text or "").strip()[:500] or response.reason
+        return f"HTTP {response.status_code}: {message}", code, payload
+
+    @staticmethod
+    def _json(response: requests.Response, what: str) -> Any:
+        try:
+            return response.json()
+        except ValueError as exc:
+            snippet = (response.text or "")[:300]
+            raise ServeError(
+                f"{what} returned a non-JSON body: {snippet!r}",
+                status_code=response.status_code,
+                code="invalid_server_response") from exc
+
+    def _request(self, method: str, url: str, *,
+                 retry: bool = True, retry_connection: bool = True,
+                 **kwargs: Any) -> requests.Response:
+        attempts = (self.config.retries + 1) if retry else 1
+        last_error: Optional[Exception] = None
+        for attempt in range(attempts):
+            try:
+                response = self.session.request(
+                    method, url, verify=self.config.verify_tls, **kwargs)
+            except (requests.ConnectionError, requests.Timeout) as exc:
+                last_error = exc
+                if retry_connection and attempt + 1 < attempts:
+                    time.sleep(min(2.0 * (attempt + 1), 8.0))
+                    continue
+                raise ServeError(
+                    f"cannot reach the FlashRT serve endpoint at "
+                    f"{self.config.base_url}: {exc}",
+                    code="connection_failed") from exc
+            if (retry and response.status_code in (429, 502, 503, 504)
+                    and attempt + 1 < attempts):
+                wait = min(2.0 * (attempt + 1), 8.0)
+                self._log(f"[serve] HTTP {response.status_code}; retrying in "
+                          f"{wait:.1f}s ({attempt + 1}/{attempts - 1})")
+                time.sleep(wait)
+                continue
+            return response
+        raise ServeError(f"request failed: {last_error}",
+                         code="connection_failed")
+
+    # ------------------------------------------------------------------ API
+    def health(self) -> dict[str, Any]:
+        response = self._request(
+            "GET", self._url("/health"),
+            timeout=(min(10.0, self.config.request_timeout),
+                     min(30.0, self.config.request_timeout)))
+        if response.status_code != 200:
+            message, code, payload = self._error_payload(response)
+            raise ServeError(f"health check failed: {message}",
+                             status_code=response.status_code, code=code,
+                             payload=payload)
+        return self._json(response, "health")
+
+    def info(self, *, refresh: bool = False) -> dict[str, Any]:
+        if self._info is not None and not refresh:
+            return self._info
+        response = self._request(
+            "GET", self._url("/v1/video/erase/info"),
+            timeout=(min(10.0, self.config.request_timeout),
+                     min(30.0, self.config.request_timeout)))
+        if response.status_code == 404:
+            self._info = {}
+            return self._info
+        if response.status_code != 200:
+            message, code, payload = self._error_payload(response)
+            raise ServeError(f"cannot read server info: {message}",
+                             status_code=response.status_code, code=code,
+                             payload=payload)
+        self._info = self._json(response, "server info")
+        return self._info
+
+    @property
+    def max_frames(self) -> Optional[int]:
+        limits = self.info().get("limits") or {}
+        value = limits.get("max_frames")
+        return int(value) if isinstance(value, (int, float)) and value > 0 else None
+
+    @property
+    def max_pixels(self) -> Optional[int]:
+        limits = self.info().get("limits") or {}
+        value = limits.get("max_pixels")
+        return int(value) if isinstance(value, (int, float)) and value > 0 else None
+
+    def list_jobs(self, limit: int = 20) -> list[dict[str, Any]]:
+        response = self._request(
+            "GET", self._url(f"/v1/video/erase/jobs?limit={int(limit)}"),
+            timeout=(min(10.0, self.config.request_timeout),
+                     min(30.0, self.config.request_timeout)))
+        if response.status_code != 200:
+            message, code, payload = self._error_payload(response)
+            raise ServeError(f"cannot list jobs: {message}",
+                             status_code=response.status_code, code=code,
+                             payload=payload)
+        return list(self._json(response, "job list").get("data") or [])
+
+    def erase_frames(
+        self,
+        frames: np.ndarray,
+        masks: np.ndarray,
+        *,
+        num_inference_steps: int = 12,
+        iterations: int = 1,
+        seed: int = 42,
+        mask_threshold: int = 0,
+        label: str = "",
+    ) -> ServeFrameResult:
+        """Erase one frame window.
+
+        ``frames``: ``(N, H, W, 3)`` uint8 RGB.
+        ``masks``:  ``(N, H, W)`` uint8; any value ``> mask_threshold`` is
+        treated as the region to erase.  With ``mask_threshold=0`` the server
+        reproduces the reference pipeline's binary ``mask > 0`` semantics.
+        """
+        frames = np.ascontiguousarray(frames, dtype=np.uint8)
+        masks = np.ascontiguousarray(masks, dtype=np.uint8)
+        if frames.ndim != 4 or frames.shape[-1] != 3:
+            raise ServeError(
+                f"frames must have shape (N, H, W, 3); got {frames.shape}")
+        if masks.ndim != 3:
+            raise ServeError(f"masks must have shape (N, H, W); got {masks.shape}")
+        if frames.shape[:3] != masks.shape:
+            raise ServeError(
+                f"frames {frames.shape[:3]} and masks {masks.shape} do not match")
+        count, height, width = int(frames.shape[0]), int(frames.shape[1]), int(frames.shape[2])
+
+        max_frames = self.max_frames
+        if max_frames is not None and count > max_frames:
+            raise ServeError(
+                f"this inference window has {count} frames but the server's "
+                f"--max-frames is {max_frames}; lower --segment-frames or "
+                f"restart serve with a larger --max-frames",
+                code="frames_limit_exceeded")
+        max_pixels = self.max_pixels
+        if max_pixels is not None and width * height > max_pixels:
+            raise ServeError(
+                f"this crop is {width}x{height} ({width * height} pixels) but "
+                f"the server's --max-pixels is {max_pixels}; lower "
+                f"--crop-fixed-expansion-px/--segment-frames or restart serve "
+                f"with a larger --max-pixels",
+                code="pixels_limit_exceeded")
+
+        started = time.perf_counter()
+        self._log(f"[serve] upload {count} frames {width}x{height}"
+                  f"{' (' + label + ')' if label else ''}")
+        frames_zip = _encode_png_zip(frames, gray=False)
+        masks_zip = _encode_png_zip(masks, gray=True)
+        upload_bytes = len(frames_zip) + len(masks_zip)
+        self._log(f"[serve] upload size: frames {len(frames_zip) / 2 ** 20:.1f} MiB, "
+                  f"masks {len(masks_zip) / 2 ** 20:.1f} MiB")
+
+        data = {
+            "options": json.dumps({
+                "num_inference_steps": int(num_inference_steps),
+                "iterations": int(iterations),
+                "seed": int(seed),
+                "mask_threshold": int(mask_threshold),
+                "max_frames": count,
+            }),
+            "output": json.dumps({"format": "zip"}),
+            "async": "true",
+        }
+        files = {
+            "frames_archive": ("frames.zip", frames_zip, "application/zip"),
+            # ``mask_video`` accepts an archive and has the larger video byte
+            # limit on the server (the ``mask`` field is capped as an image).
+            "mask_video": ("masks.zip", masks_zip, "application/zip"),
+        }
+
+        response = self._request(
+            "POST", self._url("/v1/video/erase"),
+            retry=True, retry_connection=False,
+            data=data, files=files,
+            timeout=(min(15.0, self.config.request_timeout),
+                     self.config.request_timeout),
+        )
+        if response.status_code not in (200, 201, 202):
+            message, code, payload = self._error_payload(response)
+            raise ServeError(
+                f"erase request rejected: {message}",
+                status_code=response.status_code, code=code, payload=payload)
+        payload = self._json(response, "erase response")
+        job_id = str(payload.get("job_id") or payload.get("id") or "")
+        if response.status_code == 202 or payload.get("status") in (
+                "queued", "running"):
+            if not job_id:
+                raise ServeError("server accepted the job but returned no job id",
+                                 code="invalid_server_response")
+            self._log(f"[serve] job {job_id} queued")
+            result = self._wait_for_job(job_id)
+        else:
+            result = payload
+            job_id = str(result.get("job_id") or job_id or "")
+        if result.get("status") not in (None, "completed"):
+            message, code = self._result_error(result)
+            raise ServeError(message, code=code, job_id=job_id or None,
+                             payload=result)
+
+        output = result.get("output") or {}
+        zip_url = output.get("zip_url")
+        if not zip_url:
+            raise ServeError(
+                "server result has no output.zip_url (did it return "
+                f"format={output.get('format')!r}?)", job_id=job_id or None,
+                payload=result)
+        self._log(f"[serve] download {zip_url}")
+        zip_bytes = self._download(zip_url)
+        frames_out = _decode_frames_zip(
+            zip_bytes, expected=count, expected_size=(width, height))
+
+        elapsed_ms = round((time.perf_counter() - started) * 1000.0, 3)
+        if job_id and not self.config.keep_jobs:
+            self._delete_job(job_id)
+        timing = result.get("timing") or {}
+        self.calls += 1
+        self.upload_bytes += upload_bytes
+        self.download_bytes += len(zip_bytes)
+        self.inference_ms += float(timing.get("inference_ms") or 0.0)
+        self.server_e2e_ms += float(timing.get("e2e_ms") or 0.0)
+        route = str(result.get("route") or "")
+        if route:
+            self.routes.add(route)
+        return ServeFrameResult(
+            frames=frames_out, job_id=job_id, result=result,
+            upload_bytes=upload_bytes, download_bytes=len(zip_bytes),
+            request_elapsed_ms=elapsed_ms)
+
+    def summary(self) -> str:
+        """One-line totals for a finished run (no extra server calls)."""
+        if not self.calls:
+            return "no inference requests"
+        routes = ",".join(sorted(self.routes)) or "?"
+        return (f"{self.calls} window(s), route={routes}, "
+                f"infer={self.inference_ms / 1000.0:.2f}s, "
+                f"server_e2e={self.server_e2e_ms / 1000.0:.2f}s, "
+                f"up={self.upload_bytes / 2 ** 20:.1f}MiB, "
+                f"down={self.download_bytes / 2 ** 20:.1f}MiB")
+
+    # -------------------------------------------------------------- job flow
+    def _result_error(self, result: dict[str, Any]) -> tuple[str, Optional[str]]:
+        error = result.get("error") or {}
+        if isinstance(error, dict) and error:
+            return (str(error.get("message") or "server job failed"),
+                    error.get("code"))
+        return ("server job failed", None)
+
+    def _wait_for_job(self, job_id: str) -> dict[str, Any]:
+        deadline = time.monotonic() + self.config.job_timeout
+        last_status = ""
+        while True:
+            response = self._request(
+                "GET", self._url(f"/v1/video/erase/jobs/{job_id}"),
+                timeout=(min(10.0, self.config.request_timeout),
+                         min(60.0, self.config.request_timeout)))
+            if response.status_code == 404:
+                raise ServeError(f"job {job_id} disappeared from the server",
+                                 status_code=404, job_id=job_id,
+                                 code="job_not_found")
+            if response.status_code != 200:
+                message, code, payload = self._error_payload(response)
+                raise ServeError(f"cannot poll job {job_id}: {message}",
+                                 status_code=response.status_code, code=code,
+                                 job_id=job_id, payload=payload)
+            result = self._json(response, f"job {job_id}")
+            status = str(result.get("status") or "")
+            if status != last_status:
+                self._log(f"[serve] job {job_id}: {status or 'unknown'}")
+                last_status = status
+            if status == "completed":
+                return result
+            if status == "failed":
+                message, code = self._result_error(result)
+                raise ServeError(f"job {job_id} failed: {message}", code=code,
+                                 job_id=job_id, payload=result)
+            if status == "cancelled":
+                raise ServeError(f"job {job_id} was cancelled", code="cancelled",
+                                 job_id=job_id, payload=result)
+            if time.monotonic() >= deadline:
+                raise ServeError(
+                    f"job {job_id} did not finish within "
+                    f"{self.config.job_timeout:.0f}s; it is still on the server "
+                    f"(check GET /v1/video/erase/jobs/{job_id})",
+                    code="job_timeout", job_id=job_id)
+            time.sleep(self.config.poll_interval)
+
+    def _download(self, path: str) -> bytes:
+        response = self._request(
+            "GET", self._url(path), stream=True,
+            timeout=(min(15.0, self.config.request_timeout),
+                     self.config.request_timeout))
+        if response.status_code != 200:
+            message, code, payload = self._error_payload(response)
+            raise ServeError(f"cannot download the result: {message}",
+                             status_code=response.status_code, code=code,
+                             payload=payload)
+        buffer = bytearray()
+        for chunk in response.iter_content(chunk_size=1024 * 1024):
+            if chunk:
+                buffer.extend(chunk)
+        return bytes(buffer)
+
+    def _delete_job(self, job_id: str) -> None:
+        try:
+            response = self._request(
+                "DELETE", self._url(f"/v1/video/erase/jobs/{job_id}"),
+                timeout=(min(10.0, self.config.request_timeout),
+                         min(30.0, self.config.request_timeout)))
+            if response.status_code not in (200, 404):
+                self._log(f"[serve] warning: cannot delete job {job_id} "
+                          f"(HTTP {response.status_code}); the server will "
+                          f"expire it")
+        except ServeError as exc:
+            self._log(f"[serve] warning: cannot delete job {job_id}: {exc}")
