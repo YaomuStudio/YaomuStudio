@@ -82,11 +82,16 @@ func TestAdvancePipelineIsIdempotent(t *testing.T) {
 	for _, task := range tasks {
 		counts[task.NodeKey]++
 	}
-	if counts[domain.NodeKeyAnalyze] != 1 {
-		t.Fatalf("analyze tasks = %d, want 1 after repeated advance", counts[domain.NodeKeyAnalyze])
+	// 02 分析适配器尚未交付，统一以 SKIPPED 收敛；幂等推进应直接来到 03 分离，
+	// 且重复 advance 只建一个 03 任务。
+	if counts[domain.NodeKeyAnalyze] != 0 {
+		t.Fatalf("analyze tasks = %d, want 0 (skipped)", counts[domain.NodeKeyAnalyze])
+	}
+	if counts[domain.NodeKeySeparate] != 1 {
+		t.Fatalf("separate tasks = %d, want 1 after repeated advance", counts[domain.NodeKeySeparate])
 	}
 	for key, count := range counts {
-		if key != domain.NodeKeyAnalyze && count > 0 {
+		if key != domain.NodeKeyAnalyze && key != domain.NodeKeySeparate && count > 0 {
 			t.Fatalf("unexpected downstream node %s tasks = %d before upstream success", key, count)
 		}
 	}
