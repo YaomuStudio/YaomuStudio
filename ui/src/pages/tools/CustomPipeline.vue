@@ -279,7 +279,6 @@ const footerStatus = computed(() => {
   if (hasBlockedSelection.value || noAvailableFeatures.value) {
     missing.push(t("tools.common.capability"));
   }
-  if (adjustDuration.value) missing.push(t("tools.custom.opt.adjust"));
   return missing.length
     ? t("creation.footer.missing", { items: missing.join(" · ") })
     : t("creation.footer.ready");
@@ -662,11 +661,6 @@ function validate(): boolean {
     resultError.value = t("access.featureUnavailable", { features: blockedFeatureNames.value });
     return false;
   }
-  // 旧模板记录的 true 不能被静默改成 false 提交；必须由用户明确取消后创建。
-  if (adjustDuration.value) {
-    resultError.value = t("tools.custom.opt.adjustBlocked");
-    return false;
-  }
   if (!projectName.value.trim() || !mediaFile.value || selectedFunctions.value.length === 0) {
     return false;
   }
@@ -973,7 +967,7 @@ onMounted(() => {
     :primary-icon="canOpenProject ? 'folder-open' : 'plus'"
     :primary-loading="runBusy"
     primary-shortcut
-    :primary-disabled="runBusy || hasBlockedSelection || noAvailableFeatures || adjustDuration || (!hasProject && createBlocked)"
+    :primary-disabled="runBusy || hasBlockedSelection || noAvailableFeatures || (!hasProject && createBlocked)"
     @primary="onPrimary"
   >
     <template #footer-actions>
@@ -1245,35 +1239,17 @@ onMounted(() => {
             <div
               class="switch-row"
               data-testid="adjust-duration-hint"
-              :data-status="adjustDuration ? 'legacy-on' : 'unavailable'"
+              data-status="available"
             >
               <div class="switch-row__text">
                 <span class="switch-row__title">{{ t("tools.custom.opt.adjust") }}</span>
-                <span
-                  class="switch-row__hint"
-                  :class="{ 'switch-row__hint--warning': adjustDuration }"
-                >
-                  {{
-                    adjustDuration
-                      ? t("tools.custom.opt.adjustLegacyHint")
-                      : t("tools.custom.opt.adjustHint")
-                  }}
-                </span>
+                <span class="switch-row__hint">{{ t("tools.custom.opt.adjustHint") }}</span>
               </div>
               <YmSwitch
                 v-model="adjustDuration"
-                :disabled="!adjustDuration"
                 :aria-label="t('tools.custom.opt.adjust')"
               />
             </div>
-            <p
-              v-if="adjustDuration"
-              class="feature-blocked"
-              role="alert"
-              data-testid="adjust-duration-blocked"
-            >
-              {{ t("tools.custom.opt.adjustBlocked") }}
-            </p>
           </div>
         </YmPanel>
 
