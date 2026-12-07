@@ -16,16 +16,14 @@ const LABEL_KEYS: Record<RunOptionKey, string> = {
 };
 
 /**
- * 只翻译 Run.params 的冻结值：
- * - undefined 表示 Core 未记录，不按 false 推断；
- * - adjustDuration=true 是历史记录，当前构建不生效，必须显式说明。
+ * 只翻译 Run.params 的冻结值：undefined 表示 Core 未记录，不按 false 推断。
+ * adjustDuration 现在会真实作用于克隆音频的时长伸缩，因此按普通开关显示 on/off。
  */
 export function runOptionValueKey(
-  key: RunOptionKey,
+  _key: RunOptionKey,
   value: boolean | undefined,
 ): string {
   if (value === undefined) return "runOptions.notRecorded";
-  if (key === "adjustDuration" && value) return "runOptions.adjustRecordedNotApplied";
   return value ? "runOptions.on" : "runOptions.off";
 }
 
@@ -46,6 +44,6 @@ export function runOptionRows(params: RunParams | undefined): RunOptionRow[] {
     key,
     labelKey: LABEL_KEYS[key],
     valueKey: runOptionValueKey(key, params[key]),
-    warning: key === "adjustDuration" && params[key] === true,
+    warning: false,
   }));
 }

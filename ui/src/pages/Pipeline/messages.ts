@@ -217,7 +217,7 @@ const messages: AreaMessages = {
       "Checks original and translated subtitle start/end times against the selected media duration for the step 07 clone; media without a reliable duration is rejected. Subtitle format and ordering checks always run.",
     "pipeline.config.adjustDuration": "Dynamically adjust video duration",
     "pipeline.config.adjustDurationHint":
-      "Not supported in this version: tasks do not stretch or shrink durations, so this option is disabled.",
+      "When on, dubbed audio is time-stretched to fit each subtitle window, clamped to 0.80–1.35× so speech stays natural; overflow shifts the timeline instead of over-speeding.",
     "pipeline.config.bilingual": "Bilingual subtitles",
     "pipeline.config.bilingualHint": "Applied when burning subtitles in step 08",
     "pipeline.config.style": "Subtitle style",
@@ -563,7 +563,7 @@ const messages: AreaMessages = {
       "按所选媒体时长检查原文与译文字幕的起止时间（07 克隆步骤）；媒体缺少可靠时长时会拒绝。字幕格式与顺序检查始终执行。",
     "pipeline.config.adjustDuration": "视频时长动态调整",
     "pipeline.config.adjustDurationHint":
-      "当前版本暂不支持时长调整：任务不会伸缩时长，因此该选项已禁用。",
+      "开启后，配音音频会按字幕时间窗伸缩对齐，变速钳制在 0.80–1.35× 以保持自然语速；超出部分由时间轴后移兜底。",
     "pipeline.config.bilingual": "双语字幕",
     "pipeline.config.bilingualHint": "作用于步骤 08 的字幕烧录",
     "pipeline.config.style": "字幕样式",

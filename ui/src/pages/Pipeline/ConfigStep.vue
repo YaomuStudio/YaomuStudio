@@ -142,11 +142,10 @@ function onBilingual(v: boolean): void {
           />
           <p class="switch-hint">{{ t("pipeline.config.validateTimestampsHint") }}</p>
         </div>
-        <div class="switch-item" data-testid="adjust-duration-hint" data-status="unavailable">
+        <div class="switch-item" data-testid="adjust-duration-hint" data-status="available">
           <YmSwitch
             :model-value="adjustDuration"
             :label="t('pipeline.config.adjustDuration')"
-            disabled
             @update:model-value="onAdjustDuration"
           />
           <p class="switch-hint">{{ t("pipeline.config.adjustDurationHint") }}</p>

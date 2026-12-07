@@ -223,7 +223,7 @@ const detailRows = computed<
       key: "adjust",
       labelKey: "workbench.card.adjustDuration",
       value: runOptionValueText("adjustDuration", paramOf("adjustDuration")),
-      warning: paramOf("adjustDuration") === true,
+      warning: false,
     });
     if (capErase.value && eraseMode) {
       rows.push({
@@ -263,7 +263,7 @@ const detailRows = computed<
         "adjustDuration",
         paramOf("adjustDuration") ?? (run.value ? undefined : false),
       ),
-      warning: paramOf("adjustDuration") === true,
+      warning: false,
     });
   }
   if (primaryTypeKey.value === "extract") {

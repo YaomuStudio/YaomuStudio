@@ -713,14 +713,13 @@ onMounted(() => {
                 :aria-label="t('voiceClone.opt.validate')"
               />
             </div>
-            <div class="switch-row" data-testid="adjust-duration-hint" data-status="unavailable">
+            <div class="switch-row" data-testid="adjust-duration-hint" data-status="available">
               <div class="switch-row__text">
                 <span class="switch-row__title">{{ t("voiceClone.opt.adjust") }}</span>
                 <span class="switch-row__hint">{{ t("voiceClone.opt.adjustHint") }}</span>
               </div>
               <YmSwitch
                 v-model="adjustDuration"
-                disabled
                 :aria-label="t('voiceClone.opt.adjust')"
               />
             </div>
