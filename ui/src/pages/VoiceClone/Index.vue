@@ -468,7 +468,9 @@ async function loadResult(project: Project): Promise<void> {
     language: asset.language ?? "",
     asset,
   }));
-  const finished = currentRun.value?.status === "SUCCEEDED" || currentRun.value?.status === "PARTIAL";
+  // 只有真正 SUCCEEDED 却缺完整配音才提示「克隆完成但缺产物」；PARTIAL 表示
+  // 克隆节点失败，属于运行失败，交给 partial 警告与节点状态展示，不能冒充「克隆完成」。
+  const finished = currentRun.value?.status === "SUCCEEDED";
   if (finished && resultRows.value.length === 0) {
     resultError.value = t("voiceClone.result.missing");
   }
