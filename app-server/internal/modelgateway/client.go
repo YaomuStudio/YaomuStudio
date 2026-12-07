@@ -18,9 +18,12 @@ import (
 const maxBody = 4 << 20
 
 // Model is one entry of GET /api/v1/models models[].
+// 新版 flashserver 用 model / bundle_ref；旧版用 ref。三者都保留并归一化。
 type Model struct {
-	Ref      string `json:"ref"`
-	CacheKey string `json:"cache_key"`
+	Ref       string `json:"ref"`
+	Model     string `json:"model"`
+	BundleRef string `json:"bundle_ref"`
+	CacheKey  string `json:"cache_key"`
 	// WeightsRepo 是上游权重仓库（如 "k2-fsa/OmniVoice"），通常等于目录模型 ID；
 	// ref 名可能被 flashserver 改写（如 "tts/omnivoice_flashrt"），用它兜底匹配。
 	WeightsRepo    string   `json:"weights_repo"`
@@ -30,6 +33,16 @@ type Model struct {
 	BundleCached   bool     `json:"bundle_cached"`
 	WeightsCached  bool     `json:"weights_cached"`
 	Capabilities   []string `json:"capabilities"`
+}
+
+// Identity 返回可用于匹配/展示的模型标识；兼容新旧 flashserver 字段。
+func (m Model) Identity() string {
+	for _, value := range []string{m.Ref, m.Model, m.BundleRef} {
+		if strings.TrimSpace(value) != "" {
+			return value
+		}
+	}
+	return ""
 }
 
 // List is the GET /api/v1/models response.
@@ -45,6 +58,7 @@ type PreloadResult struct {
 	JobID          string `json:"job_id"`
 	Preload        string `json:"preload"`
 	Ref            string `json:"ref"`
+	Model          string `json:"model"`
 	RequestedModel string `json:"requested_model"`
 	State          string `json:"state"`
 }
@@ -61,6 +75,7 @@ type Job struct {
 	ID     string     `json:"id"`
 	Type   string     `json:"type"`
 	Ref    string     `json:"ref"`
+	Model  string     `json:"model"`
 	State  string     `json:"state"`
 	Error  string     `json:"error"`
 	Events []JobEvent `json:"events"`
@@ -92,17 +107,22 @@ func (c *Client) List(ctx context.Context) (List, error) {
 }
 
 // Preload asks flashserver to preload ref (catalog id or bundle ref).
+// 新版网关要求 model 字段；同时保留 ref 兼容旧版。
 func (c *Client) Preload(ctx context.Context, ref string) (PreloadResult, error) {
 	var out PreloadResult
-	if err := c.do(ctx, http.MethodPost, "/api/v1/models/preload", map[string]string{"ref": ref}, &out); err != nil {
+	body := map[string]string{"model": ref, "ref": ref}
+	if err := c.do(ctx, http.MethodPost, "/api/v1/models/preload", body, &out); err != nil {
 		return PreloadResult{}, err
 	}
 	return out, nil
 }
 
 // Unload asks flashserver to unload a resolved ref.
+// 新版网关要求 model 字段；同时保留 ref 兼容旧版。
 func (c *Client) Unload(ctx context.Context, ref string, force bool) error {
-	return c.do(ctx, http.MethodPost, "/api/v1/models/unload", map[string]any{"ref": ref, "force": force}, nil)
+	return c.do(ctx, http.MethodPost, "/api/v1/models/unload", map[string]any{
+		"model": ref, "ref": ref, "force": force,
+	}, nil)
 }
 
 // Job fetches a preload/download job's state and its exact error message.
