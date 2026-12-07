@@ -22,6 +22,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -208,7 +209,7 @@ func run() error {
 		Downloader: downloader.New(downloader.Options{
 			Prefixes: releasePrefixes,
 		}),
-		HeavySlots:   heavySlots,
+		HeavySlots:     heavySlots,
 		ModelGateway:   modelGatewayClient,
 		ModelSlots:     modelSlots,
 		ModelOverrides: overrideStore,
@@ -236,9 +237,16 @@ func run() error {
 	if openaiBaseURL != "" && adapterRulesOK {
 		// 翻译提示词 translate_prompts/ 与规则文件同目录；相对路径据此解析。
 		rulesPath := os.Getenv("YAOMU_MODEL_ADAPTER_RULES")
+		// WSL 路径模式：应用在 Windows、flashserver 跑在 WSL 时，出站盘符路径翻成
+		// /mnt/<drive>、入站再转回盘符路径（所有槽位统一）。原生同宿主可置 0 关闭。
+		wslPaths := runtime.GOOS == "windows"
+		if v := strings.TrimSpace(os.Getenv("YAOMU_FLASHCLI_WSL_PATHS")); v != "" {
+			wslPaths = v == "1" || strings.EqualFold(v, "true")
+		}
 		client := openai.New(openaiBaseURL, os.Getenv("FLASHCLI_OPENAI_TOKEN"),
 			openai.WithPromptRoot(filepath.Dir(rulesPath)),
 			openai.WithLogger(logger),
+			openai.WithWSLPaths(wslPaths),
 		)
 		schedExecutor = openai.NewRouter(openai.NewExecutor(
 			client,

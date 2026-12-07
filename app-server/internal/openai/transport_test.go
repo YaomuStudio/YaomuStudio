@@ -485,3 +485,65 @@ func TestTranslateFlashserverPaths(t *testing.T) {
 		t.Fatalf("posix changed: %q", out["posix"])
 	}
 }
+
+// TestSeparationWSLPathTranslation 验证 WSL 模式对所有槽位统一的路径双向翻译：
+// 开启时出站盘符路径→/mnt、入站 /mnt→盘符；关闭（原生同宿主）时原样透传。
+func TestSeparationWSLPathTranslation(t *testing.T) {
+	adapter := modeladapter.Adapter{
+		ID:       "separation.melband",
+		Slot:     "separation",
+		ModelID:  "xym/melband-roformer:1.0.10",
+		Endpoint: "audio_separations",
+		Request: modeladapter.RequestRule{
+			Parameters: map[string]any{
+				"input":            "{{input}}",
+				"output_directory": "{{output_directory}}",
+			},
+		},
+		Response: modeladapter.ResponseRule{Type: "json", Fields: map[string]string{"stems": "output.stems"}},
+	}
+	cases := []struct {
+		name      string
+		wsl       bool
+		wantInput string
+		wantOut   string
+		wantStem  string
+	}{
+		{name: "wsl", wsl: true, wantInput: "/mnt/c/a/x.wav", wantOut: "/mnt/c/out", wantStem: `D:\work\task\vocals.wav`},
+		{name: "native", wsl: false, wantInput: `C:\a\x.wav`, wantOut: `C:\out`, wantStem: "/mnt/d/work/task/vocals.wav"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var body map[string]any
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"output":{"stems":[{"type":"voice","path":"/mnt/d/work/task/vocals.wav"}]}}`)
+			}))
+			defer server.Close()
+
+			client := New(server.URL, "", WithWSLPaths(tc.wsl))
+			result, err := client.Invoke(context.Background(), adapter, Input{Values: map[string]string{
+				"input":            `C:\a\x.wav`,
+				"output_directory": `C:\out`,
+			}})
+			if err != nil {
+				t.Fatalf("Invoke: %v", err)
+			}
+			if body["input"] != tc.wantInput {
+				t.Fatalf("request input = %v, want %v", body["input"], tc.wantInput)
+			}
+			if body["output_directory"] != tc.wantOut {
+				t.Fatalf("request output_directory = %v, want %v", body["output_directory"], tc.wantOut)
+			}
+			stems, _ := result.Object["stems"].([]any)
+			if len(stems) == 0 {
+				t.Fatalf("stems missing: %v", result.Object)
+			}
+			stem, _ := stems[0].(map[string]any)
+			if stem["path"] != tc.wantStem {
+				t.Fatalf("response stem path = %v, want %v", stem["path"], tc.wantStem)
+			}
+		})
+	}
+}
