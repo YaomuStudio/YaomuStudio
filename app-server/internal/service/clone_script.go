@@ -98,6 +98,7 @@ func (s *Service) cloneScriptPlan(
 		OriginalDigest string
 		Source         string
 		SourceDigest   string
+		AdjustDuration bool
 	}{
 		Language:       language,
 		Revision:       revision.ID,
@@ -106,6 +107,7 @@ func (s *Service) cloneScriptPlan(
 		OriginalDigest: originalDigest,
 		Source:         source.ID,
 		SourceDigest:   source.SHA256,
+		AdjustDuration: snap.run.Config.AdjustDuration,
 	})
 	if err != nil {
 		return cloneScriptPlan{}, err
@@ -115,6 +117,7 @@ func (s *Service) cloneScriptPlan(
 		"language":              language,
 		"out":                   cloneScriptOut,
 		"voice_source_asset_id": string(source.ID),
+		"adjust_duration":       snap.run.Config.AdjustDuration,
 	}
 	core := coreTaskParams(params)
 	core["subtitle_revision_id"] = revision.ID
