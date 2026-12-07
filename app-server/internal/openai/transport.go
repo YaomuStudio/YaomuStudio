@@ -57,6 +57,9 @@ type Client struct {
 	token      string
 	promptRoot string
 	http       *http.Client
+	// wslPaths 为真时，出站盘符路径翻译为 /mnt/<drive>、入站 /mnt/<drive> 转回盘符路径。
+	// 适用于应用在 Windows、flashserver 跑在 WSL 的场景；flashserver 原生同宿主时保持关闭。
+	wslPaths bool
 	// log 可选：用于把「请求参数 / 回传内容」写进本地诊断日志，便于分析问题。
 	log *logging.Logger
 }
@@ -72,6 +75,13 @@ func WithPromptRoot(root string) Option {
 // WithLogger 注入诊断日志器：每次调用会记录请求参数与响应体（截断、脱敏）。
 func WithLogger(l *logging.Logger) Option {
 	return func(c *Client) { c.log = l }
+}
+
+// WithWSLPaths 启用 WSL 路径模式：应用在 Windows、flashserver 在 WSL 时，
+// 出站把盘符绝对路径（C:\x 或 C:/x）翻译成 /mnt/c/x，入站把 /mnt/c/x 转回 C:\x。
+// 对所有槽位统一生效；multipart 上传字段（本地打开）不翻译。
+func WithWSLPaths(enabled bool) Option {
+	return func(c *Client) { c.wslPaths = enabled }
 }
 
 // maxLogBody 限制单条请求/响应体日志的字符数，避免超长文本撑爆日志。
@@ -96,7 +106,11 @@ func (c *Client) emitRequest(adapter modeladapter.Adapter, path string, in Input
 		"path":     path,
 	}
 	if len(in.Values) > 0 {
-		if raw, err := json.Marshal(in.Values); err == nil {
+		values := in.Values
+		if c.wslPaths {
+			values = translateFlashserverPaths(in.Values)
+		}
+		if raw, err := json.Marshal(values); err == nil {
 			fields["params"] = truncateLog(string(raw))
 		}
 	}
@@ -241,6 +255,9 @@ func (c *Client) Invoke(ctx context.Context, adapter modeladapter.Adapter, in In
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 			c.emitResponse(adapter, resp.StatusCode, contentType, raw, false)
 			result, err := parseResponse(adapter.Response, resp)
+			if err == nil && c.wslPaths {
+				translateCallResultPaths(&result)
+			}
 			return result, err
 		}
 		c.emitResponse(adapter, resp.StatusCode, contentType, raw, true)
@@ -299,9 +316,45 @@ func translateFlashserverPaths(in map[string]string) map[string]string {
 	return out
 }
 
+// translateResponsePaths 递归把响应里指向 WSL 的 /mnt/<drive>/... 路径转回 Windows
+// 盘符路径，使各槽位（分离/擦除/OCR 等）返回的产物路径统一为应用侧可用的 Windows 路径。
+// 只转换完整的 WSL 挂载路径字符串，非路径文本保持原样。
+func translateResponsePaths(v any) any {
+	switch t := v.(type) {
+	case string:
+		if execadapter.IsWSLPath(t) {
+			return execadapter.WSLToWindows(t)
+		}
+		return t
+	case map[string]any:
+		for key, value := range t {
+			t[key] = translateResponsePaths(value)
+		}
+		return t
+	case []any:
+		for i, value := range t {
+			t[i] = translateResponsePaths(value)
+		}
+		return t
+	default:
+		return v
+	}
+}
+
+// translateCallResultPaths 对解析后的 JSON 对象做入站路径回翻译。
+func translateCallResultPaths(result *CallResult) {
+	if result == nil || result.Object == nil {
+		return
+	}
+	translateResponsePaths(result.Object)
+}
+
 // buildBody 依据端点和规则构造请求体。
 func (c *Client) buildBody(adapter modeladapter.Adapter, spec endpointSpec, in Input) (io.Reader, string, error) {
-	values := translateFlashserverPaths(in.Values)
+	values := in.Values
+	if c.wslPaths {
+		values = translateFlashserverPaths(in.Values)
+	}
 	if values == nil {
 		values = map[string]string{}
 	}

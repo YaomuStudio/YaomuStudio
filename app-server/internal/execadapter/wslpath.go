@@ -7,7 +7,10 @@ import (
 	"unicode"
 )
 
-var winDrivePath = regexp.MustCompile(`(?i)^([A-Za-z]):[\\/](.*)`)
+var (
+	winDrivePath = regexp.MustCompile(`(?i)^([A-Za-z]):[\\/](.*)`)
+	wslMountPath = regexp.MustCompile(`(?i)^/mnt/[a-z](/|$)`)
+)
 
 // WindowsToWSL 把 Windows 绝对路径转为 WSL 挂载路径（/mnt/<drive>/...）。
 // 非盘符路径原样把反斜杠换成斜杠；相对路径不转换。
@@ -128,4 +131,9 @@ func looksLikeWindowsAbs(p string) bool {
 // IsWindowsAbsPath 报告 p 是否为盘符绝对路径（供跨包判断是否需要 WSL 路径翻译）。
 func IsWindowsAbsPath(p string) bool {
 	return looksLikeWindowsAbs(strings.TrimSpace(p))
+}
+
+// IsWSLPath 报告 p 是否为 WSL 挂载路径（/mnt/<drive>/...），用于入站路径回翻译。
+func IsWSLPath(p string) bool {
+	return wslMountPath.MatchString(strings.TrimSpace(p))
 }
