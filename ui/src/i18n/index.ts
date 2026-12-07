@@ -4,7 +4,7 @@
 
 import { reactive, ref } from "vue";
 import { UI_LANGUAGES } from "@/domain/languages";
-import { completionPercent, sanitizeLocalePack } from "./pack";
+import { keyCoveragePercent, sanitizeLocalePack } from "./pack";
 import {
   formatCountMessage,
   interpolateMessage,
@@ -109,7 +109,7 @@ export function getLocaleCompletion(code: Locale): number {
   if (code === "zh-CN" || code === "en") return 100;
   const pack = dictionaries[code];
   if (!pack) return 0;
-  return completionPercent(pack, dictionaries.en);
+  return keyCoveragePercent(pack, dictionaries.en);
 }
 
 export function registerMessages(area: AreaMessages): void {

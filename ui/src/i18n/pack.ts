@@ -88,6 +88,25 @@ export function validMessageCount(messages: PackMessages): number {
  * 已翻译英文键覆盖 / 有效英文键总数；与英文完全相同的值不计为已翻译。
  * 额外复数类别不占英文覆盖数，封顶 100；无英文键或无有效交集为 0。
  */
+/**
+ * 键覆盖率：语言包覆盖了多少英文有效键（存在且非空即可）。
+ *
+ * 与 completionPercent 的区别：不因“译文与英文相同”而扣分。语言包键集合由
+ * i18n 校验保证与英文一致，未翻译残留（值等于英文）不应让界面显示 98% 之类
+ * 的“未完成”误报；真正缺键时覆盖率才会低于 100。
+ */
+export function keyCoveragePercent(pack: PackMessages, english: PackMessages): number {
+  const englishKeys = Object.keys(english).filter((key) => isNonEmptyMessage(english[key]));
+  if (englishKeys.length === 0) return 0;
+  let present = 0;
+  for (const key of englishKeys) {
+    if (Object.prototype.hasOwnProperty.call(pack, key) && isNonEmptyMessage(pack[key])) {
+      present += 1;
+    }
+  }
+  return Math.min(100, Math.round((present / englishKeys.length) * 100));
+}
+
 export function completionPercent(pack: PackMessages, english: PackMessages): number {
   const englishCount = validMessageCount(english);
   if (englishCount === 0) return 0;

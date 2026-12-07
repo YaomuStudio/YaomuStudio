@@ -147,10 +147,50 @@ export const targetLanguageLabel = (
   return language.nativeName || language.name;
 };
 
-/** code → 显示名（目标语言口径）。 */
+// 运行里常见的语言简写/变体 → 目标语言表里的规范 code，避免回退成裸码 "zh"。
+const TARGET_LANGUAGE_ALIASES: Record<string, string> = {
+  zh: "zh-CN",
+  "zh-hans": "zh-CN",
+  "zh-hans-cn": "zh-CN",
+  "zh-sg": "zh-CN",
+  "zh-cn": "zh-CN",
+  "zh-hant": "zh-tw",
+  "zh-hk": "zh-tw",
+  "zh-mo": "zh-tw",
+  "zh-tw": "zh-tw",
+  pt: "pt-br",
+  "pt-pt": "pt-br",
+};
+
+function resolveTargetLanguage(code: string): TargetLanguage | undefined {
+  const raw = (code ?? "").trim();
+  if (!raw) return undefined;
+  const lower = raw.toLowerCase();
+  const direct = TARGET_LANGUAGES.find((l) => l.code.toLowerCase() === lower);
+  if (direct) return direct;
+  const alias = TARGET_LANGUAGE_ALIASES[lower];
+  if (alias) return TARGET_LANGUAGES.find((l) => l.code.toLowerCase() === alias.toLowerCase());
+  return undefined;
+}
+
+/**
+ * code → 显示名（目标语言口径）。
+ * 先按目标语言表（含 zh→zh-CN 等别名）解析，保证中文界面显示中文全称而不是裸码；
+ * 未识别的 code 用 Intl.DisplayNames 按界面语言生成全称，最后才退回原 code。
+ */
 export const targetLanguageName = (code: string, locale: string): string => {
-  const language = TARGET_LANGUAGES.find((l) => l.code === code);
-  return language ? targetLanguageLabel(language, locale) : code;
+  const matched = resolveTargetLanguage(code);
+  if (matched) return targetLanguageLabel(matched, locale);
+  const raw = (code ?? "").trim();
+  if (!raw) return raw;
+  try {
+    const display = new Intl.DisplayNames([locale || "en"], { type: "language" });
+    const name = display.of(raw);
+    if (name && name.toLowerCase() !== raw.toLowerCase()) return name;
+  } catch {
+    // 旧运行时无 Intl.DisplayNames：退回原 code。
+  }
+  return raw;
 };
 
 export const languageName = (code: string, list: Language[]): string =>
