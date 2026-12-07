@@ -47,6 +47,10 @@ import (
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/updateguard"
 )
 
+// buildStamp 由 build-core.sh 通过 -ldflags "-X main.buildStamp=<git>-<time>" 注入，
+// 用于在日志/诊断中确认实际运行的构建，避免同版本号无法区分新旧安装包。
+var buildStamp = "dev"
+
 func main() {
 	if err := run(); err != nil {
 		log.Printf("yaomu-core: %v", err)
@@ -364,8 +368,8 @@ func run() error {
 
 	actualPort := listener.Addr().(*net.TCPAddr).Port
 	// 就绪行只含地址，不含令牌（Shell 已持有令牌经私有通道注入）。
-	fmt.Fprintf(os.Stderr, "yaomu-core: ready on 127.0.0.1:%d (pid %d)\n", actualPort, os.Getpid())
-	logger.Info("core", "core.ready", map[string]any{"port": actualPort, "epoch": epoch})
+	fmt.Fprintf(os.Stderr, "yaomu-core: ready on 127.0.0.1:%d (pid %d, build %s)\n", actualPort, os.Getpid(), buildStamp)
+	logger.Info("core", "core.ready", map[string]any{"port": actualPort, "epoch": epoch, "build": buildStamp})
 
 	// 控制面已可用后才启动异步 Runner 初始化；慢 hello 不阻塞 health/live，
 	// 也不阻塞编辑与诊断。模型未就绪由任务等待原因表达，不放宽 health 语义。

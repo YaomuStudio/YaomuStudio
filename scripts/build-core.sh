@@ -76,7 +76,9 @@ fi
 echo "[build-core] target=$target_os/$arch out=$out"
 echo "[build-core] go build -> $out/$core_name"
 mkdir -p "$out"
-(cd "$app_server" && GOOS="$goos" GOARCH="$goarch" go build -trimpath -o "$out/$core_name" ./cmd/server)
+build_stamp="$(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo dev)-$(date -u +%Y%m%dT%H%M%SZ)"
+echo "[build-core] build stamp = $build_stamp"
+(cd "$app_server" && GOOS="$goos" GOARCH="$goarch" go build -trimpath -ldflags "-X main.buildStamp=$build_stamp" -o "$out/$core_name" ./cmd/server)
 
 helper_name="yaomu-uninstall-helper"
 if [ "$target_os" = "win32" ]; then
