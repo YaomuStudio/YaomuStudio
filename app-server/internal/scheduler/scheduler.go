@@ -902,10 +902,10 @@ func runnerParamsFor(adapterID string, params map[string]any) map[string]any {
 		}
 	}
 	if adapterID == voiceCloneAdapterID {
-		// 07 的句级 revision 与运行选项属于 Core 控制面；MVP 适配器只接受
-		// README 已确认的业务字段，尚不实现时长动态调整/时间戳校验。
+		// 07 的句级 revision 属于 Core 控制面；时间戳校验在 Core 预检阶段完成。
+		// adjust_duration 必须下发给克隆执行：Runner 映射为 CONSOLE_ADAPTIVE_TIME_LEN
+		// （0.80–1.35x 限速规则），网关句级执行器按目标时窗伸缩音频。
 		delete(out, "content_revision")
-		delete(out, "adjust_duration")
 		delete(out, "validate_timestamps")
 	}
 	if adapterID == ffmpegAdapterID {

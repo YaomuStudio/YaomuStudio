@@ -1,6 +1,7 @@
 package openai
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"fmt"
@@ -185,6 +186,63 @@ func ffmpegSlice(ctx context.Context, src, dst string, startMs, endMs int64) err
 func fileExists(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && !info.IsDir()
+}
+
+// cloneSpeedMin/Max 是时长动态调整的舒适变速区间（对齐旧 voice-clone.py 的
+// MIN_SPEED/MAX_SPEED：0.80–1.35x）。
+const (
+	cloneSpeedMin = 0.80
+	cloneSpeedMax = 1.35
+)
+
+// stretchAudioToDuration 把一段 PCM WAV 音频按目标时长伸缩后写入 dst。
+//
+// 伸缩系数 = 原始时长 / 目标时长，钳制在 [0.80, 1.35]。钳制后可能无法精确命中
+// 目标时长（这是「按规则伸缩」的预期：宁可保留自然语速，也不过度变速），由时间轴
+// 后移兜底。使用 ffmpeg atempo（保持音高）。
+func stretchAudioToDuration(ctx context.Context, audio []byte, targetMs int64, dst string) error {
+	if targetMs <= 0 {
+		return fmt.Errorf("openai: invalid target duration")
+	}
+	_, sampleRate, blockAlign, _, pcmStart, pcmEnd, err := parsePCMWAV(audio)
+	if err != nil {
+		return err
+	}
+	byteRate := sampleRate * blockAlign
+	if byteRate <= 0 {
+		return fmt.Errorf("openai: invalid wav header")
+	}
+	srcMs := int64(pcmEnd-pcmStart) * 1000 / int64(byteRate)
+	if srcMs <= 0 {
+		return fmt.Errorf("openai: empty audio")
+	}
+	ratio := float64(srcMs) / float64(targetMs)
+	if ratio > cloneSpeedMax {
+		ratio = cloneSpeedMax
+	}
+	if ratio < cloneSpeedMin {
+		ratio = cloneSpeedMin
+	}
+	binary, err := ffmpegBinary()
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return fmt.Errorf("openai: create audio dir: %w", err)
+	}
+	cmd := exec.CommandContext(ctx, binary,
+		"-y", "-i", "pipe:0",
+		"-af", fmt.Sprintf("atempo=%.6f", ratio),
+		"-c:a", "pcm_s16le", dst,
+	)
+	cmd.Stdin = bytes.NewReader(audio)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("openai: ffmpeg stretch failed: %v: %s", err, strings.TrimSpace(string(output)))
+	}
+	if !fileExists(dst) {
+		return fmt.Errorf("openai: ffmpeg produced no audio")
+	}
+	return nil
 }
 
 // ffmpegBinary 返回可用的 ffmpeg 可执行文件路径（优先 FFMPEG_BIN）。
