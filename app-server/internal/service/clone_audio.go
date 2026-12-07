@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/domain"
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/store"
@@ -204,6 +205,70 @@ func (s *Service) ensureCloneAudioAssembly(
 	}
 	return s.ensureNodeTask(ctx, tx, snap, domain.NodeKeyClone, language,
 		plan.InputIDs, plan.Digest, plan.Params, events)
+}
+
+// refreshCloneAudioAssembly 在抽卡采用后把新的选择投影成一条新的完整音轨任务。
+//
+// 仅对“成品是一条完整音轨”的 Run 生效（音色克隆工具、含克隆的专属链路）；
+// 每次采用都生成新的任务身份（旧任务/产物保留为历史），已成功 Run 也不重开。
+func (s *Service) refreshCloneAudioAssembly(
+	ctx context.Context, tx *store.Tx, projectID domain.ID, language, segmentID string,
+	events *[]domain.DomainEvent,
+) error {
+	run, found, err := tx.LatestRunForProject(ctx, projectID)
+	if err != nil || !found {
+		return err
+	}
+	if !cloneAudioAssemblyRequired(run) {
+		return nil
+	}
+	languageEnabled := false
+	for _, item := range run.Languages {
+		if item == language {
+			languageEnabled = true
+			break
+		}
+	}
+	if !languageEnabled {
+		return nil
+	}
+	tpl, err := pipelineTemplateForRun(run)
+	if err != nil {
+		// 未知模板/旧 Run：不因抽卡失败拖回选用本身。
+		return nil
+	}
+	snap, err := s.loadPipelineSnapshot(ctx, tx, run.ID)
+	if err != nil {
+		return err
+	}
+	revision := translationRevisionForRun(snap, language, tpl)
+	if revision == nil || !revisionContainsSegment(*revision, segmentID) {
+		return nil
+	}
+	complete, err := s.cloneComplete(ctx, tx, snap, language, revision)
+	if err != nil || !complete {
+		return err
+	}
+	plan, err := s.freezeCloneAudioPlan(ctx, tx, snap, *revision, language)
+	if err != nil {
+		if errors.Is(err, errCloneAudioPlanNotReady) {
+			return nil
+		}
+		return s.ensureCloneAudioAssemblyFailure(ctx, tx, snap, language, revision, err, events)
+	}
+	// 每次“采用”都产出新版本：时间戳只用于任务身份，不进入 FFmpeg 参数消费。
+	coreTaskParams(plan.Params)["selection_applied_at"] = strconv.FormatInt(s.Now().UnixNano(), 10)
+	return s.ensureNodeTask(ctx, tx, snap, domain.NodeKeyClone, language,
+		plan.InputIDs, plan.Digest, plan.Params, events)
+}
+
+func revisionContainsSegment(revision domain.SubtitleRevision, segmentID string) bool {
+	for _, segment := range revision.Segments {
+		if string(segment.ID) == segmentID {
+			return true
+		}
+	}
+	return false
 }
 
 // ensureCloneAudioAssemblyFailure 为无法构建完整音轨的当前选择登记一次可读失败。

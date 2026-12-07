@@ -241,6 +241,89 @@ func TestCustomPipelineEraseKeepsOCRBoundToImportedSource(t *testing.T) {
 	}
 }
 
+func TestSelectingCandidateRebuildsFullAudioOnSucceededRun(t *testing.T) {
+	exec := &pipelineExecutor{t: t}
+	e := newEnv(t, envOptions{executor: exec, pipeline: true})
+	startScheduler(t, e.sched, context.Background())
+
+	project := e.seedProject()
+	asset := seedCustomVoiceAsset(t, e, project)
+	seedCloneTrack(t, e, project, "zh", domain.TrackTypeTranslation, []domain.Segment{
+		{ID: "tr-1", StartMs: 0, EndMs: 900, Text: "你好"},
+	})
+	run := createCustomRun(t, e, service.CreateWorkflowRunInput{
+		ProjectID:        string(project),
+		Name:             "专属链路·抽卡重合成",
+		Template:         "custom_pipeline",
+		Features:         []string{"clone"},
+		SourceLanguage:   "en",
+		TargetLanguages:  []string{"zh"},
+		InputRevisionIDs: []string{string(asset.ID)},
+	})
+	e.waitRunStatus(run.ID, domain.RunStatusSucceeded, 20*time.Second)
+
+	ctx := context.Background()
+	candidates, err := e.st.ListAudioCandidates(ctx, domain.ID("tr-1"), "zh", nil)
+	if err != nil || len(candidates) == 0 {
+		t.Fatalf("candidates = %v err=%v", candidates, err)
+	}
+	before := map[domain.ID]struct{}{}
+	tasks, err := e.st.ListRunTasks(ctx, run.ID)
+	if err != nil {
+		t.Fatalf("ListRunTasks: %v", err)
+	}
+	for _, task := range tasks {
+		if task.Language == "zh" && taskAssemblesCloneAudio(task) {
+			before[task.ID] = struct{}{}
+		}
+	}
+	if len(before) == 0 {
+		t.Fatal("initial full audio assembly missing")
+	}
+
+	// 采用候选后应追加一条新的完整音轨任务，旧任务/产物保留为历史。
+	if _, err := e.svc.SelectCandidate(ctx, service.Idem{}, "tr-1", service.SelectCandidateRequest{
+		Language: "zh", CandidateID: string(candidates[0].ID),
+	}); err != nil {
+		t.Fatalf("SelectCandidate: %v", err)
+	}
+	deadline := time.Now().Add(15 * time.Second)
+	applied := domain.Task{}
+	for time.Now().Before(deadline) {
+		tasks, err := e.st.ListRunTasks(ctx, run.ID)
+		if err != nil {
+			t.Fatalf("ListRunTasks: %v", err)
+		}
+		applied = domain.Task{}
+		for _, task := range tasks {
+			if task.Language != "zh" || !taskAssemblesCloneAudio(task) {
+				continue
+			}
+			if _, existed := before[task.ID]; existed {
+				continue
+			}
+			applied = task
+		}
+		if applied.ID != "" && applied.Status.Terminal() {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if applied.ID == "" {
+		t.Fatal("candidate selection did not enqueue a new full audio assembly")
+	}
+	if applied.Status != domain.TaskStatusSucceeded {
+		t.Fatalf("applied assembly status = %s (%+v)", applied.Status, applied.Error)
+	}
+	current, err := e.st.GetWorkflowRun(ctx, run.ID)
+	if err != nil {
+		t.Fatalf("GetWorkflowRun: %v", err)
+	}
+	if current.Status != domain.RunStatusSucceeded {
+		t.Fatalf("run reopened after candidate selection: %s", current.Status)
+	}
+}
+
 func TestCustomPipelineRejectsAudioForErase(t *testing.T) {
 	exec := &pipelineExecutor{t: t}
 	e := newEnv(t, envOptions{executor: exec, pipeline: true})

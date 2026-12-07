@@ -1550,7 +1550,9 @@ paths:
       summary: 选用配音
       description: >-
         校验候选属于当前句段 revision 与语言；不满足返回 409 REVISION_CONFLICT。选用关系带 revision，
-        旧候选文件保留且不被覆盖。
+        旧候选文件保留且不被覆盖。选用后 Core 会把新的选择投影成一条新的 07 完整音轨任务
+        （音色克隆工具 / 含克隆的专属链路，op=assemble）；旧任务与产物保留为历史，已成功 Run
+        不重开、不改变交付状态。全流程成片仍由 08 交付审核放行。
       parameters:
         - name: id
           in: path
