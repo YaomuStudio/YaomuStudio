@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api } from "@/api";
 import { formatDate, formatDuration, getLocale, t, tCount } from "@/i18n";
 import { messageNotice, renderNotice, type SafeNotice } from "@/i18n/notice";
-import { ASR_LANGUAGES, TARGET_LANGUAGES, UI_LANGUAGES } from "@/domain/languages";
+import { ASR_LANGUAGES, OCR_LANGUAGES, TARGET_LANGUAGES, UI_LANGUAGES } from "@/domain/languages";
 import { projectStatusBucket, type ProjectStatusBucket } from "@/domain/projects";
 import type { Tone } from "@/domain/status";
 import type {
@@ -52,9 +52,10 @@ const TYPE_ICONS: Record<string, string> = {
   project: "folder",
 };
 
-// 语言 code → 清单项。ASR 优先（其 name 为中文名），用于按界面语言本地化显示。
+// 语言 code → 清单项。ASR 优先（其 name 为中文名），用于按界面语言本地化显示；
+// OCR 字幕提取项目记录的是 OCR 语言码（english/chinese_traditional…），也要能本地化。
 const LANGUAGES_BY_CODE = new Map<string, { name: string; nativeName?: string }>();
-for (const language of [...ASR_LANGUAGES, ...TARGET_LANGUAGES, ...UI_LANGUAGES]) {
+for (const language of [...ASR_LANGUAGES, ...OCR_LANGUAGES, ...TARGET_LANGUAGES, ...UI_LANGUAGES]) {
   if (!LANGUAGES_BY_CODE.has(language.code)) LANGUAGES_BY_CODE.set(language.code, language);
 }
 
