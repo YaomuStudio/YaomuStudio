@@ -110,12 +110,16 @@ func subtitleFormatHint(text string) string {
 	hasArrow := false
 	hasColon := false
 	sample := ""
+	first := ""
 	for _, line := range strings.Split(text, "\n") {
 		t := strings.TrimSpace(line)
 		if t == "" {
 			continue
 		}
 		nonEmpty++
+		if first == "" {
+			first = t
+		}
 		if strings.Contains(t, "-->") {
 			hasArrow = true
 		}
@@ -123,15 +127,19 @@ func subtitleFormatHint(text string) string {
 			hasColon = true
 		}
 		if sample == "" && (strings.Contains(t, "-->") || strings.Contains(t, ":")) {
-			runes := []rune(t)
-			if len(runes) > 60 {
-				t = string(runes[:60]) + "…"
-			}
 			sample = t
 		}
 	}
 	if nonEmpty == 0 {
 		return " (empty)"
+	}
+	if sample == "" {
+		// 没有时间轴行时回退到首行，便于判断文件到底是什么格式（截断）。
+		sample = first
+	}
+	runes := []rune(sample)
+	if len(runes) > 60 {
+		sample = string(runes[:60]) + "…"
 	}
 	return fmt.Sprintf(" (lines=%d, has_arrow=%v, has_colon=%v, sample=%q)", nonEmpty, hasArrow, hasColon, sample)
 }
