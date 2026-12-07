@@ -83,8 +83,8 @@ export const ASR_LANGUAGES: AsrLanguage[] = [
 export const OCR_LANGUAGES: Language[] = [
   { code: "chinese", name: "简体中文", nativeName: "简体中文" },
   { code: "chinese_traditional", name: "繁體中文", nativeName: "繁體中文" },
-  { code: "english", name: "English", nativeName: "English" },
-  { code: "japanese", name: "日本語", nativeName: "日本語" },
+  { code: "english", name: "英语", nativeName: "English" },
+  { code: "japanese", name: "日语", nativeName: "日本語" },
 ];
 
 /**

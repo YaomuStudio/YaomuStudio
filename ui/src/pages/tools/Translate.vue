@@ -4,6 +4,7 @@ import { api } from "@/api";
 import { formatBytes, formatTimestamp, getLocale, t } from "@/i18n";
 import { errorText, preflightIssueKey } from "@/i18n/errorDisplay";
 import { TARGET_LANGUAGES, targetLanguageLabel } from "@/domain/languages";
+import { revealFirstFieldError } from "@/domain/formFeedback";
 import { detectFileLanguage } from "@/domain/subtitleLanguage";
 import type {
   Capability,
@@ -318,6 +319,7 @@ async function create(): Promise<void> {
     !sourceFile.value ||
     targetLanguages.value.length === 0
   ) {
+    void revealFirstFieldError();
     return;
   }
   const filePath = resolveFilePath(sourceFile.value);

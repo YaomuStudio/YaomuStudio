@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from "vue";
 import { formatBytes, getLocale, t } from "@/i18n";
 import { api } from "@/api";
 import { errorText, preflightIssueKey } from "@/i18n/errorDisplay";
+import { revealFirstFieldError } from "@/domain/formFeedback";
 import {
   fallbackErrorNotice,
   messageNotice,
@@ -703,7 +704,10 @@ async function importSubtitle(projectId: string, file: File, language: string, t
 }
 
 async function create(): Promise<void> {
-  if (!validate()) return;
+  if (!validate()) {
+    void revealFirstFieldError();
+    return;
+  }
   const features = [...selectedFunctions.value];
   const languageText = needsText.value;
   const erase = eraseSelected.value;
