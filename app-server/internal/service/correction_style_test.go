@@ -136,7 +136,8 @@ func TestMixPlanPrefersRevisionStyle(t *testing.T) {
 	if !ok {
 		t.Fatalf("plan style = %T", built.Params["style"])
 	}
-	if style["font_size"] != 64 || style["alignment"] != 3 {
+	// overlay_style 字号为相对短边（1080p 基准换算），对齐用字符串。
+	if style["font_size"] != round6(64.0/1080.0) || style["align"] != "right" {
 		t.Fatalf("revision style not applied: %+v", style)
 	}
 
@@ -145,7 +146,7 @@ func TestMixPlanPrefersRevisionStyle(t *testing.T) {
 		t.Fatalf("freezeMixPlan(run style): %v", err)
 	}
 	style, _ = built.Params["style"].(map[string]any)
-	if style["font_size"] != 40 || style["alignment"] != 1 {
+	if style["font_size"] != round6(40.0/1080.0) || style["align"] != "left" {
 		t.Fatalf("run style fallback not applied: %+v", style)
 	}
 }
