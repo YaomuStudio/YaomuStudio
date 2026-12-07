@@ -77,6 +77,21 @@ function runNpm(args) {
   if (result.status) process.exit(result.status);
 }
 
+// 开发态宿主媒体工具：host-runtime.ts 只在打包态注入 FFMPEG_BIN，
+// 开发态不注入会让 Core 的 ffmpeg 能力判定为 NEEDS_SETUP（擦除/克隆页显示 ffmpeg 没好）。
+// 这里 best-effort 指向开发构建的随包 ffmpeg，显式设置优先不覆盖。
+const devCoreDir = path.join(root, "desktop", "build", "core-x64");
+const devFfmpeg = path.join(devCoreDir, "ffmpeg.exe");
+const devFfprobe = path.join(devCoreDir, "ffprobe.exe");
+if (!process.env.FFMPEG_BIN && existsSync(devFfmpeg)) {
+  process.env.FFMPEG_BIN = devFfmpeg;
+  console.log(`[relaunch] FFMPEG_BIN=${devFfmpeg}`);
+}
+if (!process.env.FFPROBE_BIN && existsSync(devFfprobe)) {
+  process.env.FFPROBE_BIN = devFfprobe;
+  console.log(`[relaunch] FFPROBE_BIN=${devFfprobe}`);
+}
+
 console.log("[relaunch] stopping workspace Electron…");
 killDevElectron();
 sleep(1000);
