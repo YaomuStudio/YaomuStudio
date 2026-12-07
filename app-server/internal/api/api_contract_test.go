@@ -968,15 +968,34 @@ func TestSegmentsCandidatesAndSelection(t *testing.T) {
 		"candidate_id": "missing",
 	}), http.StatusNotFound)
 
-	// 终止 Run 拒绝新增执行：重抽不能绕开同一派发闸门。
+	// 已成功 Run 仍可抽卡：只追加 07 句级任务，不重开 Run、不改交付状态。
 	if _, err := env.store.DB().Exec(
 		`UPDATE workflow_runs SET status = 'SUCCEEDED', state_version = state_version + 1 WHERE id = ?`, run.ID); err != nil {
 		t.Fatal(err)
 	}
+	succeeded := env.expect(env.request(http.MethodPost, "/api/v1/segments/seg-1/candidates",
+		map[string]any{"language": "zh"}), http.StatusAccepted)
+	succeededJob := decodeInto[service.SegmentCandidateJob](t, succeeded)
+	if succeededJob.TaskID == "" || succeededJob.SegmentID != "seg-1" {
+		t.Fatalf("post-success candidate job = %+v", succeededJob)
+	}
+	persisted, err := env.store.GetWorkflowRun(context.Background(), run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if persisted.Status != domain.RunStatusSucceeded {
+		t.Fatalf("post-success redraw reopened run: %s", persisted.Status)
+	}
+
+	// 失败/取消的终止 Run 仍拒绝新增执行：重抽不能绕开同一派发闸门。
+	if _, err := env.store.DB().Exec(
+		`UPDATE workflow_runs SET status = 'FAILED', state_version = state_version + 1 WHERE id = ?`, run.ID); err != nil {
+		t.Fatal(err)
+	}
 	closed := env.expect(env.request(http.MethodPost, "/api/v1/segments/seg-1/candidates",
 		map[string]any{"language": "zh"}), http.StatusConflict)
-	if code := closed.code(t); code == "" {
-		t.Fatal("expected conflict code when re-draw is requested for a terminal run")
+	if code := closed.code(t); code != "PREFLIGHT_STALE" && code != "REVISION_CONFLICT" {
+		t.Fatalf("expected conflict code when re-draw is requested for a failed run, got %q", code)
 	}
 }
 

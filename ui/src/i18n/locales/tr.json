@@ -873,6 +873,7 @@
   "pipeline.candidates.noSegmentTitle": "Önce bir cümle seçin",
   "pipeline.candidates.noSegmentDesc": "Adaylarını görmek için soldan bir cümle seçin.",
   "pipeline.candidates.error": "Aday oluşturma başarısız oldu",
+  "pipeline.candidates.terminal": "This run did not finish successfully, so candidates cannot be generated. Start a new run first.",
   "pipeline.candidates.pending": "Aday oluşturma hâlâ çalışıyor; sonuçlar hazır olduğunda görünür.",
   "pipeline.candidates.audition": "Dinleme",
   "pipeline.candidates.count.one": "{count} aday",

@@ -190,6 +190,10 @@ func TestPipelineArtifactCommitFlow(t *testing.T) {
 	approveGate(t, e, delivery)
 	final := e.waitRunStatus(run.ID, domain.RunStatusSucceeded, 20*time.Second)
 	for _, node := range final.Nodes {
+		// 02 分析适配器未交付：有节点但无历史任务时以 SKIPPED 收敛。
+		if node.Key == domain.NodeKeyAnalyze && node.Status == domain.NodeStatusSkipped {
+			continue
+		}
 		if node.Status != domain.NodeStatusDone {
 			t.Fatalf("node %s status = %s, want done", node.Key, node.Status)
 		}
@@ -207,7 +211,7 @@ func TestPipelineArtifactCommitFlow(t *testing.T) {
 		counts[task.NodeKey]++
 	}
 	for _, key := range []domain.PipelineNodeKey{
-		domain.NodeKeyAnalyze, domain.NodeKeySeparate, domain.NodeKeyExtract,
+		domain.NodeKeySeparate, domain.NodeKeyExtract,
 		domain.NodeKeyErase, domain.NodeKeyTranslate, domain.NodeKeyMix,
 	} {
 		if counts[key] != 1 {
@@ -218,7 +222,7 @@ func TestPipelineArtifactCommitFlow(t *testing.T) {
 		t.Errorf("clone tasks = %d, want 3 (one per segment)", counts[domain.NodeKeyClone])
 	}
 
-	// Task.language 现在对外可见：06/07/08 为目标语言，02/03/05 为空。
+	// Task.language 现在对外可见：06/07/08 为目标语言，03/05 为空。
 	var mixTask *domain.Task
 	for i := range tasks {
 		task := &tasks[i]
@@ -227,7 +231,7 @@ func TestPipelineArtifactCommitFlow(t *testing.T) {
 			if task.Language != "zh" {
 				t.Errorf("task %s (%s) language = %q, want zh", task.ID, task.NodeKey, task.Language)
 			}
-		case domain.NodeKeyAnalyze, domain.NodeKeySeparate, domain.NodeKeyErase:
+		case domain.NodeKeySeparate, domain.NodeKeyErase:
 			if task.Language != "" {
 				t.Errorf("task %s (%s) language = %q, want empty", task.ID, task.NodeKey, task.Language)
 			}
@@ -469,7 +473,10 @@ func (p *pipelineCapabilities) set(slot domain.CapabilitySlotKey, state domain.S
 
 func TestPipelineMissingCapabilityWaits(t *testing.T) {
 	exec := &pipelineExecutor{t: t}
-	caps := &pipelineCapabilities{states: map[domain.CapabilitySlotKey]domain.SlotState{}}
+	caps := &pipelineCapabilities{states: map[domain.CapabilitySlotKey]domain.SlotState{
+		// 02 分析已跳过；用 04 ASR 验证能力缺失时等待。03 分离必须能先跑通。
+		domain.CapabilitySlotSeparation: domain.SlotStateReady,
+	}}
 	e := newEnv(t, envOptions{executor: exec, pipeline: true, capabilities: caps})
 	project := e.seedProject()
 	asset := e.seedMediaAsset(project)
@@ -478,11 +485,11 @@ func TestPipelineMissingCapabilityWaits(t *testing.T) {
 	caps.set(domain.CapabilitySlotASR, domain.SlotStateNeedsSetup)
 	startScheduler(t, e.sched, context.Background())
 
-	task := waitForNodeTask(t, e, run.ID, domain.NodeKeyAnalyze, domain.TaskStatusWaitingResource, 5*time.Second)
+	task := waitForNodeTask(t, e, run.ID, domain.NodeKeyExtract, domain.TaskStatusWaitingResource, 10*time.Second)
 	if task.Status != domain.TaskStatusWaitingResource {
-		t.Fatalf("analyze task = %s", task.Status)
+		t.Fatalf("extract task = %s", task.Status)
 	}
-	if hasNodeTask(t, e, run.ID, domain.NodeKeySeparate, "") {
+	if hasNodeTask(t, e, run.ID, domain.NodeKeyErase, "") {
 		t.Fatal("downstream task created while capability is not ready")
 	}
 	current, err := e.st.GetWorkflowRun(context.Background(), run.ID)
@@ -490,25 +497,25 @@ func TestPipelineMissingCapabilityWaits(t *testing.T) {
 		t.Fatalf("GetWorkflowRun: %v", err)
 	}
 	for _, node := range current.Nodes {
-		if node.Key == domain.NodeKeyAnalyze && node.Status == domain.NodeStatusDone {
-			t.Fatal("analyze node marked done without a ready model")
+		if node.Key == domain.NodeKeyExtract && node.Status == domain.NodeStatusDone {
+			t.Fatal("extract node marked done without a ready model")
 		}
 	}
 }
 
 func TestPipelineZeroOutputsFails(t *testing.T) {
-	exec := &pipelineExecutor{t: t, omit: map[string]bool{"02_analyze": true}}
+	exec := &pipelineExecutor{t: t, omit: map[string]bool{"04_extract": true}}
 	e := newEnv(t, envOptions{executor: exec, pipeline: true})
 	startScheduler(t, e.sched, context.Background())
 	project := e.seedProject()
 	asset := e.seedMediaAsset(project)
 	run := e.seedRunWithInputs(project, asset.ID)
 
-	task := waitForNodeTask(t, e, run.ID, domain.NodeKeyAnalyze, domain.TaskStatusFailed, 5*time.Second)
+	task := waitForNodeTask(t, e, run.ID, domain.NodeKeyExtract, domain.TaskStatusFailed, 10*time.Second)
 	if task.Error == nil || task.Error.Code != domain.ErrorCodeWorkerExited {
-		t.Fatalf("analyze task error = %+v, want WORKER_EXITED", task.Error)
+		t.Fatalf("extract task error = %+v, want WORKER_EXITED", task.Error)
 	}
-	if hasNodeTask(t, e, run.ID, domain.NodeKeySeparate, "") {
+	if hasNodeTask(t, e, run.ID, domain.NodeKeyErase, "") {
 		t.Fatal("downstream task created after zero-output failure")
 	}
 	current, err := e.st.GetWorkflowRun(context.Background(), run.ID)
@@ -516,35 +523,35 @@ func TestPipelineZeroOutputsFails(t *testing.T) {
 		t.Fatalf("GetWorkflowRun: %v", err)
 	}
 	for _, node := range current.Nodes {
-		if node.Key == domain.NodeKeyAnalyze && node.Status != domain.NodeStatusFailed {
-			t.Fatalf("analyze node status = %s, want failed", node.Status)
+		if node.Key == domain.NodeKeyExtract && node.Status != domain.NodeStatusFailed {
+			t.Fatalf("extract node status = %s, want failed", node.Status)
 		}
 	}
 }
 
 func TestPipelinePathEscapeFails(t *testing.T) {
-	exec := &pipelineExecutor{t: t, badPath: map[string]bool{"02_analyze": true}}
+	exec := &pipelineExecutor{t: t, badPath: map[string]bool{"04_extract": true}}
 	e := newEnv(t, envOptions{executor: exec, pipeline: true})
 	startScheduler(t, e.sched, context.Background())
 	project := e.seedProject()
 	asset := e.seedMediaAsset(project)
 	run := e.seedRunWithInputs(project, asset.ID)
 
-	task := waitForNodeTask(t, e, run.ID, domain.NodeKeyAnalyze, domain.TaskStatusFailed, 5*time.Second)
+	task := waitForNodeTask(t, e, run.ID, domain.NodeKeyExtract, domain.TaskStatusFailed, 10*time.Second)
 	if task.Error == nil || task.Error.Code != domain.ErrorCodeInvalidRequest {
-		t.Fatalf("analyze task error = %+v, want INVALID_REQUEST", task.Error)
+		t.Fatalf("extract task error = %+v, want INVALID_REQUEST", task.Error)
 	}
 }
 
 func TestPipelineRetryAfterFailure(t *testing.T) {
-	exec := &pipelineExecutor{t: t, failFirst: map[string]int{"02_analyze": 1}}
+	exec := &pipelineExecutor{t: t, failFirst: map[string]int{"04_extract": 1}}
 	e := newEnv(t, envOptions{executor: exec, pipeline: true})
 	startScheduler(t, e.sched, context.Background())
 	project := e.seedProject()
 	asset := e.seedMediaAsset(project)
 	run := e.seedRunWithInputs(project, asset.ID)
 
-	task := waitForNodeTask(t, e, run.ID, domain.NodeKeyAnalyze, domain.TaskStatusFailed, 5*time.Second)
+	task := waitForNodeTask(t, e, run.ID, domain.NodeKeyExtract, domain.TaskStatusFailed, 10*time.Second)
 	if _, err := e.svc.RetryTask(context.Background(), service.Idem{}, task.ID); err != nil {
 		t.Fatalf("RetryTask: %v", err)
 	}
@@ -553,17 +560,17 @@ func TestPipelineRetryAfterFailure(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListRunTasks: %v", err)
 	}
-	analyzeTasks := 0
+	extractTasks := 0
 	for _, item := range tasks {
-		if item.NodeKey == domain.NodeKeyAnalyze {
-			analyzeTasks++
+		if item.NodeKey == domain.NodeKeyExtract {
+			extractTasks++
 			if item.Status != domain.TaskStatusSucceeded {
-				t.Fatalf("retried analyze task status = %s", item.Status)
+				t.Fatalf("retried extract task status = %s", item.Status)
 			}
 		}
 	}
-	if analyzeTasks != 1 {
-		t.Fatalf("analyze tasks = %d, want 1 after retry", analyzeTasks)
+	if extractTasks != 1 {
+		t.Fatalf("extract tasks = %d, want 1 after retry", extractTasks)
 	}
 }
 
@@ -692,6 +699,10 @@ func TestPipelineMultiLanguageReviewIsolation(t *testing.T) {
 	approveGate(t, e, jaDelivery)
 	final := e.waitRunStatus(run.ID, domain.RunStatusSucceeded, 20*time.Second)
 	for _, node := range final.Nodes {
+		// 02 分析适配器未交付：有节点但无历史任务时以 SKIPPED 收敛。
+		if node.Key == domain.NodeKeyAnalyze && node.Status == domain.NodeStatusSkipped {
+			continue
+		}
 		if node.Status != domain.NodeStatusDone {
 			t.Fatalf("node %s status = %s, want done", node.Key, node.Status)
 		}

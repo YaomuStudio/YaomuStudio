@@ -538,7 +538,7 @@ func TestTransactionalTaskEventReceipt(t *testing.T) {
 	}
 }
 
-func TestNextDispatchableKeepsSucceededCloneAssembly(t *testing.T) {
+func TestNextDispatchableKeepsSucceededCloneWork(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 	project := seedProject(t, s, "project-assembly")
@@ -567,9 +567,22 @@ func TestNextDispatchableKeepsSucceededCloneAssembly(t *testing.T) {
 	if err := s.CreateTask(ctx, assembly); err != nil {
 		t.Fatalf("CreateTask(assembly): %v", err)
 	}
+	// 已成功 Run 上的句级重抽任务也不再被 Run 闸门挡住。
 	got, ok, err := s.NextDispatchableTask(ctx)
 	if err != nil {
 		t.Fatalf("NextDispatchableTask: %v", err)
+	}
+	if !ok || got.ID != sentence.ID {
+		t.Fatalf("dispatchable = %s ok=%v, want sentence", got.ID, ok)
+	}
+	// 移走句级任务后，原有的完整音轨补齐任务仍可派发。
+	if _, err := s.DB().Exec(`UPDATE tasks SET status = ? WHERE id = ?`,
+		string(domain.TaskStatusRunning), sentence.ID); err != nil {
+		t.Fatalf("mark sentence running: %v", err)
+	}
+	got, ok, err = s.NextDispatchableTask(ctx)
+	if err != nil {
+		t.Fatalf("NextDispatchableTask(assembly): %v", err)
 	}
 	if !ok || got.ID != assembly.ID {
 		t.Fatalf("dispatchable = %s ok=%v, want assembly", got.ID, ok)

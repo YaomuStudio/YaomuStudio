@@ -195,6 +195,9 @@ func taskRunAllowsDispatch(ctx context.Context, tx *store.Tx, task domain.Task) 
 		}
 		return false, err
 	}
+	if run.Status == domain.RunStatusSucceeded && taskRunsAfterSuccess(task) {
+		return true, nil
+	}
 	return domain.RunAllowsDispatch(run.Status), nil
 }
 

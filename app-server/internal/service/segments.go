@@ -75,7 +75,9 @@ func (s *Service) GenerateCandidates(ctx context.Context, idem Idem, segmentID s
 		if !found {
 			return nil, executionUnverified()
 		}
-		if run.Status.Terminal() {
+		// 已成功 Run 允许在完成后继续句级重抽候选（不重开 Run、不改交付状态）；
+		// 失败/部分/取消的 Run 仍拒绝新派发。
+		if run.Status.Terminal() && run.Status != domain.RunStatusSucceeded {
 			return nil, errRunClosed(run.ID, run.Status)
 		}
 		tpl, err := pipelineTemplateForRun(run)
@@ -106,7 +108,7 @@ func (s *Service) GenerateCandidates(ctx context.Context, idem Idem, segmentID s
 			return nil, err
 		}
 		status := domain.TaskStatusQueued
-		if !domain.RunAllowsDispatch(run.Status) {
+		if !domain.RunAllowsDispatch(run.Status) && run.Status != domain.RunStatusSucceeded {
 			status = domain.TaskStatusPaused
 		}
 		inputIDs := []domain.ID{segment.RevisionID, item.SourceID}

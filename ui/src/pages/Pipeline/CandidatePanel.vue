@@ -17,6 +17,8 @@ const props = defineProps<{
   selectedCandidateId?: string;
   languageLabel: string;
   error: string;
+  /** 任务已结束/Run 不含克隆节点：禁止发起新候选派发。 */
+  generationBlocked?: string;
   /** 当前正在试听的候选 ID（未播放时为空）；用于切换 play/pause 图标。 */
   playingCandidateId?: string;
 }>();
@@ -111,7 +113,8 @@ function onAudition(candidateId: string): void {
               size="sm"
               icon="refresh"
               :loading="loading"
-              :disabled="loading"
+              :disabled="loading || Boolean(generationBlocked)"
+              :title="generationBlocked || undefined"
               @click="onRegenerate"
             >
               {{ hasCandidates ? t("pipeline.candidates.regenerate") : t("pipeline.candidates.generate") }}
@@ -129,7 +132,7 @@ function onAudition(candidateId: string): void {
             v-else-if="!hasCandidates"
             icon="volume"
             :title="t('pipeline.candidates.emptyTitle')"
-            :description="t('pipeline.candidates.emptyDesc')"
+            :description="generationBlocked || t('pipeline.candidates.emptyDesc')"
           />
 
           <ul v-else class="candidate-list">
