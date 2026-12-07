@@ -95,15 +95,35 @@ func truncateLog(text string) string {
 	return text[:maxLogBody] + fmt.Sprintf(" …(+%d bytes)", len(text)-maxLogBody)
 }
 
-// emitRequest 记录一次实际发送的请求参数（占位符取值 + 上传文件大小）。
-func (c *Client) emitRequest(adapter modeladapter.Adapter, path string, in Input) {
+// isBinaryContentType 报告是否为二进制载荷（音频/视频/图片/流），这类只记字节数。
+func isBinaryContentType(ct string) bool {
+	ct = strings.ToLower(ct)
+	for _, p := range []string{"audio/", "video/", "image/", "application/octet-stream"} {
+		if strings.Contains(ct, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// emitRequest 记录一次实际发送的 flashserver 接口调用：request_id、方法、完整 URL、
+// 真实请求体（JSON 记录正文；multipart/二进制只记字节数与文件大小）。
+func (c *Client) emitRequest(reqID string, adapter modeladapter.Adapter, method, fullURL, contentType string, in Input, payload []byte) {
 	if c.log == nil {
 		return
 	}
 	fields := map[string]any{
-		"endpoint": adapter.Endpoint,
-		"model":    adapter.ModelID,
-		"path":     path,
+		"request_id":   reqID,
+		"endpoint":     adapter.Endpoint,
+		"model":        adapter.ModelID,
+		"method":       method,
+		"url":          fullURL,
+		"content_type": contentType,
+	}
+	if strings.Contains(contentType, "multipart") || isBinaryContentType(contentType) {
+		fields["body_bytes"] = len(payload)
+	} else if len(payload) > 0 {
+		fields["body"] = truncateLog(string(payload))
 	}
 	if len(in.Values) > 0 {
 		values := in.Values
@@ -128,22 +148,25 @@ func (c *Client) emitRequest(adapter modeladapter.Adapter, path string, in Input
 	c.log.Info("flashcli", "flashcli.request", fields)
 }
 
-// emitResponse 记录 flashserver 的回传内容：JSON/文本记录正文（截断脱敏），二进制记录字节数。
-func (c *Client) emitResponse(adapter modeladapter.Adapter, status int, contentType string, body []byte, isErr bool) {
+// emitResponse 记录 flashserver 的回传：request_id、状态、content-type、字节数、耗时；
+// JSON/文本记录正文（截断脱敏），二进制仅记录字节数。
+func (c *Client) emitResponse(reqID string, adapter modeladapter.Adapter, status int, contentType string, body []byte, isErr bool, dur time.Duration) {
 	if c.log == nil {
 		return
 	}
 	fields := map[string]any{
-		"endpoint": adapter.Endpoint,
-		"model":    adapter.ModelID,
-		"status":   status,
+		"request_id":   reqID,
+		"endpoint":     adapter.Endpoint,
+		"model":        adapter.ModelID,
+		"status":       status,
+		"content_type": contentType,
+		"bytes":        len(body),
+		"duration_ms":  dur.Milliseconds(),
 	}
 	textLike := strings.Contains(contentType, "json") || strings.Contains(contentType, "text") ||
 		len(bytes.TrimSpace(body)) > 0 && (bytes.TrimSpace(body)[0] == '{' || bytes.TrimSpace(body)[0] == '[')
 	if textLike {
 		fields["body"] = truncateLog(string(body))
-	} else {
-		fields["bytes"] = len(body)
 	}
 	if isErr {
 		c.log.Warn("flashcli", "flashcli.error", fields)
@@ -230,16 +253,20 @@ func (c *Client) Invoke(ctx context.Context, adapter modeladapter.Adapter, in In
 		deadline = time.Now().Add(time.Duration(adapter.Limits.TimeoutMs) * time.Millisecond)
 	}
 	for {
-		req, err := c.buildRequest(ctx, adapter, spec, path, in)
+		reqID := strconv.FormatInt(time.Now().UnixNano(), 10)
+		req, err := c.buildRequest(ctx, reqID, adapter, spec, path, in)
 		if err != nil {
 			return CallResult{}, err
 		}
-		c.emitRequest(adapter, path, in)
+		start := time.Now()
 		resp, err := c.http.Do(req)
+		dur := time.Since(start)
 		if err != nil {
 			if c.log != nil {
 				c.log.Warn("flashcli", "flashcli.error", map[string]any{
-					"endpoint": adapter.Endpoint, "model": adapter.ModelID, "error": truncateLog(err.Error()),
+					"request_id": reqID, "endpoint": adapter.Endpoint, "model": adapter.ModelID,
+					"method": spec.method, "url": c.baseURL + path, "duration_ms": dur.Milliseconds(),
+					"error": truncateLog(err.Error()),
 				})
 			}
 			return CallResult{}, &CallError{Code: domain.ErrorCodeCapabilityUnverified, MessageKey: "error.capability_unverified", Message: err.Error(), Retryable: true}
@@ -253,14 +280,14 @@ func (c *Client) Invoke(ctx context.Context, adapter modeladapter.Adapter, in In
 		}
 		resp.Body = io.NopCloser(bytes.NewReader(raw))
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-			c.emitResponse(adapter, resp.StatusCode, contentType, raw, false)
+			c.emitResponse(reqID, adapter, resp.StatusCode, contentType, raw, false, dur)
 			result, err := parseResponse(adapter.Response, resp)
 			if err == nil && c.wslPaths {
 				translateCallResultPaths(&result)
 			}
 			return result, err
 		}
-		c.emitResponse(adapter, resp.StatusCode, contentType, raw, true)
+		c.emitResponse(reqID, adapter, resp.StatusCode, contentType, raw, true, dur)
 		callErr := mapError(adapter, resp)
 		resp.Body.Close()
 
@@ -279,12 +306,22 @@ func (c *Client) Invoke(ctx context.Context, adapter modeladapter.Adapter, in In
 }
 
 // buildRequest 构造一次 HTTP 请求（重试时重新构造以重建 body）。
-func (c *Client) buildRequest(ctx context.Context, adapter modeladapter.Adapter, spec endpointSpec, path string, in Input) (*http.Request, error) {
+func (c *Client) buildRequest(ctx context.Context, reqID string, adapter modeladapter.Adapter, spec endpointSpec, path string, in Input) (*http.Request, error) {
 	body, contentType, err := c.buildBody(adapter, spec, in)
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, spec.method, c.baseURL+path, body)
+	fullURL := c.baseURL + path
+	if c.log != nil {
+		// 记录真实请求体后重建 reader（JSON 落正文；multipart/二进制只落字节数）。
+		payload, rerr := io.ReadAll(body)
+		if rerr != nil {
+			return nil, fmt.Errorf("openai: buffer request body for logging: %w", rerr)
+		}
+		c.emitRequest(reqID, adapter, spec.method, fullURL, contentType, in, payload)
+		body = bytes.NewReader(payload)
+	}
+	req, err := http.NewRequestWithContext(ctx, spec.method, fullURL, body)
 	if err != nil {
 		return nil, err
 	}
