@@ -184,8 +184,13 @@ func (h *RoutingHolder) Execute(ctx context.Context, req Request, progress Progr
 	executor := h.executor
 	readiness := h.readiness
 	h.mu.Unlock()
+	binding := Binding{
+		Workspace: req.Workspace, ServerEpoch: req.ServerEpoch,
+		TaskID: req.TaskID, StepID: req.StepID, Attempt: req.Attempt,
+	}
 	if executor == nil || readiness != ExecutorReadinessReady {
-		return Result{Error: &ExecError{
+		// 带上 Binding，避免调度器把“Runner 未就绪”误判为过期结果丢弃。
+		return Result{Binding: binding, Error: &ExecError{
 			Code:      "CAPABILITY_UNVERIFIED",
 			Message:   "execution runner is not ready",
 			Retryable: true,
