@@ -522,12 +522,12 @@ func (s *Service) recomputeRunNodes(ctx context.Context, tx *store.Tx, runID dom
 
 // analyzeSkipped 报告模板的 02 分析节点是否在“没有历史任务”时以 SKIPPED 收敛。
 //
-// 提取工具的源语言由 Run 显式指定，04 会在本地完成媒体探测与音频准备；
-// 真实的“分析”适配器尚未交付，02 若继续派发给 flashcli 门控桩，tool_extract
-// 将永远无法到达 04。节点仍保留在 Run 节点集合中（UI 显示已跳过），
-// full_pipeline 保持原有门控语义，直到分析适配器接入。
+// 真实的“分析”适配器尚未交付：02 只会派发给 flashcli 门控桩，网关模式下直接
+// MODEL_NOT_INSTALLED，本地无安装时同样永久卡住。03 分离与 04 提取都直接使用
+// 输入媒体，不依赖 02 产物，因此凡是模板包含 02 的都以 SKIPPED 收敛（节点仍保留
+// 在节点集合中供 UI 显示），链路即可继续推进。
 func analyzeSkipped(tpl pipelineTemplate) bool {
-	return tpl.ID == templateToolExtract
+	return tpl.Has(domain.NodeKeyAnalyze)
 }
 
 func (s *Service) computeNodeStatus(
