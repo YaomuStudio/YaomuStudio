@@ -18,18 +18,19 @@ import {
   runningStepIdentity,
   type TaskProgressFrame,
 } from "@/domain/taskProgress";
-import type { DomainEvent, ID, Task, TaskStatus } from "@/domain/types";
+import type { DomainEvent, ID, ProjectSummary, RunStatus, Task } from "@/domain/types";
 import { useInstallationsStore } from "./installations";
 import { useExecutionLogsStore } from "./executionLogs";
 import { useProjectsStore } from "./projects";
 import { useNotificationsStore } from "./notifications";
 import { useSettingsStore } from "./settings";
 
-const TERMINAL_TASK_STATUSES: readonly TaskStatus[] = [
+/** Run 终态：只有整条运行结束才提示；RUNNING / WAITING_REVIEW 继续等待。 */
+const TERMINAL_RUN_STATUSES: readonly RunStatus[] = [
   "SUCCEEDED",
+  "PARTIAL",
   "FAILED",
   "CANCELED",
-  "INTERRUPTED",
 ];
 
 /** 实时进度视图合并上限：同一窗口内每任务只渲染最后一个合法值。 */
@@ -408,31 +409,59 @@ export const useTasksStore = defineStore("tasks", () => {
     }
   }
 
-  function notifyTask(event: DomainEvent, tone: "done" | "failed"): void {
-    const task = items.value.find((item) => item.id === event.taskId);
-    // 快照历史事件可能补放；列表未就绪或任务已是终态时不重复通知。
-    if (!task || TERMINAL_TASK_STATUSES.includes(task.status)) return;
-    const titleKey = tone === "done" ? "notify.taskDone.title" : "notify.taskFailed.title";
+  /** 待判定项目：收到关键 task 事件后，等项目 latestRunStatus 落到终态再提示。 */
+  const pendingRunNotify = new Set<ID>();
+  /** 已提示运行的签名（run_count + 状态 + 更新时间），防止重复提示。 */
+  const notifiedRunSignature = new Map<ID, string>();
 
-    // 通知中心汇总：无论系统弹窗偏好如何都记录。
+  function runSignature(summary: ProjectSummary): string {
+    return `${summary.runCount}:${summary.latestRunStatus ?? ""}:${summary.updatedAt}`;
+  }
+
+  function enqueueRunNotify(event: DomainEvent): void {
+    // 逐节点事件只登记项目，不直接提示；等整条运行进入终态再提示一次。
+    if (event.projectId) pendingRunNotify.add(event.projectId);
+  }
+
+  function flushRunNotify(): void {
+    if (pendingRunNotify.size === 0) return;
+    const summaries = useProjectsStore().items;
+    for (const projectId of [...pendingRunNotify]) {
+      const summary = summaries.find((item) => item.id === projectId);
+      if (!summary) continue;
+      const status = summary.latestRunStatus;
+      // RUNNING / WAITING_REVIEW 等非终态继续保持待定，等整条链路真正结束。
+      if (!status || !TERMINAL_RUN_STATUSES.includes(status)) continue;
+      pendingRunNotify.delete(projectId);
+      const signature = runSignature(summary);
+      if (notifiedRunSignature.get(projectId) === signature) continue;
+      notifiedRunSignature.set(projectId, signature);
+      notifyRunFinished(summary);
+    }
+  }
+
+  function notifyRunFinished(summary: ProjectSummary): void {
+    const succeeded = summary.latestRunStatus === "SUCCEEDED";
+    const titleKey = succeeded ? "notify.taskDone.title" : "notify.taskFailed.title";
+    const body = summary.name || t("notify.taskFallback");
+
+    // 通知中心汇总：无论系统弹窗偏好如何都记录；按运行去重。
     useNotificationsStore().push({
-      id: `${event.type}:${event.taskId}:${event.seq}`,
+      id: `run:${summary.id}:${summary.runCount}:${summary.latestRunStatus}`,
       kind: "task",
-      tone: tone === "done" ? "success" : "error",
+      tone: succeeded ? "success" : "error",
       title: t(titleKey),
-      body: task.label || t("notify.taskFallback"),
-      route: task.projectId ? `/projects/${task.projectId}` : "/projects",
+      body,
+      route: `/projects/${summary.id}`,
     });
 
     // 系统级弹窗按用户偏好下发。
     const prefs = useSettingsStore().notifications;
-    if (tone === "done" && !prefs.taskDone) return;
-    if (tone === "failed" && !prefs.taskFailed) return;
+    if (succeeded && !prefs.taskDone) return;
+    if (!succeeded && !prefs.taskFailed) return;
     const notify = typeof window !== "undefined" ? window.yaomu?.api?.notify : undefined;
     if (!notify) return;
-    void notify(t(titleKey), task.label || t("notify.taskFallback"), "task").catch(
-      () => undefined,
-    );
+    void notify(t(titleKey), body, "task").catch(() => undefined);
   }
 
   /** 合并短时间内的大量关键事件，避免初次回放或突发状态事件触发请求风暴。 */
@@ -440,10 +469,18 @@ export const useTasksStore = defineStore("tasks", () => {
     if (reloadTimer) return;
     reloadTimer = setTimeout(() => {
       reloadTimer = null;
-      void load().catch(() => undefined);
-      // 任务/运行状态变化会改变项目的 latestRunStatus；同步刷新项目列表，
-      // 否则项目页要切换到别的页面再回来才更新。
-      void useProjectsStore().load().catch(() => undefined);
+      void (async () => {
+        try {
+          await load();
+          // 任务/运行状态变化会改变项目的 latestRunStatus；同步刷新项目列表，
+          // 否则项目页要切换到别的页面再回来才更新。
+          await useProjectsStore().load();
+        } catch {
+          // 只读刷新失败不抛给事件循环；保留待定项目，等下一次事件重试。
+        } finally {
+          flushRunNotify();
+        }
+      })();
     }, 200);
   }
 
@@ -465,8 +502,13 @@ export const useTasksStore = defineStore("tasks", () => {
     }
     if (event.type.startsWith("task.")) noteCriticalTaskEvent(event);
     if (event.type.startsWith("task.") || event.type.startsWith("run.")) scheduleReload();
-    if (event.type === "task.succeeded") notifyTask(event, "done");
-    else if (event.type === "task.failed") notifyTask(event, "failed");
+    if (
+      event.type === "task.succeeded" ||
+      event.type === "task.failed" ||
+      event.type === "task.canceled"
+    ) {
+      enqueueRunNotify(event);
+    }
   }
 
   /**
