@@ -58,10 +58,13 @@ func WSLToWindows(p string) string {
 		return p
 	}
 	const prefix = "/mnt/"
-	if !strings.HasPrefix(p, prefix) || len(p) < len(prefix)+2 {
+	if !strings.HasPrefix(p, prefix) {
 		return p
 	}
 	rest := p[len(prefix):]
+	if rest == "" {
+		return p
+	}
 	drive := rest[0]
 	if !unicode.IsLetter(rune(drive)) {
 		return p
