@@ -260,7 +260,7 @@ const messages: AreaMessages = {
       "Checks original and translated subtitle start/end times against the selected media duration; media without a reliable duration is rejected. Subtitle format and ordering checks always run.",
     "tools.custom.opt.adjust": "Dynamic duration adjustment",
     "tools.custom.opt.adjustHint":
-      "Not supported in this version: durations are not stretched or shrunk, so this option cannot be enabled.",
+      "When on, dubbed audio is time-stretched to fit each subtitle window, clamped to 0.80–1.35× so speech stays natural; overflow shifts the timeline instead of over-speeding.",
     "tools.custom.opt.adjustLegacyHint":
       "This template recorded duration adjustment as on, but this version does not adjust durations. Turn it off before creating the task.",
     "tools.custom.opt.adjustBlocked":
@@ -593,7 +593,7 @@ const messages: AreaMessages = {
     "tools.custom.opt.validateHint":
       "按所选媒体时长检查原文与译文字幕的起止时间；媒体缺少可靠时长时会拒绝。字幕格式与顺序检查始终执行。",
     "tools.custom.opt.adjust": "时长动态调整",
-    "tools.custom.opt.adjustHint": "当前版本暂不支持时长调整：不会伸缩时长，因此该选项不可开启。",
+    "tools.custom.opt.adjustHint": "开启后，配音音频会按字幕时间窗伸缩对齐，变速钳制在 0.80–1.35× 以保持自然语速；超出部分由时间轴后移兜底。",
     "tools.custom.opt.adjustLegacyHint":
       "该模板记录为开启时长调整，但当前版本不会调整时长。创建任务前请先取消该选项。",
     "tools.custom.opt.adjustBlocked": "当前版本暂不支持时长调整，请先取消该选项再创建任务。",

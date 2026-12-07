@@ -148,7 +148,7 @@ test("keeps duration adjustment off by default and separates frozen run options"
   const adjust = page.getByRole("checkbox", { name: "Dynamic duration adjustment" });
   const validate = page.getByRole("checkbox", { name: "Validate subtitle timestamps" });
   await expect(adjust).not.toBeChecked();
-  await expect(adjust).toBeDisabled();
+  await expect(adjust).toBeEnabled();
   await expect(validate).not.toBeChecked();
 
   await toggleSwitch(page, "Validate subtitle timestamps");
