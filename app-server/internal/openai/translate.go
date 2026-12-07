@@ -29,8 +29,9 @@ type translateSegment struct {
 // 方言文件以「chinese-<方言名>」命名（如 chinese-粤语.md），code 与文件名一致时透传命中。
 // tl/ro/bg/hr 是目标语言但无对应提示词文件，属待补缺口。
 var promptNames = map[string]string{
-	"en": "english", "ja": "japanese", "ko": "korean", "zh-CN": "chinese",
-	"zh-tw": "chinese", "zh-TW": "chinese", "ru": "russian", "fr": "french",
+	"en": "english", "ja": "japanese", "ko": "korean",
+	"zh": "chinese", "zh-CN": "chinese", "zh-Hans": "chinese", "zh_CN": "chinese",
+	"zh-tw": "chinese", "zh-TW": "chinese", "zh-Hant": "chinese", "ru": "russian", "fr": "french",
 	"de": "german", "es": "spanish", "es-mx": "spanish", "pt": "portuguese",
 	"pt-br": "portuguese", "ar": "arabic", "he": "hebrew", "it": "italian",
 	"hi": "hindi", "id": "indonesian", "th": "thai", "tr": "turkish",

@@ -106,20 +106,25 @@ func mergeASRSRTWithOCR(asrSrt, ocrSrt string) string {
 	out := make([]subtitleCue, 0, len(asr)+len(ocr))
 	for _, a := range asr {
 		asrDur := a.end - a.start
-		best := -1
-		bestOverlap := 0.0
+		var idxs []int
+		totalOverlap := 0.0
 		for i, o := range ocr {
 			if used[i] {
 				continue
 			}
-			if ov := cueOverlap(a, o); ov > bestOverlap {
-				bestOverlap = ov
-				best = i
+			if ov := cueOverlap(a, o); ov > 0 {
+				idxs = append(idxs, i)
+				totalOverlap += ov
 			}
 		}
-		if best >= 0 && asrDur > 0 && bestOverlap/asrDur >= 0.5 {
-			used[best] = true
-			out = append(out, ocr[best])
+		// ASR 一句常覆盖多行字幕：用其覆盖的全部 OCR 行（各自文本+时间戳）替换，
+		// 而不是只取一条，避免剩余 OCR 行被挤成 1ms 碎窗。
+		if asrDur > 0 && len(idxs) > 0 && totalOverlap/asrDur >= 0.5 {
+			sort.SliceStable(idxs, func(x, y int) bool { return ocr[idxs[x]].start < ocr[idxs[y]].start })
+			for _, i := range idxs {
+				used[i] = true
+				out = append(out, ocr[i])
+			}
 			continue
 		}
 		out = append(out, a)
