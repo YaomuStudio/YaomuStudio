@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from "vue";
 import { formatBytes, t } from "@/i18n";
 import { api } from "@/api";
 import { errorText, preflightIssueKey } from "@/i18n/errorDisplay";
+import { revealFirstFieldError } from "@/domain/formFeedback";
 import { messageNotice, renderNotice, type SafeNotice } from "@/i18n/notice";
 import type { Asset, Capability, CapabilitySlotKey } from "@/domain/types";
 import {
@@ -176,7 +177,10 @@ async function create(): Promise<void> {
   saveMessage.value = null;
   saveError.value = null;
   resultAssets.value = [];
-  if (!projectName.value.trim() || !mediaFile.value) return;
+  if (!projectName.value.trim() || !mediaFile.value) {
+    void revealFirstFieldError();
+    return;
+  }
   const filePath = resolveFilePath(mediaFile.value);
   if (!filePath) {
     mediaPathError.value = t("tools.separate.pathUnavailable");

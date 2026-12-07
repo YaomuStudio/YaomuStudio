@@ -5,6 +5,7 @@ import { api } from "@/api";
 import { errorText, preflightIssueKey } from "@/i18n/errorDisplay";
 import { slotAccessOf } from "@/domain/capabilityAccess";
 import { ASR_LANGUAGES, OCR_LANGUAGES, targetLanguageLabel } from "@/domain/languages";
+import { revealFirstFieldError } from "@/domain/formFeedback";
 import type {
   Capability,
   CapabilitySlotKey,
@@ -410,7 +411,10 @@ async function create(): Promise<void> {
   resultError.value = "";
   resultProject.value = null;
   exportRecord.value = null;
-  if (!projectName.value.trim() || !mediaFile.value || !selectedOption.value) return;
+  if (!projectName.value.trim() || !mediaFile.value || !selectedOption.value) {
+    void revealFirstFieldError();
+    return;
+  }
   const filePath = resolveFilePath(mediaFile.value);
   if (!filePath) {
     mediaPathError.value = t("tools.extract.pathUnavailable");

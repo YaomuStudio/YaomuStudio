@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from "vue";
 import { api } from "@/api";
 import { formatBytes, getLocale, t } from "@/i18n";
 import { errorText, preflightIssueKey } from "@/i18n/errorDisplay";
+import { revealFirstFieldError } from "@/domain/formFeedback";
 import { messageNotice, renderNotice, type SafeNotice } from "@/i18n/notice";
 import { TARGET_LANGUAGES, targetLanguageLabel } from "@/domain/languages";
 import { detectFileLanguage } from "@/domain/subtitleLanguage";
@@ -378,6 +379,7 @@ async function create(): Promise<void> {
     !sourceLanguage.value ||
     targetLanguages.value.length === 0
   ) {
+    void revealFirstFieldError();
     return;
   }
   if (translatedError.value) return;
