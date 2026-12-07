@@ -66,6 +66,44 @@ func TestImportSubtitleTrack(t *testing.T) {
 	}
 }
 
+func TestImportTranslationTrackRecordsSourceRevision(t *testing.T) {
+	env := newTestEnv(t)
+	projectID := env.seedProject("导入译稿源版本")
+	asset := env.seedSubtitleAsset(string(projectID), testSRT)
+
+	source := decodeInto[domain.SubtitleTrack](t, env.expect(env.request(http.MethodPost, "/api/v1/subtitle-tracks/imports", map[string]any{
+		"project_id": string(projectID),
+		"asset_id":   string(asset.ID),
+		"language":   "en",
+	}), http.StatusCreated))
+
+	translation := decodeInto[domain.SubtitleTrack](t, env.expect(env.request(http.MethodPost, "/api/v1/subtitle-tracks/imports", map[string]any{
+		"project_id": string(projectID),
+		"asset_id":   string(asset.ID),
+		"language":   "zh",
+		"type":       "translation",
+	}), http.StatusCreated))
+	if len(translation.Revisions) != 1 {
+		t.Fatalf("translation revisions = %d, want 1", len(translation.Revisions))
+	}
+	if got := translation.Revisions[0].InputRevisionID; got != source.CurrentRevisionID {
+		t.Fatalf("imported translation input_revision_id = %q, want %q", got, source.CurrentRevisionID)
+	}
+
+	// 没有源轨时留空（未知），不伪造输入版本。
+	otherProject := env.seedProject("无源轨译稿")
+	otherAsset := env.seedSubtitleAsset(string(otherProject), testSRT)
+	orphan := decodeInto[domain.SubtitleTrack](t, env.expect(env.request(http.MethodPost, "/api/v1/subtitle-tracks/imports", map[string]any{
+		"project_id": string(otherProject),
+		"asset_id":   string(otherAsset.ID),
+		"language":   "zh",
+		"type":       "translation",
+	}), http.StatusCreated))
+	if got := orphan.Revisions[0].InputRevisionID; got != "" {
+		t.Fatalf("orphan translation input_revision_id = %q, want empty", got)
+	}
+}
+
 func TestImportSubtitleTrackRejectsOversizedSRT(t *testing.T) {
 	env := newTestEnv(t)
 	projectID := env.seedProject("字幕超限")

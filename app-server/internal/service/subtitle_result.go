@@ -54,13 +54,25 @@ func (s *Service) saveTaskSubtitleResult(
 			prepared.sourceRevisionID, prepared.segments, prepared.now,
 		)
 	}
+	// 专属链路绑定了导入原文轨并开启擦除时，04 OCR 仍要执行（05 需要位置），
+	// 但导入的原文 revision 才是译文所依据的源；OCR 结果只作为历史追加，
+	// 不移动 current，避免人工校正误报“译文基于旧原文”。
+	preserveSourceCurrent := false
+	if task.Kind == domain.TaskKindNode && task.NodeKey == domain.NodeKeyExtract && task.RunID != "" {
+		if run, runErr := tx.GetWorkflowRun(ctx, task.RunID); runErr == nil {
+			if tpl, tplErr := pipelineTemplateForRun(run); tplErr == nil &&
+				tpl.ID == templateCustomPipeline && run.Config.ReuseSubtitleTrackID != "" {
+				preserveSourceCurrent = true
+			}
+		}
+	}
 	input := store.RevisionSave{
 		AuthorType: domain.AuthorTypeSystem, Segments: prepared.segments,
 		InputRevisionID: prepared.sourceRevisionID,
 	}
 	// A legacy task has no trustworthy output baseline. Preserve its result as
 	// history whenever a target already exists, including an initial-empty race.
-	if !frozen || trackID == "" || target.CurrentRevisionID != baseID {
+	if !frozen || trackID == "" || target.CurrentRevisionID != baseID || preserveSourceCurrent {
 		return tx.AppendHistoricalSubtitleRevision(ctx, target.ID, baseID, input, prepared.now)
 	}
 	return tx.SaveSubtitleRevision(ctx, target.ID, baseID, input, prepared.now)

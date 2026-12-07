@@ -98,15 +98,26 @@ func (s *Service) ImportSubtitleTrack(
 			return nil, invalidRequestf("asset %s is not a subtitle of project %s", assetID, projectID)
 		}
 
+		// 译文轨同样受“源轨过期”契约约束：导入时记录当时的源 transcription
+		// revision（与 06 生成、人工保存同口径）。无法唯一确定源轨时留空，
+		// 客户端按未知处理，绝不推断为最新。
+		inputRevisionID := domain.ID("")
+		if trackType == domain.TrackTypeTranslation {
+			inputRevisionID, err = s.currentSourceRevisionID(ctx, tx, project.ID)
+			if err != nil {
+				return nil, err
+			}
+		}
 		now := s.Now()
 		trackID := store.NewID("track")
 		revisionID := store.NewID("rev")
 		revision := domain.SubtitleRevision{
-			ID:         revisionID,
-			TrackID:    trackID,
-			AuthorType: domain.AuthorTypeSystem,
-			Segments:   make([]domain.Segment, 0, len(segments)),
-			CreatedAt:  now,
+			ID:              revisionID,
+			TrackID:         trackID,
+			AuthorType:      domain.AuthorTypeSystem,
+			InputRevisionID: inputRevisionID,
+			Segments:        make([]domain.Segment, 0, len(segments)),
+			CreatedAt:       now,
 		}
 		for _, segment := range segments {
 			revision.Segments = append(revision.Segments, domain.Segment{
