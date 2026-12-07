@@ -114,6 +114,12 @@ func (e *Executor) executeASR(ctx context.Context, req execadapter.Request, bind
 		return execadapter.Result{Error: &execadapter.ExecError{Code: string(domain.ErrorCodeInvalidRequest), Message: "asr input audio missing", Retryable: false}, Binding: binding, OutputDir: req.OutputDir}
 	}
 	language, _ := req.Params["language"].(string)
+	// 网关 ASR 只接受 wav/flac/ogg/mp3；视频输入先抽成 16k 单声道 WAV。
+	if wavPath, convErr := ensureAudioWAV(ctx, audioPath, req.OutputDir, "asr-input", 16000, 1); convErr != nil {
+		return execadapter.Result{Error: &execadapter.ExecError{Code: string(domain.ErrorCodeInvalidRequest), Message: convErr.Error(), Retryable: false}, Binding: binding, OutputDir: req.OutputDir}
+	} else {
+		audioPath = wavPath
+	}
 	if logf != nil {
 		logf("runner", "asr via flashcli gateway", 1)
 	}
@@ -238,6 +244,12 @@ func (e *Executor) executeSeparate(ctx context.Context, req execadapter.Request,
 	input, _ := req.Params["input"].(string)
 	if strings.TrimSpace(input) == "" {
 		return execadapter.Result{Error: &execadapter.ExecError{Code: string(domain.ErrorCodeInvalidRequest), Message: "separation input audio missing", Retryable: false}, Binding: binding, OutputDir: req.OutputDir}
+	}
+	// 网关分离端点只接受 wav/mp3；视频输入先抽成 44.1k 立体声 WAV。
+	if wavInput, convErr := ensureAudioWAV(ctx, input, req.OutputDir, "separate-input", 44100, 2); convErr != nil {
+		return execadapter.Result{Error: &execadapter.ExecError{Code: string(domain.ErrorCodeInvalidRequest), Message: convErr.Error(), Retryable: false}, Binding: binding, OutputDir: req.OutputDir}
+	} else {
+		input = wavInput
 	}
 	if logf != nil {
 		logf("runner", "separation via flashcli gateway", 1)
