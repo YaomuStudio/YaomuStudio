@@ -227,6 +227,12 @@ func (s *Service) probeForImport(ctx context.Context, path string, assetType dom
 			ready.unavailable = true
 			return ready
 		}
+		// 探测失败把该资产标 corrupt；记录安全错误原因（MediaProber 契约保证不含原始命令输出）。
+		s.warn("assets.probe_failed_detail", map[string]any{
+			"name":  filepath.Base(path),
+			"type":  string(assetType),
+			"error": err.Error(),
+		})
 		return importProbe{status: domain.AssetStatusCorrupt, failed: true}
 	}
 	return importProbe{meta: meta, status: domain.AssetStatusReady}

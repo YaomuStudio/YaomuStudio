@@ -216,8 +216,11 @@ func pipelineAsset(ctx context.Context, tx *store.Tx, projectID, id domain.ID) (
 	if err != nil {
 		return domain.Asset{}, mapReference(err, "pipeline asset")
 	}
-	if asset.ProjectID != projectID || asset.Status != domain.AssetStatusReady {
+	if asset.ProjectID != projectID {
 		return domain.Asset{}, invalidRequestf("pipeline asset %s is not available in this project", id)
+	}
+	if asset.Status != domain.AssetStatusReady {
+		return domain.Asset{}, invalidRequestf("pipeline asset %s is not ready (status=%s, type=%s)", id, asset.Status, asset.Type)
 	}
 	return asset, nil
 }
