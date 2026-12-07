@@ -42,9 +42,10 @@ LOGGER = logging.getLogger("yaomustudio_runner.voice_clone")
 
 # 已准入的克隆权重。脚本默认模型不是这个 ref，调用前必须用环境变量覆盖。
 _SCRIPT_MODEL = "tts/omnivoice_flashrt:1.0.3"
-# 走 flashserver 网关时用的模型 ID（网关登记的 HF 模型名）。
-# aodianyun/omnivoice 在 FlashHub 是 404；网关有效的是 k2-fsa/OmniVoice。
-_SCRIPT_MODEL_OPENAI = "k2-fsa/OmniVoice"
+# 走 flashserver 网关时用的模型 ID（网关登记的 HF 模型名 + 明确版本）。
+# aodianyun/omnivoice 在 FlashHub 是 404；无版本号的 k2-fsa/OmniVoice 会卡在预加载，
+# 带版本的 k2-fsa/OmniVoice:1.0.2 才就绪。
+_SCRIPT_MODEL_OPENAI = "k2-fsa/OmniVoice:1.0.2"
 _SCRIPT_TIMEOUT_S = 3600.0
 _DEFAULT_VOICE_CLONE_SCRIPT = "/mnt/d/demo/voice-clone/voice-clone.py"
 _SCRIPT_LANGUAGE = {
@@ -558,6 +559,12 @@ class VoiceCloneAdapter:
             child_env["TTS_OPENAI"] = "1"
             child_env["TTS_URL"] = gateway.rstrip("/") + "/v1"
             child_env["FLASHCLI_MODEL"] = _SCRIPT_MODEL_OPENAI
+            # 网关是独立的 WSL/Windows 环境，只能读 /mnt/c 挂载路径；脚本默认把
+            # 参考音频 split 写到 WSL /tmp，网关读不到（reference_audio not found）。
+            # 因此走网关时把脚本临时目录放到任务输出目录（/mnt/c/...）下。
+            child_env["TMPFILE_PATH"] = os.path.join(
+                request.output_dir, ".voice_clone_tmp"
+            )
         else:
             child_env["FLASHCLI_MODEL"] = _SCRIPT_MODEL
         child_env.setdefault("TTS_TYPE", "omnivoice")
