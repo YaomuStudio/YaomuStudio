@@ -204,6 +204,21 @@ func (e *Executor) executeVoiceClone(ctx context.Context, req execadapter.Reques
 	if len(result.Audio) == 0 {
 		return execadapter.Result{Error: &execadapter.ExecError{Code: string(domain.ErrorCodeCapabilityUnverified), Message: "voice clone returned no audio", Retryable: false}, Binding: binding, OutputDir: req.OutputDir}
 	}
+	// 时长动态调整：开启且已知目标时窗时，把生成音频伸缩到目标时长（限速 0.80–1.35x）。
+	if adjustDuration, _ := req.Params["adjust_duration"].(bool); adjustDuration && hasStart && hasEnd && endMs > startMs {
+		outAbs := filepath.Join(req.OutputDir, outName)
+		if err := stretchAudioToDuration(ctx, result.Audio, endMs-startMs, outAbs); err != nil {
+			return execadapter.Result{Error: &execadapter.ExecError{Code: string(domain.ErrorCodeCapabilityUnverified), Message: "voice clone duration adjust failed: " + err.Error(), Retryable: true}, Binding: binding, OutputDir: req.OutputDir}
+		}
+		size := int64(0)
+		if info, statErr := os.Stat(outAbs); statErr == nil {
+			size = info.Size()
+		}
+		if progress != nil {
+			progress("voice_clone", 1, 1)
+		}
+		return execadapter.Result{Binding: binding, OutputDir: req.OutputDir, Outputs: []execadapter.Output{{RelPath: outName, SizeBytes: size}}}
+	}
 	if err := writeBytes(req.OutputDir, outName, result.Audio); err != nil {
 		return execadapter.Result{Error: &execadapter.ExecError{Code: string(domain.ErrorCodeWorkerExited), Message: "write clone audio failed", Retryable: false}, Binding: binding, OutputDir: req.OutputDir}
 	}

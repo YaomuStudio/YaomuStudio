@@ -553,6 +553,12 @@ class VoiceCloneAdapter:
         }
         child_env = os.environ.copy()
         child_env.update(env)
+        # 时长动态调整：运行选项 adjust_duration 映射到脚本的逐句限速伸缩开关
+        # CONSOLE_ADAPTIVE_TIME_LEN（0.80–1.35x 舒适区）。显式选项优先于父环境。
+        if "adjust_duration" in request.params:
+            child_env["CONSOLE_ADAPTIVE_TIME_LEN"] = (
+                "true" if bool(request.params.get("adjust_duration")) else "false"
+            )
         # flashserver 网关可用时，脚本直接连 /v1/audio/speech，不再自起 flashcli serve。
         gateway = child_env.get("FLASHCLI_OPENAI_BASE_URL", "").strip()
         if gateway:

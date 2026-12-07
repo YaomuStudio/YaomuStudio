@@ -40,9 +40,10 @@ func TestRunnerParamsMapsCUDAWithoutLeakingDeviceID(t *testing.T) {
 	}
 }
 
-// TestRunnerParamsDropsVoiceCloneCoreOnlyFields 防止 07 的句级 revision 与
-// Core 运行选项进入 MVP 适配器白名单；适配器尚未实现时长调整/时间戳校验。
-func TestRunnerParamsDropsVoiceCloneCoreOnlyFields(t *testing.T) {
+// TestRunnerParamsKeepsVoiceCloneAdjustDuration 允许 07 的「时长动态调整」下发到
+// 克隆适配器（映射为脚本的 CONSOLE_ADAPTIVE_TIME_LEN），同时仍剥离 Core 控制面
+// 的句级 revision 与时间戳校验字段。
+func TestRunnerParamsKeepsVoiceCloneAdjustDuration(t *testing.T) {
 	out := runnerParamsFor(voiceCloneAdapterID, map[string]any{
 		"language":            "zh-CN",
 		"content_revision":    3,
@@ -50,10 +51,13 @@ func TestRunnerParamsDropsVoiceCloneCoreOnlyFields(t *testing.T) {
 		"validate_timestamps": true,
 		"voice_path":          "/mnt/d/ref.wav",
 	})
-	for _, key := range []string{"content_revision", "adjust_duration", "validate_timestamps"} {
+	for _, key := range []string{"content_revision", "validate_timestamps"} {
 		if _, exists := out[key]; exists {
 			t.Fatalf("voice_clone runner params leaked %q: %+v", key, out)
 		}
+	}
+	if out["adjust_duration"] != true {
+		t.Fatalf("adjust_duration must be forwarded to clone runner: %+v", out)
 	}
 	if out["language"] != "zh-CN" || out["voice_path"] != "/mnt/d/ref.wav" {
 		t.Fatalf("adapter business params not preserved: %+v", out)
