@@ -50,14 +50,12 @@ func (s *Service) freezeMixPlan(
 		return frozenMixPlan{}, err
 	}
 
-	// 字幕样式：有原字幕按 OCR 字高、无原字幕按配置字号，统一按分辨率换算。
-	fontHeightPx, styleW, styleH := s.ocrSubtitleFontSummary(ctx, tx, snap)
-	if styleW <= 0 || styleH <= 0 {
-		if source.Meta != nil {
-			styleW, styleH = source.Meta.Width, source.Meta.Height
-		}
+	// 字幕样式：有原字幕按 OCR 字高、无原字幕按配置字号（全链路与专属链路同一规则）。
+	fontHeightPx, _, styleH := s.ocrSubtitleFontSummary(ctx, tx, snap)
+	if styleH <= 0 && source.Meta != nil {
+		styleH = source.Meta.Height
 	}
-	overlayStyle := mlstoolsOverlayStyle(effectiveStyle(&revision, snap.run), fontHeightPx, styleW, styleH)
+	subtitleStyle := runnerSubtitleStyle(effectiveStyle(&revision, snap.run), fontHeightPx, styleH)
 
 	inputIDs := make([]domain.ID, 0, len(revision.Segments)+3)
 	inputSeen := map[domain.ID]struct{}{}
@@ -206,7 +204,7 @@ func (s *Service) freezeMixPlan(
 			"preset":             "medium",
 			"audio_codec":        "aac",
 			"audio_bitrate_kbps": exportAudioBitrate,
-			"style":              overlayStyle,
+			"style":              subtitleStyle,
 		}
 		digest, err := mixPlanDigest(snap, revision, language, inputIDs, selectionIDs, text, params)
 		if err != nil {
@@ -221,7 +219,7 @@ func (s *Service) freezeMixPlan(
 	}
 
 	if _, ok := params["style"]; !ok {
-		params["style"] = overlayStyle
+		params["style"] = subtitleStyle
 	}
 	digest, err := mixPlanDigest(snap, revision, language, inputIDs, selectionIDs, text, params)
 	if err != nil {

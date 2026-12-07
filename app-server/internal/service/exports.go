@@ -225,7 +225,7 @@ func (s *Service) createExportTx(
 	if req.Kind == domain.ExportKindSubtitle {
 		// 字幕导出不走 Runner：Core 按冻结 revision 直接生成文本。
 		revision := *subtitleRevision
-		style := runnerSubtitleStyle(effectiveStyle(subtitleRevision, run))
+		style := runnerSubtitleStyle(effectiveStyle(subtitleRevision, run), 0, 0)
 		text, err := renderSubtitle(req.Format, revision.Segments, style)
 		if err != nil {
 			return nil, invalidRequestf("render subtitle: %v", err)
@@ -793,7 +793,7 @@ func (s *Service) resolveMediaPlan(
 		}
 		if subtitleText != "" {
 			params["subtitle"] = stagedSubtitlePlaceholder
-			params["style"] = runnerSubtitleStyle(effectiveStyle(subtitleRevision, &run))
+			params["style"] = runnerSubtitleStyle(effectiveStyle(subtitleRevision, &run), 0, 0)
 			digest := sha256.Sum256([]byte(subtitleText))
 			return mediaExportPlan{
 				Language: language, Params: params,
@@ -1174,10 +1174,14 @@ func floatValue(value any) (float64, bool) {
 }
 
 // runnerSubtitleStyle 把领域样式映射到 runner ffmpeg.py 的白名单字段。
-func runnerSubtitleStyle(style *domain.SubtitleStyle) map[string]any {
+func runnerSubtitleStyle(style *domain.SubtitleStyle, fontHeightPx, videoHeight int) map[string]any {
+	configured := 0.0
+	if style != nil {
+		configured = style.FontSize
+	}
 	out := map[string]any{
 		"font_name":      "Arial",
-		"font_size":      48,
+		"font_size":      subtitleFontSizeForBurn(configured, fontHeightPx, videoHeight),
 		"primary_colour": "#FFFFFF",
 		"alignment":      2,
 		"margin_v":       36,
@@ -1187,9 +1191,6 @@ func runnerSubtitleStyle(style *domain.SubtitleStyle) map[string]any {
 	}
 	if safeFontName(style.Font) {
 		out["font_name"] = style.Font
-	}
-	if style.FontSize >= 6 && style.FontSize <= 200 {
-		out["font_size"] = int(style.FontSize)
 	}
 	if _assColour.MatchString(style.Background) {
 		out["back_colour"] = style.Background
