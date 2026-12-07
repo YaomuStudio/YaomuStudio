@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/domain"
+	"github.com/YaomuStudio/YaomuStudio/app-server/internal/logging"
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/modeladapter"
 )
 
@@ -545,5 +546,63 @@ func TestSeparationWSLPathTranslation(t *testing.T) {
 				t.Fatalf("response stem path = %v, want %v", stem["path"], tc.wantStem)
 			}
 		})
+	}
+}
+
+// TestInvokeLogsInterfaceCalls 验证诊断日志能完整还原一次 flashserver 接口调用：
+// 请求（request_id/方法/URL/真实请求体）+ 响应（request_id/状态/duration/正文）。
+func TestInvokeLogsInterfaceCalls(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "core.log")
+	lg, err := logging.New(logging.Options{Path: logPath})
+	if err != nil {
+		t.Fatalf("logger: %v", err)
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"output":{"stems":[{"type":"voice","path":"/mnt/d/work/vocals.wav"}]}}`)
+	}))
+	defer server.Close()
+
+	adapter := modeladapter.Adapter{
+		ID:       "separation.melband",
+		Slot:     "separation",
+		ModelID:  "xym/melband-roformer:1.0.10",
+		Endpoint: "audio_separations",
+		Request: modeladapter.RequestRule{Parameters: map[string]any{
+			"input":            "{{input}}",
+			"output_directory": "{{output_directory}}",
+		}},
+		Response: modeladapter.ResponseRule{Type: "json", Fields: map[string]string{"stems": "output.stems"}},
+	}
+	client := New(server.URL, "", WithLogger(lg), WithWSLPaths(true))
+	if _, err := client.Invoke(context.Background(), adapter, Input{Values: map[string]string{
+		"input":            `C:\media\x.wav`,
+		"output_directory": `C:\work\t1`,
+	}}); err != nil {
+		t.Fatalf("Invoke: %v", err)
+	}
+	if err := lg.Close(); err != nil {
+		t.Fatalf("close logger: %v", err)
+	}
+	raw, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("read log: %v", err)
+	}
+	logs := string(raw)
+	for _, want := range []string{
+		`"event":"flashcli.request"`,
+		`"method":"POST"`,
+		`"url":"` + server.URL + `/v1/audio/separations`,
+		`/mnt/c/media/x.wav`, // 真实请求体中的 WSL 路径
+		`"request_id":`,
+		`"event":"flashcli.response"`,
+		`"status":200`,
+		`"duration_ms":`,
+		`/mnt/d/work/vocals.wav`, // 响应正文
+	} {
+		if !strings.Contains(logs, want) {
+			t.Fatalf("log missing %q\n--- log ---\n%s", want, logs)
+		}
 	}
 }
