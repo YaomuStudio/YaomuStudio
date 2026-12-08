@@ -873,7 +873,7 @@
   "pipeline.candidates.noSegmentTitle": "पहले वाक्य चुनें",
   "pipeline.candidates.noSegmentDesc": "उम्मीदवार देखने के लिए बाएँ वाक्य चुनें।",
   "pipeline.candidates.error": "उम्मीदवार निर्माण विफल",
-  "pipeline.candidates.terminal": "This run did not finish successfully, so candidates cannot be generated. Start a new run first.",
+  "pipeline.candidates.terminal": "This run has no dubbing-clone step or did not finish successfully, so candidates cannot be generated. Use a successful run that includes dubbing clone.",
   "pipeline.candidates.pending": "उम्मीदवार निर्माण अभी चल रहा है; परिणाम तैयार होने पर दिखेंगे।",
   "pipeline.candidates.audition": "ऑडिशन",
   "pipeline.candidates.count.one": "{count} उम्मीदवार",

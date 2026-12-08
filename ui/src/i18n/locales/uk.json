@@ -873,7 +873,7 @@
   "pipeline.candidates.noSegmentTitle": "Спочатку виберіть речення",
   "pipeline.candidates.noSegmentDesc": "Виберіть речення ліворуч, щоб переглянути його кандидатів.",
   "pipeline.candidates.error": "Не вдалося згенерувати кандидатів",
-  "pipeline.candidates.terminal": "This run did not finish successfully, so candidates cannot be generated. Start a new run first.",
+  "pipeline.candidates.terminal": "This run has no dubbing-clone step or did not finish successfully, so candidates cannot be generated. Use a successful run that includes dubbing clone.",
   "pipeline.candidates.pending": "Генерація кандидатів ще триває; результати з'являться, коли будуть готові.",
   "pipeline.candidates.audition": "Прослуховування",
   "pipeline.candidates.count.one": "{count} кандидат",

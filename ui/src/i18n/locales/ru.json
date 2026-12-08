@@ -873,7 +873,7 @@
   "pipeline.candidates.noSegmentTitle": "Сначала выберите строку",
   "pipeline.candidates.noSegmentDesc": "Выберите строку слева, чтобы увидеть кандидатов.",
   "pipeline.candidates.error": "Не удалось сгенерировать кандидатов",
-  "pipeline.candidates.terminal": "This run did not finish successfully, so candidates cannot be generated. Start a new run first.",
+  "pipeline.candidates.terminal": "This run has no dubbing-clone step or did not finish successfully, so candidates cannot be generated. Use a successful run that includes dubbing clone.",
   "pipeline.candidates.pending": "Генерация продолжается; результаты появятся по готовности.",
   "pipeline.candidates.audition": "Прослушать",
   "pipeline.candidates.count.one": "{count} кандидат",
