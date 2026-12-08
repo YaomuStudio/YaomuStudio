@@ -12,6 +12,7 @@
     "dev:ui": "npm run dev -w ui",
     "build:ui": "npm run build -w ui",
     "relaunch": "node scripts/relaunch.mjs",
+    "test:relaunch": "node --test scripts/relaunch.test.mjs",
     "typecheck": "npm run typecheck -w ui && npm run typecheck -w desktop",
     "test:macos": "bash scripts/test-macos.sh",
     "test:media": "bash scripts/test-media.sh",
