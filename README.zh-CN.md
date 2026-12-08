@@ -109,11 +109,14 @@ Renderer 不直接访问 Core、文件系统或任意 IPC；所有特权操作�
 npm install
 npm run typecheck
 npm run build
+npm run relaunch    # 本地桌面预览；复用未变化的构建
 npm run test:macos   # macOS 本地自动化基线
 npm run test:e2e     # UI E2E（浏览器夹具）
 ```
 
 要求 Node 22、Go 1.23+、Python 3.11+。桌面端改动需要在真实 Electron 中验证，不以编译通过代替。
+
+`relaunch` 并行构建有变化的 desktop/UI/Core，并让 macOS 开发壳使用正式发布图标。需要完整重建时运行 `npm run relaunch -- --rebuild`。显式设置 `VITE_DEV_SERVER_URL` 时使用已有 Vite 服务；`YAOMU_CORE_BIN` 保留指定的 Core 可执行文件。
 
 提交前请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
