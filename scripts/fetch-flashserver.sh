@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# 下载最新 flashserver 网关二进制（aodianyun/flashcli releases/latest）。
-# 构建时解析「最新」release，并记录解析出的 tag + SHA-256 到 flashserver-version.json，
-# 保证「带上最新版」的同时可追溯。
+# 下载 flashserver 网关二进制（aodianyun/flashcli releases）。
+# 优先使用最新 release；若最新 release 不再提供目标单文件资产（例如上游改为
+# flashserver-embed-*.tar.gz），回退到最近一个仍提供该资产的 release。
+# 构建时记录解析出的 tag + SHA-256 到 flashserver-version.json，保证可追溯。
 #
 # 用法：bash scripts/fetch-flashserver.sh --target <linux-amd64|linux-arm64> [--out <dir>]
 # 环境变量（仅测试用）：
@@ -35,42 +36,52 @@ case "$target" in
     ;;
 esac
 
-api_base="${FLASHCLI_API_BASE:-https://api.github.com/repos/aodianyun/flashcli/releases/latest}"
+api_base="${FLASHCLI_API_BASE:-https://api.github.com/repos/aodianyun/flashcli/releases?per_page=100}"
 dl_base="${FLASHCLI_DL_BASE:-https://github.com/aodianyun/flashcli/releases/download}"
 
-echo "[flashserver] query latest release: $api_base"
+echo "[flashserver] query releases: $api_base"
 release_json=$(curl -fsSL --retry 3 --connect-timeout 20 "$api_base" 2>/dev/null || true)
 if [ -z "$release_json" ]; then
   echo "[flashserver] 无法访问 releases API（$api_base）" >&2
   exit 1
 fi
 
-# 解析 latest：tag_name + 目标资产 URL + sha256sums 资产 URL。
+# 解析：取第一个同时包含目标资产与 sha256sums 的 release（API 列表按新到旧）。
 parsed=$(printf '%s' "$release_json" | python3 -c '
 import json, sys
 asset = sys.argv[1]
-d = json.load(sys.stdin)
-tag = d["tag_name"]
-url = sums = ""
-for a in d["assets"]:
-    if a["name"] == asset:
-        url = a["browser_download_url"]
-    elif a["name"] == "sha256sums.txt":
-        sums = a["browser_download_url"]
+data = json.load(sys.stdin)
+releases = data if isinstance(data, list) else [data]
+first_tag = releases[0].get("tag_name", "") if releases else ""
+tag = url = sums = ""
+for d in releases:
+    assets = {a.get("name"): a.get("browser_download_url") for a in d.get("assets", [])}
+    if asset in assets and "sha256sums.txt" in assets:
+        tag = d.get("tag_name", "")
+        url = assets[asset]
+        sums = assets["sha256sums.txt"]
+        break
 print(tag)
 print(url or "")
 print(sums or "")
+print(first_tag)
 ' "$asset")
 
 tag=$(printf '%s\n' "$parsed" | awk 'NR==1')
 url=$(printf '%s\n' "$parsed" | awk 'NR==2')
 sums_url=$(printf '%s\n' "$parsed" | awk 'NR==3')
+latest_tag=$(printf '%s\n' "$parsed" | awk 'NR==4')
 
 if [ -z "$tag" ] || [ -z "$url" ] || [ -z "$sums_url" ]; then
-  echo "[flashserver] latest release 缺少 $asset 或 sha256sums.txt（tag=$tag url=$url sums=$sums_url）" >&2
+  echo "[flashserver] 未找到包含 $asset 与 sha256sums.txt 的 release" >&2
   exit 1
 fi
-echo "[flashserver] latest tag=$tag asset=$asset"
+echo "[flashserver] selected tag=$tag asset=$asset"
+fallback=false
+if [ -n "$latest_tag" ] && [ "$latest_tag" != "$tag" ]; then
+  fallback=true
+  echo "[flashserver] WARN: latest release $latest_tag 不再提供 ${asset}，回退到 $tag" >&2
+fi
 
 mkdir -p "$out"
 cache_dir="$root/desktop/build/.cache/flashserver"
@@ -126,7 +137,9 @@ cat >"$out/flashserver-version.json" <<EOF
   "tag": "$tag",
   "asset": "$asset",
   "sha256": "$expected",
-  "source": "$url"
+  "source": "$url",
+  "latest_tag": "$latest_tag",
+  "fallback": $fallback
 }
 EOF
 
