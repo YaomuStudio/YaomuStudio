@@ -107,7 +107,13 @@ PY
 sums_cache="$cache_dir/sha256sums.txt"
 # 每次构建都重新拉最新 sha256sums.txt（很小）；否则旧缓存会让「最新版」停在缓存那次。
 curl -fL --retry 3 --connect-timeout 20 "$sums_url" -o "$sums_cache"
-expected=$(awk -v name="$asset" '$2 == name { print $1 }' "$sums_cache")
+expected=$(awk -v name="$asset" '
+  {
+    file = $2
+    sub(/^\*/, "", file)
+    if (file == name) { print $1; exit }
+  }
+' "$sums_cache")
 if [ -z "$expected" ]; then
   echo "[flashserver] sha256sums.txt 未包含 $asset" >&2
   exit 1
