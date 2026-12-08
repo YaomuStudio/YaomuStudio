@@ -528,6 +528,7 @@
   "workbench.card.dl.langVideo": "วิดีโอแปลภาษา{language}",
   "workbench.card.dl.langFinal": "วิดีโอฉบับสมบูรณ์ภาษา{language}",
   "workbench.card.dl.translatedVideo": "วิดีโอคำแปล",
+  "workbench.card.dl.subtitlePositions": "ข้อมูลตำแหน่งซับไตเติล",
   "workbench.card.dl.typeVideo": "วิดีโอ",
   "workbench.card.dl.typeAudio": "เสียง",
   "workbench.card.dl.typeSubtitle": "ซับไตเติล",

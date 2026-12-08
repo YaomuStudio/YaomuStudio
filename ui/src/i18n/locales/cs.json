@@ -528,6 +528,7 @@
   "workbench.card.dl.langVideo": "Přeložené video {language}",
   "workbench.card.dl.langFinal": "Finální video {language}",
   "workbench.card.dl.translatedVideo": "Přeložené video",
+  "workbench.card.dl.subtitlePositions": "Data pozic titulků",
   "workbench.card.dl.typeVideo": "Video",
   "workbench.card.dl.typeAudio": "Zvuk",
   "workbench.card.dl.typeSubtitle": "Titulky",

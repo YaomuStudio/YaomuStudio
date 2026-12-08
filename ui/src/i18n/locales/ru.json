@@ -528,6 +528,7 @@
   "workbench.card.dl.langVideo": "Переведённое видео ({language})",
   "workbench.card.dl.langFinal": "Итоговое видео ({language})",
   "workbench.card.dl.translatedVideo": "Переведённое видео",
+  "workbench.card.dl.subtitlePositions": "Данные позиции субтитров",
   "workbench.card.dl.typeVideo": "Видео",
   "workbench.card.dl.typeAudio": "Аудио",
   "workbench.card.dl.typeSubtitle": "Субтитры",

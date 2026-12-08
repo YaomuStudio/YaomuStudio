@@ -528,6 +528,7 @@
   "workbench.card.dl.langVideo": "Oversatt {language}-video",
   "workbench.card.dl.langFinal": "{language}-ferdigvideo",
   "workbench.card.dl.translatedVideo": "Oversatt video",
+  "workbench.card.dl.subtitlePositions": "Undertekstposisjonsdata",
   "workbench.card.dl.typeVideo": "Video",
   "workbench.card.dl.typeAudio": "Lyd",
   "workbench.card.dl.typeSubtitle": "Undertekster",

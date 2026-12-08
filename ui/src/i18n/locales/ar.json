@@ -528,6 +528,7 @@
   "workbench.card.dl.langVideo": "فيديو {language} المترجم",
   "workbench.card.dl.langFinal": "فيديو نهائي {language}",
   "workbench.card.dl.translatedVideo": "فيديو مترجَم",
+  "workbench.card.dl.subtitlePositions": "بيانات موضع الترجمة",
   "workbench.card.dl.typeVideo": "فيديو",
   "workbench.card.dl.typeAudio": "صوت",
   "workbench.card.dl.typeSubtitle": "ترجمات",

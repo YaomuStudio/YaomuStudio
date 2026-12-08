@@ -528,6 +528,7 @@
   "workbench.card.dl.langVideo": "Video terjemahan {language}",
   "workbench.card.dl.langFinal": "Video akhir {language}",
   "workbench.card.dl.translatedVideo": "Video terjemahan",
+  "workbench.card.dl.subtitlePositions": "Data kedudukan sarikata",
   "workbench.card.dl.typeVideo": "Video",
   "workbench.card.dl.typeAudio": "Audio",
   "workbench.card.dl.typeSubtitle": "Sarikata",

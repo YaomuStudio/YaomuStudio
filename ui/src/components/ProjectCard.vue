@@ -800,9 +800,7 @@ async function downloadAsset(asset: Asset, filename?: string): Promise<void> {
             alt=""
             @error="productPreviewFailed"
           />
-          <pre v-else-if="activeProduct.asset.type === 'subtitle'">
-            {{ productText || t("common.loading") }}
-          </pre>
+          <pre v-else-if="activeProduct.asset.type === 'subtitle'">{{ productText || t("common.loading") }}</pre>
           <p v-if="productErrorText" class="asset-preview__error"><bdi>{{ productErrorText }}</bdi></p>
         </div>
         <p v-else class="file-empty">{{ t("workbench.card.previewEmpty") }}</p>

@@ -528,6 +528,7 @@
   "workbench.card.dl.langVideo": "Video terjemahan {language}",
   "workbench.card.dl.langFinal": "Video final {language}",
   "workbench.card.dl.translatedVideo": "Video terjemahan",
+  "workbench.card.dl.subtitlePositions": "Data posisi takarir",
   "workbench.card.dl.typeVideo": "Video",
   "workbench.card.dl.typeAudio": "Audio",
   "workbench.card.dl.typeSubtitle": "Takarir",

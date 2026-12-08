@@ -162,14 +162,70 @@ const TARGET_LANGUAGE_ALIASES: Record<string, string> = {
   "pt-pt": "pt-br",
 };
 
+// 旧 OCR/工具曾把语言显示名直接写进 language 字段（如 "chinese"、"english"）：
+// 这里把常见英文名/本地名回映到目标语言表 code，避免界面显示裸英文。
+const TARGET_LANGUAGE_NAME_ALIASES: Record<string, string> = {
+  chinese: "zh-CN",
+  "chinese simplified": "zh-CN",
+  "simplified chinese": "zh-CN",
+  "chinese traditional": "zh-tw",
+  "traditional chinese": "zh-tw",
+  chinese_traditional: "zh-tw",
+  english: "en",
+  japanese: "ja",
+  korean: "ko",
+  russian: "ru",
+  french: "fr",
+  german: "de",
+  spanish: "es",
+  portuguese: "pt-br",
+  arabic: "ar",
+  hebrew: "he",
+  persian: "fa",
+  hindi: "hi",
+  indonesian: "id",
+  thai: "th",
+  turkish: "tr",
+  ukrainian: "uk",
+  vietnamese: "vi",
+  czech: "cs",
+  danish: "da",
+  finnish: "fi",
+  malay: "ms",
+  norwegian: "no",
+  polish: "pl",
+  dutch: "nl",
+  swedish: "sv",
+  hungarian: "hu",
+  greek: "el",
+  swahili: "sw",
+  kazakh: "kk",
+  uzbek: "uz",
+  cantonese: "chinese-粤语",
+};
+
 function resolveTargetLanguage(code: string): TargetLanguage | undefined {
   const raw = (code ?? "").trim();
   if (!raw) return undefined;
   const lower = raw.toLowerCase();
   const direct = TARGET_LANGUAGES.find((l) => l.code.toLowerCase() === lower);
   if (direct) return direct;
-  const alias = TARGET_LANGUAGE_ALIASES[lower];
+  const alias = TARGET_LANGUAGE_ALIASES[lower] ?? TARGET_LANGUAGE_NAME_ALIASES[lower];
   if (alias) return TARGET_LANGUAGES.find((l) => l.code.toLowerCase() === alias.toLowerCase());
+  // 再按本地名与中文名精确匹配，覆盖“繁體中文”等显示名。
+  const byLocalName = TARGET_LANGUAGES.find(
+    (l) => l.name.toLowerCase() === lower || (l.nativeName ?? "").toLowerCase() === lower,
+  );
+  if (byLocalName) return byLocalName;
+  try {
+    const display = new Intl.DisplayNames(["en"], { type: "language" });
+    const byEnglishName = TARGET_LANGUAGES.find(
+      (l) => (display.of(l.code) ?? "").toLowerCase() === lower,
+    );
+    if (byEnglishName) return byEnglishName;
+  } catch {
+    // 旧运行时无 Intl.DisplayNames：只保留上面的显式别名与本地名匹配。
+  }
   return undefined;
 }
 
