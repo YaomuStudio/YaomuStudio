@@ -14,7 +14,7 @@ import {
   type ProjectStatusBucket,
 } from "@/domain/projects";
 import { runnerWaitingMessageKey, type Tone } from "@/domain/status";
-import { targetLanguageName } from "@/domain/languages";
+import { artifactLanguageName, targetLanguageName } from "@/domain/languages";
 import { evaluateAccess } from "@/domain/capabilityAccess";
 import type {
   Asset,
@@ -510,10 +510,11 @@ async function downloadTrack(track: SubtitleTrack): Promise<void> {
     /\.(mp4|mov|mkv|m4v|webm|wav|mp3|aac|flac|m4a|ogg)$/i,
     "",
   );
+  const artifactLang = artifactLanguageName(track.language, getLocale());
   const label =
     track.type === "transcription"
-      ? t("workbench.card.dl.langOriginalSubtitle", { language: langName(track.language) })
-      : t("workbench.card.dl.langSubtitle", { language: langName(track.language) });
+      ? t("workbench.card.dl.langOriginalSubtitle", { language: artifactLang })
+      : t("workbench.card.dl.langSubtitle", { language: artifactLang });
   const base = fileSafe(`${projectName}_${label}`);
   const filename = `${base || "subtitles"}.srt`;
   // 客户端必须走系统保存对话框；浏览器预览才回退到浏览器下载。

@@ -1,7 +1,7 @@
 // 项目卡片下载/预览条目构造：把角色、语言、真实类型与建议文件名收敛到单一纯逻辑。
 // 未被 Core 或旧数据证实的信息不猜测：无 role/未知 role 只按真实类型与文件名展示。
 import { getLocale, t } from "@/i18n";
-import { targetLanguageName } from "@/domain/languages";
+import { artifactLanguageName } from "@/domain/languages";
 import type { Asset, AssetRole } from "@/domain/types";
 
 export type DownloadGroup = "video" | "audio" | "subtitle";
@@ -206,7 +206,7 @@ function metaFor(asset: Asset): DownloadMeta {
   ) {
     return subtitleAuxMeta(asset);
   }
-  const lang = asset.language ? targetLanguageName(asset.language, getLocale()) : "";
+  const lang = asset.language ? artifactLanguageName(asset.language, getLocale()) : "";
   switch (role) {
     case "original":
       if (asset.type === "video") {
