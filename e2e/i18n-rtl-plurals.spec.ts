@@ -203,7 +203,7 @@ test("projects and correction use cardinal plurals", async ({ page }) => {
   await expect(page.getByText("8 sentences")).toBeVisible();
 });
 
-test("zh-TW keeps its measured high-coverage copy and English fallback", async ({ page }) => {
+test("zh-TW keeps its complete copy and English fallback", async ({ page }) => {
   await seedOnboardedSettings(page);
   await page.goto("/#/settings/language");
   await page.locator(".ym-select__trigger").click();
@@ -216,13 +216,9 @@ test("zh-TW keeps its measured high-coverage copy and English fallback", async (
     page.getByRole("navigation", { name: "primary" }).getByRole("link", { name: "專案" }),
   ).toBeVisible();
 
-  const completionBadge = page.getByText(/^已翻譯 \d+%$/);
-  const percent = Number(/(\d+)%/.exec((await completionBadge.textContent()) ?? "")?.[1]);
-  expect(percent).toBeGreaterThanOrEqual(95);
-  expect(percent).toBeLessThan(100);
-  await expect(page.getByRole("alert")).toHaveText(
-    "該語言僅完成部分翻譯，缺失文案回退英文。",
-  );
+  // 完整语言包：不显示部分翻译 badge/提示。
+  await expect(page.getByText(/^已翻譯 \d+%$/)).toHaveCount(0);
+  await expect(page.getByRole("alert")).toHaveCount(0);
 
   // 当前完整包不得出现被移除步骤的旧授权文案；缺键回退由缺包/缺键用例覆盖。
   const copy = await page.evaluate(async () => {

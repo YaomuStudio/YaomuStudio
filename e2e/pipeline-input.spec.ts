@@ -91,7 +91,7 @@ test("selects target languages from the grouped language picker", async ({ page 
   expect(input?.targetLanguages).toEqual(["en", "ja"]);
 });
 
-test("keeps duration adjustment disabled and submits the timestamp choice", async ({ page }) => {
+test("keeps duration adjustment default-off and submits the timestamp choice", async ({ page }) => {
   const projectId = await createProject(page, "E2E options project");
   await openPipelineForProject(page, projectId);
   await importSampleMedia(page);
@@ -101,7 +101,7 @@ test("keeps duration adjustment disabled and submits the timestamp choice", asyn
   const adjust = page.getByRole("checkbox", { name: "Dynamically adjust video duration" });
   const validate = page.getByRole("checkbox", { name: "Validate subtitle timestamps" });
   await expect(adjust).not.toBeChecked();
-  await expect(adjust).toBeDisabled();
+  await expect(adjust).toBeEnabled();
   await expect(validate).not.toBeChecked();
 
   await toggleSwitch(page, "Validate subtitle timestamps");
@@ -142,7 +142,7 @@ test("shows frozen historical run options without replacing form defaults", asyn
   ).not.toBeChecked();
   const adjust = page.getByRole("checkbox", { name: "Dynamically adjust video duration" });
   await expect(adjust).not.toBeChecked();
-  await expect(adjust).toBeDisabled();
+  await expect(adjust).toBeEnabled();
 });
 
 
