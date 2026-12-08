@@ -167,6 +167,10 @@ export interface SaveSubtitleInput {
 export interface GenerateCandidatesInput {
   segmentId: ID;
   language: string;
+  /** 同项目、同语种另一句的参考；空表示当前句自己的参考原文。 */
+  referenceSegmentId?: ID;
+  /** 本次追加的候选数量（1..9）；缺省 1。 */
+  candidateCount?: number;
 }
 
 export interface ApproveReviewInput {

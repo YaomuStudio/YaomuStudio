@@ -42,6 +42,10 @@ const props = defineProps<{
   /** 任务已结束/Run 不含克隆节点：禁止发起新候选生成的派发。 */
   candidateDisabled?: boolean;
   candidateDisabledReason?: string;
+  /** 单句重抽：参考句选项（含当前句默认项）与本次追加数量。 */
+  referenceOptions: { value: string; label: string }[];
+  referenceSegmentId: string;
+  candidateCount: number;
   selectedCandidateId?: string;
   playingCandidateId?: string;
 }>();
@@ -57,6 +61,8 @@ const emit = defineEmits<{
   (e: "toggleCandidates", id: string): void;
   (e: "selectLanguage", language: string): void;
   (e: "generateCandidates"): void;
+  (e: "update:referenceSegmentId", value: string): void;
+  (e: "update:candidateCount", value: number): void;
   (e: "choose", candidateId: string): void;
   (e: "auditionCandidate", candidateId: string): void;
 }>();
@@ -76,6 +82,11 @@ const hasSelectedRow = computed(() =>
   filteredRows.value.some((row) => row.translation.id === props.selectedId),
 );
 const hasCandidates = computed(() => props.candidates.length > 0);
+/** 单次抽卡数量：1..9；抽取只追加，不覆盖已有候选。 */
+const countOptions = Array.from({ length: 9 }, (_, index) => ({
+  value: String(index + 1),
+  label: String(index + 1),
+}));
 
 /**
  * 行内静态文案跟随当前语言与语言包；对象作为 v-memo 的单一语言依赖：
@@ -93,6 +104,8 @@ const rowLabels = computed(() => ({
   candidates: t("pipeline.candidates.title"),
   generate: t("pipeline.candidates.generate"),
   regenerate: t("pipeline.candidates.regenerate"),
+  reference: t("pipeline.candidates.reference"),
+  count: t("pipeline.candidates.countLabel"),
   loading: t("mcs.candidates.loading"),
   empty: t("pipeline.candidates.emptyDesc"),
   recommended: t("pipeline.candidates.recommended"),
@@ -408,6 +421,29 @@ function rowMemo(row: EditorRow, index: number): unknown[] {
             </YmButton>
           </div>
 
+          <div class="sub__dub-config">
+            <label class="sub__dub-field">
+              <span>{{ rowLabels.reference }}</span>
+              <YmSelect
+                :model-value="referenceSegmentId"
+                :options="referenceOptions"
+                :disabled="candidateDisabled || candidateLoading"
+                :aria-label="rowLabels.reference"
+                @update:model-value="emit('update:referenceSegmentId', $event)"
+              />
+            </label>
+            <label class="sub__dub-field sub__dub-field--count">
+              <span>{{ rowLabels.count }}</span>
+              <YmSelect
+                :model-value="String(candidateCount)"
+                :options="countOptions"
+                :disabled="candidateDisabled || candidateLoading"
+                :aria-label="rowLabels.count"
+                @update:model-value="emit('update:candidateCount', Number($event))"
+              />
+            </label>
+          </div>
+
           <div v-if="candidateLoading" class="sub__dub-state">
             <YmSpinner :size="16" />
             <span>{{ rowLabels.loading }}</span>
@@ -704,6 +740,26 @@ function rowMemo(row: EditorRow, index: number): unknown[] {
 }
 .sub__dub-head :deep(.ym-btn) {
   margin-inline-start: auto;
+}
+.sub__dub-config {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+.sub__dub-field {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+}
+.sub__dub-field :deep(.ym-select) {
+  min-width: 140px;
+}
+.sub__dub-field--count :deep(.ym-select) {
+  min-width: 64px;
 }
 .sub__dub-state {
   display: flex;
