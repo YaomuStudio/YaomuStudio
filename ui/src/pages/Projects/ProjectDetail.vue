@@ -26,7 +26,11 @@ import type {
   Task,
   WorkflowRun,
 } from "@/domain/types";
-import { buildProjectDownloadItems, fileSafe } from "@/components/projectCardFiles";
+import {
+  artifactDisplayName,
+  buildProjectDownloadItems,
+  fileSafe,
+} from "@/components/projectCardFiles";
 import PageHeader from "@/components/layout/PageHeader.vue";
 import YmBadge from "@/components/ui/YmBadge.vue";
 import YmButton from "@/components/ui/YmButton.vue";
@@ -200,6 +204,20 @@ const downloadNames = computed<Map<string, string>>(() => {
   // 详情页展示全部资产：卡片下载规则未覆盖的 ready 资产也允许另存。
   for (const asset of current.assets) {
     if (asset.status === "ready" && !names.has(asset.id)) names.set(asset.id, asset.name);
+  }
+  return names;
+});
+
+/** 素材页展示名与下载命名同一口径；同属性历史产物重复时补序号便于区分。 */
+const assetDisplayNames = computed<Map<string, string>>(() => {
+  const names = new Map<string, string>();
+  const seen = new Map<string, number>();
+  for (const asset of project.value?.assets ?? []) {
+    const label = artifactDisplayName(asset);
+    const key = label.toLowerCase();
+    const count = (seen.get(key) ?? 0) + 1;
+    seen.set(key, count);
+    names.set(asset.id, count > 1 ? `${label} (${count})` : label);
   }
   return names;
 });
@@ -495,9 +513,11 @@ async function downloadTrack(track: SubtitleTrack): Promise<void> {
     /\.(mp4|mov|mkv|m4v|webm|wav|mp3|aac|flac|m4a|ogg)$/i,
     "",
   );
-  const base = fileSafe(
-    `${projectName}_${langName(track.language)}_${t(`projectDetail.trackType.${track.type}`)}`,
-  );
+  const label =
+    track.type === "transcription"
+      ? t("workbench.card.dl.langOriginalSubtitle", { language: langName(track.language) })
+      : t("workbench.card.dl.langSubtitle", { language: langName(track.language) });
+  const base = fileSafe(`${projectName}_${label}`);
   const filename = `${base || "subtitles"}.srt`;
   // 客户端必须走系统保存对话框；浏览器预览才回退到浏览器下载。
   if (desktopApi?.saveTextFile) {
@@ -732,7 +752,7 @@ function assetStatusTone(status: AssetStatus): Tone {
           icon="film"
           :title="t('projectDetail.assets.empty')"
         />
-        <ul v-else class="row-list">
+        <ul v-else class="row-list asset-list">
           <li v-for="asset in project.assets" :key="asset.id" class="asset-row">
             <span class="row-icon"><YmIcon :name="assetIcon(asset.type)" :size="18" /></span>
             <div class="asset-row__main">
@@ -740,12 +760,14 @@ function assetStatusTone(status: AssetStatus): Tone {
                 v-if="canPreviewAsset(asset)"
                 type="button"
                 class="asset-row__name asset-row__name--action truncate"
-                :title="t('workbench.card.preview')"
+                :title="`${t('workbench.card.preview')} · ${asset.name}`"
                 @click="openAssetPreview(asset)"
               >
-                <bdi dir="auto">{{ asset.name }}</bdi>
+                <bdi dir="auto">{{ assetDisplayNames.get(asset.id) ?? asset.name }}</bdi>
               </button>
-              <span v-else class="asset-row__name truncate"><bdi dir="auto">{{ asset.name }}</bdi></span>
+              <span v-else class="asset-row__name truncate" :title="asset.name">
+                <bdi dir="auto">{{ assetDisplayNames.get(asset.id) ?? asset.name }}</bdi>
+              </span>
               <span class="muted">{{ t(`projectDetail.assetType.${asset.type}`) }}</span>
               <span v-if="asset.status === 'missing' && runActive" class="asset-row__hint">
                 {{ t("projectDetail.assetStatus.relocateAfterRun") }}
@@ -754,45 +776,49 @@ function assetStatusTone(status: AssetStatus): Tone {
                 {{ t("projectDetail.assetStatus.reimportCorrupt") }}
               </span>
             </div>
-            <YmBadge :tone="assetStatusTone(asset.status)">
-              {{ t(`projectDetail.assetStatus.${asset.status}`) }}
-            </YmBadge>
+            <span class="asset-row__status">
+              <YmBadge :tone="assetStatusTone(asset.status)">
+                {{ t(`projectDetail.assetStatus.${asset.status}`) }}
+              </YmBadge>
+            </span>
             <span class="asset-row__meta mono">
               <bdi dir="ltr">{{ asset.meta ? formatDuration(asset.meta.durationMs) : "—" }}</bdi>
             </span>
             <span class="asset-row__meta mono"><bdi dir="ltr">{{ formatBytes(asset.sizeBytes) }}</bdi></span>
-            <YmButton
-              v-if="asset.status === 'missing' && !runActive"
-              size="sm"
-              variant="ghost"
-              icon="folder-open"
-              :title="t('pipeline.import.relocateHint')"
-              :data-testid="`project-detail-relocate-${asset.id}`"
-              @click="relocateAsset(asset)"
-            >
-              {{ t("pipeline.import.relocate") }}
-            </YmButton>
-            <YmButton
-              v-if="canPreviewAsset(asset)"
-              size="sm"
-              variant="ghost"
-              :icon="previewIcon(asset)"
-              :title="previewTitleForAsset(asset)"
-              :data-testid="`project-detail-preview-${asset.id}`"
-              @click="openAssetPreview(asset)"
-            >
-              {{ t("workbench.card.preview") }}
-            </YmButton>
-            <YmButton
-              v-if="isDownloadableAsset(asset)"
-              size="sm"
-              variant="ghost"
-              icon="download"
-              :data-testid="`project-detail-download-${asset.id}`"
-              @click="downloadAsset(asset)"
-            >
-              {{ t("workbench.card.download") }}
-            </YmButton>
+            <div class="asset-row__actions">
+              <YmButton
+                v-if="asset.status === 'missing' && !runActive"
+                size="sm"
+                variant="ghost"
+                icon="folder-open"
+                :title="t('pipeline.import.relocateHint')"
+                :data-testid="`project-detail-relocate-${asset.id}`"
+                @click="relocateAsset(asset)"
+              >
+                {{ t("pipeline.import.relocate") }}
+              </YmButton>
+              <YmButton
+                v-if="canPreviewAsset(asset)"
+                size="sm"
+                variant="ghost"
+                :icon="previewIcon(asset)"
+                :title="previewTitleForAsset(asset)"
+                :data-testid="`project-detail-preview-${asset.id}`"
+                @click="openAssetPreview(asset)"
+              >
+                {{ t("workbench.card.preview") }}
+              </YmButton>
+              <YmButton
+                v-if="isDownloadableAsset(asset)"
+                size="sm"
+                variant="ghost"
+                icon="download"
+                :data-testid="`project-detail-download-${asset.id}`"
+                @click="downloadAsset(asset)"
+              >
+                {{ t("workbench.card.download") }}
+              </YmButton>
+            </div>
           </li>
         </ul>
       </YmCard>
@@ -960,6 +986,20 @@ function assetStatusTone(status: AssetStatus): Tone {
   padding: var(--space-2) 0;
   border-bottom: 1px solid var(--color-border);
 }
+/* 素材列表用父级网格 + 子网格：状态、时长、大小、操作列跨行严格对齐。 */
+.asset-list {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) max-content 72px 80px max-content;
+  column-gap: var(--space-3);
+}
+.asset-row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+}
+.asset-row__status {
+  justify-self: start;
+}
 .asset-row:last-child,
 .track-row:last-child,
 .task-row:last-child {
@@ -1039,6 +1079,18 @@ function assetStatusTone(status: AssetStatus): Tone {
   font-size: var(--font-size-sm);
   text-align: end;
 }
+.asset-list .asset-row__meta {
+  min-width: 0;
+  justify-self: end;
+  white-space: nowrap;
+}
+.asset-row__actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  white-space: nowrap;
+}
 .task-row__bar {
   flex: 0 1 120px;
 }
@@ -1063,10 +1115,17 @@ function assetStatusTone(status: AssetStatus): Tone {
   font-size: var(--font-size-sm);
 }
 @media (max-width: 640px) {
+  .asset-list {
+    display: flex;
+    flex-direction: column;
+  }
   .asset-row,
   .track-row,
   .task-row {
     flex-wrap: wrap;
+  }
+  .asset-row {
+    display: flex;
   }
   .asset-row__main,
   .track-row__main,
@@ -1076,6 +1135,9 @@ function assetStatusTone(status: AssetStatus): Tone {
   .asset-row__meta {
     min-width: 0;
     text-align: start;
+  }
+  .asset-row__actions {
+    margin-left: auto;
   }
 }
 </style>

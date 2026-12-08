@@ -191,8 +191,8 @@ test("keeps imported subtitles, same-language files and unknown roles as distinc
   await expect(
     dialog.getByText("Imported subtitles · second.srt", { exact: true }),
   ).toBeVisible();
-  await expect(dialog.getByText("English subtitles", { exact: true })).toHaveCount(2);
-  await expect(dialog.getByText("日本語 subtitles", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("English translated subtitles", { exact: true })).toHaveCount(2);
+  await expect(dialog.getByText("日本語 translated subtitles", { exact: true })).toBeVisible();
   // 无 role 与未知 role 的旧资产不能因同项目存在 role 资产而消失。
   await expect(dialog.getByText("Video · legacy.mp4", { exact: true })).toBeVisible();
   await expect(
@@ -202,9 +202,9 @@ test("keeps imported subtitles, same-language files and unknown roles as distinc
   const names = [
     "星际译制 · 试播集_Imported subtitles_first.srt",
     "星际译制 · 试播集_Imported subtitles_second.srt",
-    "星际译制 · 试播集_English subtitles.srt",
-    "星际译制 · 试播集_English subtitles (2).srt",
-    "星际译制 · 试播集_日本語 subtitles.srt",
+    "星际译制 · 试播集_English translated subtitles.srt",
+    "星际译制 · 试播集_English translated subtitles (2).srt",
+    "星际译制 · 试播集_日本語 translated subtitles.srt",
     "星际译制 · 试播集_Video_legacy.mp4",
     "星际译制 · 试播集_Audio_legacy-unknown.wav",
   ];
@@ -262,10 +262,10 @@ test("sanitizes illegal characters and de-duplicates case-insensitive collisions
   ).toBeVisible();
   // 扩展名保持资产实际大小写；后出现项在扩展名前追加稳定序号。
   await expect(
-    dialog.getByText("星际译制 · 试播集_English subtitles.SRT", { exact: true }),
+    dialog.getByText("星际译制 · 试播集_English translated subtitles.SRT", { exact: true }),
   ).toBeVisible();
   await expect(
-    dialog.getByText("星际译制 · 试播集_English subtitles (2).srt", { exact: true }),
+    dialog.getByText("星际译制 · 试播集_English translated subtitles (2).srt", { exact: true }),
   ).toBeVisible();
 
   const names = await dialog.locator(".download-row__name").allTextContents();
@@ -476,7 +476,7 @@ test("single visible item is saved directly with the unique suggested name", asy
     .poll(() => mockDownloadInput(page))
     .toEqual({
       assetId: "sub-en-only",
-      suggestedName: "星际译制 · 试播集_English subtitles.srt",
+      suggestedName: "星际译制 · 试播集_English translated subtitles.srt",
     });
 });
 

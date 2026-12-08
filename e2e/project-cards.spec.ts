@@ -28,7 +28,7 @@ test("renders project cards with type, status, preview and download groups", asy
   const download = page.getByRole("dialog").filter({ hasText: "Download files" });
   await expect(download).toBeVisible();
   await expect(download.getByText("Original video", { exact: true })).toBeVisible();
-  await expect(download.getByText("Voice separated audio", { exact: true })).toBeVisible();
+  await expect(download.getByText("Vocals", { exact: true })).toBeVisible();
   await download.getByRole("button", { name: "Close", exact: true }).click();
 
   await card.getByRole("button", { name: "Preview video" }).click();
@@ -401,7 +401,7 @@ test("active run shows status without run history or a per-node progress panel",
 test("downloads an asset directly from project detail", async ({ page }) => {
   await page.goto("/#/projects/proj-demo");
 
-  const row = page.locator(".asset-row").filter({ hasText: "episode01.mp4" });
+  const row = page.locator(".asset-row").filter({ hasText: "Original video" });
   const download = row.getByRole("button", { name: "Download", exact: true });
   await expect(download).toBeVisible();
   await download.click();
@@ -429,7 +429,7 @@ test("downloads an asset directly from project detail", async ({ page }) => {
 test("previews previewable assets from project detail", async ({ page }) => {
   await page.goto("/#/projects/proj-demo");
 
-  const row = page.locator(".asset-row").filter({ hasText: "episode01.mp4" });
+  const row = page.locator(".asset-row").filter({ hasText: "Original video" });
   await expect(row.getByTestId("project-detail-preview-asset-video-1")).toBeVisible();
   await row.getByTestId("project-detail-preview-asset-video-1").click();
 
