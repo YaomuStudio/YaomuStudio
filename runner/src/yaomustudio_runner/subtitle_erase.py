@@ -4,8 +4,9 @@
 
 - ``flashcli serve aodianyun/MiniMax-Remover:1.0.5``（回环，``build_serve_argv``）；
 - 随包 ``subtitle_remover``（``resources/subtitle_remover``，见 VENDORED.md）
-  以子进程跑 ``video_subtitle_remover.py``，接口仅
-  ``--frames-dir/--positions-file/--output-dir/--server-url``；
+  以子进程跑 ``video_subtitle_remover.py``，接口为
+  ``--frames-dir/--positions-file/--output-dir/--server-url``，必要时附带
+  已确认的 ``--crop-fixed-expansion-px``；
 - 抽帧与回封装由宿主注入的 ``FFMPEG_BIN``/``FFPROBE_BIN`` 完成。
 
 产品侧 serve 只允许 host/port，以及已准入的 max_pixels 托管上限（按本机
