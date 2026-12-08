@@ -14,14 +14,13 @@ import {
   type ProjectStatusBucket,
 } from "@/domain/projects";
 import { runnerWaitingMessageKey, type Tone } from "@/domain/status";
-import { ASR_LANGUAGES, TARGET_LANGUAGES, UI_LANGUAGES, targetLanguageLabel } from "@/domain/languages";
+import { targetLanguageName } from "@/domain/languages";
 import { evaluateAccess } from "@/domain/capabilityAccess";
 import type {
   Asset,
   AssetStatus,
   AssetType,
   ExportRecord,
-  Language,
   SubtitleTrack,
   Task,
   WorkflowRun,
@@ -59,8 +58,6 @@ const notice = ref<SafeNotice | null>(null);
 const errorText = computed(() => renderNotice(error.value));
 const noticeText = computed(() => renderNotice(notice.value));
 let noticeTimer: number | undefined;
-
-const LANGUAGES: Language[] = [...ASR_LANGUAGES, ...TARGET_LANGUAGES, ...UI_LANGUAGES];
 
 const projectId = computed<string>(() => String(route.params.id ?? ""));
 const exports = ref<ExportRecord[]>([]);
@@ -579,8 +576,8 @@ function runTypeKey(run?: WorkflowRun): string {
 }
 
 function langName(code: string): string {
-  const language = LANGUAGES.find((item) => item.code === code);
-  return language ? targetLanguageLabel(language, getLocale()) : code;
+  // 跟随界面语言并解析历史别名：zh / chinese → 简体中文，不回退成裸码。
+  return targetLanguageName(code, getLocale());
 }
 
 function segmentCount(track: SubtitleTrack): number {
