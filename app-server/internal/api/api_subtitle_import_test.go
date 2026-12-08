@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"testing"
 
@@ -40,6 +41,14 @@ func TestImportSubtitleTrack(t *testing.T) {
 	}
 	if track.Revisions[0].Segments[0].Text != "Hello" {
 		t.Fatalf("first segment = %q", track.Revisions[0].Segments[0].Text)
+	}
+	// 导入建轨后，源 SRT 资产补写语种与原文角色，素材页才能按语种命名。
+	classified, err := env.store.GetAsset(context.Background(), asset.ID)
+	if err != nil {
+		t.Fatalf("GetAsset after import: %v", err)
+	}
+	if classified.Role != domain.AssetRoleSourceSubtitle || classified.Language != "en" {
+		t.Fatalf("asset classification = %s/%s, want source_subtitle/en", classified.Role, classified.Language)
 	}
 
 	// 同一 Idempotency-Key 不重复建轨。
@@ -88,6 +97,14 @@ func TestImportTranslationTrackRecordsSourceRevision(t *testing.T) {
 	}
 	if got := translation.Revisions[0].InputRevisionID; got != source.CurrentRevisionID {
 		t.Fatalf("imported translation input_revision_id = %q, want %q", got, source.CurrentRevisionID)
+	}
+	// 同文件再作为译稿导入时，资产语义改为译文字幕并记录目标语种。
+	classified, err := env.store.GetAsset(context.Background(), asset.ID)
+	if err != nil {
+		t.Fatalf("GetAsset after translation import: %v", err)
+	}
+	if classified.Role != domain.AssetRoleTranslatedSubtitle || classified.Language != "zh" {
+		t.Fatalf("asset classification = %s/%s, want translated_subtitle/zh", classified.Role, classified.Language)
 	}
 
 	// 没有源轨时留空（未知），不伪造输入版本。

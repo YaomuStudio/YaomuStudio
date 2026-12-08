@@ -15,7 +15,7 @@ import {
   slotLabelKey,
   type AccessResult,
 } from "@/domain/capabilityAccess";
-import { TARGET_LANGUAGES, targetLanguageLabel } from "@/domain/languages";
+import { TARGET_LANGUAGES, targetLanguageLabel, targetLanguageName } from "@/domain/languages";
 import { detectFileLanguage } from "@/domain/subtitleLanguage";
 import type {
   Asset,
@@ -392,8 +392,7 @@ function nodeLabel(key: PipelineNodeKey): string {
 }
 
 function languageLabel(code: string): string {
-  const language = TARGET_LANGUAGES.find((item) => item.code === code);
-  return language ? targetLanguageLabel(language, getLocale()) : code;
+  return targetLanguageName(code, getLocale());
 }
 
 function functionLabel(value: CustomPipelineFeature): string {

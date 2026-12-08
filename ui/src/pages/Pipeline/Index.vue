@@ -33,7 +33,7 @@ import type {
   WorkflowRun,
 } from "@/domain/types";
 import { PIPELINE_NODE_KEYS } from "@/domain/capabilities";
-import { ASR_LANGUAGES, OCR_LANGUAGES, TARGET_LANGUAGES, languageName, targetLanguageName } from "@/domain/languages";
+import { ASR_LANGUAGES, OCR_LANGUAGES, TARGET_LANGUAGES, targetLanguageName } from "@/domain/languages";
 import {
   nodeStatusLabelKey,
   nodeStatusTone,
@@ -341,9 +341,11 @@ const runTone = computed<Tone>(() =>
   currentRun.value ? runStatusTone(currentRun.value.status) : "neutral",
 );
 
-const sourceLanguageLabel = computed(() =>
-  languageName(currentRun.value?.sourceLanguage ?? sourceLanguage.value, ASR_LANGUAGES),
-);
+const sourceLanguageLabel = computed(() => {
+  // 与素材/轨道同一口径：历史 english/chinese 也解析成界面语言的“英语/简体中文”。
+  const code = currentRun.value?.sourceLanguage ?? sourceLanguage.value;
+  return code ? targetLanguageName(code, getLocale()) : "";
+});
 const targetLanguageLabels = computed(() =>
   targetLanguages.value.map((code) => targetLanguageName(code, getLocale())).join(", "),
 );

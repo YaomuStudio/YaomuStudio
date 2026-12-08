@@ -3,7 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { api } from "@/api";
 import { formatBytes, formatTimestamp, getLocale, t } from "@/i18n";
 import { errorText, preflightIssueKey } from "@/i18n/errorDisplay";
-import { TARGET_LANGUAGES, targetLanguageLabel } from "@/domain/languages";
+import { TARGET_LANGUAGES, targetLanguageName } from "@/domain/languages";
 import { revealFirstFieldError } from "@/domain/formFeedback";
 import { detectFileLanguage } from "@/domain/subtitleLanguage";
 import type {
@@ -250,8 +250,7 @@ const resultTracks = computed<TrackResult[]>(() => {
 });
 
 function languageLabel(code: string): string {
-  const language = TARGET_LANGUAGES.find((item) => item.code === code);
-  return language ? targetLanguageLabel(language, getLocale()) : code;
+  return targetLanguageName(code, getLocale());
 }
 
 function resolveFilePath(file: File): string {
