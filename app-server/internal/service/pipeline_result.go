@@ -130,7 +130,7 @@ func (s *Service) PrepareNodeResult(
 			ID:         item.assetID,
 			ProjectID:  task.ProjectID,
 			Type:       assetType,
-			Role:       assetRoleForTask(task, meta),
+			Role:       assetRoleForTask(task, meta, assetType),
 			Language:   task.Language,
 			RunID:      task.RunID,
 			Name:       filepath.Base(item.output.RelPath),
@@ -166,7 +166,7 @@ func (p *preparedNodeResult) AfterCommit() error {
 }
 
 // assetRoleForTask 按任务/节点与媒体职责给出产物角色；未知组合留空。
-func assetRoleForTask(task domain.Task, meta *domain.MediaMeta) domain.AssetRole {
+func assetRoleForTask(task domain.Task, meta *domain.MediaMeta, assetType domain.AssetType) domain.AssetRole {
 	if isCloneAudioAssemblyTask(task) || isCloneScriptTask(task) {
 		return domain.AssetRoleFullDubAudio
 	}
@@ -189,8 +189,14 @@ func assetRoleForTask(task domain.Task, meta *domain.MediaMeta) domain.AssetRole
 			return ""
 		}
 	case domain.NodeKeyExtract:
+		if assetType != domain.AssetTypeSubtitle {
+			return ""
+		}
 		return domain.AssetRoleSourceSubtitle
 	case domain.NodeKeyTranslate:
+		if assetType != domain.AssetTypeSubtitle {
+			return ""
+		}
 		return domain.AssetRoleTranslatedSubtitle
 	case domain.NodeKeyErase:
 		return domain.AssetRoleCleanVideo

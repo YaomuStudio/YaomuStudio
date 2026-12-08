@@ -528,6 +528,7 @@
   "workbench.card.dl.langVideo": "Video dịch {language}",
   "workbench.card.dl.langFinal": "Video hoàn chỉnh {language}",
   "workbench.card.dl.translatedVideo": "Video đã dịch",
+  "workbench.card.dl.subtitlePositions": "Dữ liệu vị trí phụ đề",
   "workbench.card.dl.typeVideo": "Video",
   "workbench.card.dl.typeAudio": "Âm thanh",
   "workbench.card.dl.typeSubtitle": "Phụ đề",

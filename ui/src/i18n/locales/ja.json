@@ -528,6 +528,7 @@
   "workbench.card.dl.langVideo": "{language} 翻訳動画",
   "workbench.card.dl.langFinal": "{language} 完成動画",
   "workbench.card.dl.translatedVideo": "訳文動画",
+  "workbench.card.dl.subtitlePositions": "字幕位置データ",
   "workbench.card.dl.typeVideo": "動画",
   "workbench.card.dl.typeAudio": "音声",
   "workbench.card.dl.typeSubtitle": "字幕",

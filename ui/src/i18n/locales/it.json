@@ -528,6 +528,7 @@
   "workbench.card.dl.langVideo": "Video tradotto {language}",
   "workbench.card.dl.langFinal": "Video finale {language}",
   "workbench.card.dl.translatedVideo": "Video tradotto",
+  "workbench.card.dl.subtitlePositions": "Dati posizione sottotitoli",
   "workbench.card.dl.typeVideo": "Video",
   "workbench.card.dl.typeAudio": "Audio",
   "workbench.card.dl.typeSubtitle": "Sottotitoli",

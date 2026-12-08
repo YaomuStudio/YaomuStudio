@@ -528,6 +528,7 @@
   "workbench.card.dl.langVideo": "{language} अनुवादित वीडियो",
   "workbench.card.dl.langFinal": "{language} अंतिम वीडियो",
   "workbench.card.dl.translatedVideo": "अनुवादित वीडियो",
+  "workbench.card.dl.subtitlePositions": "सबटाइटल स्थिति डेटा",
   "workbench.card.dl.typeVideo": "वीडियो",
   "workbench.card.dl.typeAudio": "ऑडियो",
   "workbench.card.dl.typeSubtitle": "सबटाइटल",

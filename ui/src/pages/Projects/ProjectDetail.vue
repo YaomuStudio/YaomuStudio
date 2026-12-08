@@ -889,9 +889,7 @@ function assetStatusTone(status: AssetStatus): Tone {
             alt=""
             @error="previewFailed"
           />
-          <pre v-else-if="previewAsset.type === 'subtitle'">
-            {{ previewText || t("common.loading") }}
-          </pre>
+          <pre v-else-if="previewAsset.type === 'subtitle'">{{ previewText || t("common.loading") }}</pre>
           <p v-if="previewErrorText" class="asset-preview__error"><bdi>{{ previewErrorText }}</bdi></p>
         </div>
         <template #footer="{ close }">

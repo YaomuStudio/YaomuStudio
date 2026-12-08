@@ -528,6 +528,7 @@
   "workbench.card.dl.langVideo": "Käännetty {language}-video",
   "workbench.card.dl.langFinal": "{language}-loppuvideo",
   "workbench.card.dl.translatedVideo": "Käännetty video",
+  "workbench.card.dl.subtitlePositions": "Tekstityksen sijaintitiedot",
   "workbench.card.dl.typeVideo": "Video",
   "workbench.card.dl.typeAudio": "Ääni",
   "workbench.card.dl.typeSubtitle": "Tekstitykset",

@@ -528,6 +528,7 @@
   "workbench.card.dl.langVideo": "ویدیوی ترجمه‌شده {language}",
   "workbench.card.dl.langFinal": "ویدیوی نهایی {language}",
   "workbench.card.dl.translatedVideo": "ویدیوی ترجمه‌شده",
+  "workbench.card.dl.subtitlePositions": "داده‌های موقعیت زیرنویس",
   "workbench.card.dl.typeVideo": "ویدیو",
   "workbench.card.dl.typeAudio": "صدا",
   "workbench.card.dl.typeSubtitle": "زیرنویس",

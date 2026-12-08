@@ -528,6 +528,7 @@
   "workbench.card.dl.langVideo": "{language} çeviri videosu",
   "workbench.card.dl.langFinal": "{language} final videosu",
   "workbench.card.dl.translatedVideo": "Çevrilmiş video",
+  "workbench.card.dl.subtitlePositions": "Altyazı konum verileri",
   "workbench.card.dl.typeVideo": "Video",
   "workbench.card.dl.typeAudio": "Ses",
   "workbench.card.dl.typeSubtitle": "Altyazı",

@@ -158,6 +158,10 @@ function typeLabel(type: Asset["type"]): string {
 
 /** 无可信 role 的资产：只展示真实类型 + 原文件名，不推测人声/环境/语种。 */
 function unknownMeta(asset: Asset): DownloadMeta {
+  // 04 OCR/擦除定位 JSON 即使没有 role 也不当普通文件：按内容给出明确名称。
+  if (asset.type === "other" && /_positions\.json$/i.test(asset.name)) {
+    return subtitleAuxMeta(asset);
+  }
   const label = `${typeLabel(asset.type)} · ${asset.name}`;
   return {
     label,
@@ -167,9 +171,26 @@ function unknownMeta(asset: Asset): DownloadMeta {
   };
 }
 
+/** 字幕角色但真实类型不是字幕：多为 04 OCR/擦除定位的附属 JSON，不冒充字幕。 */
+function subtitleAuxMeta(asset: Asset): DownloadMeta {
+  const label = `${t("workbench.card.dl.subtitlePositions")} · ${asset.name}`;
+  return {
+    label,
+    stem: `${t("workbench.card.dl.subtitlePositions")}_${safeStemOf(asset.name)}`,
+    previewLabel: label,
+    prefix: "_",
+  };
+}
+
 function metaFor(asset: Asset): DownloadMeta {
   const role = asset.role;
   if (!isKnownRole(role)) return unknownMeta(asset);
+  if (
+    (role === "source_subtitle" || role === "translated_subtitle") &&
+    asset.type !== "subtitle"
+  ) {
+    return subtitleAuxMeta(asset);
+  }
   const lang = asset.language ? targetLanguageName(asset.language, getLocale()) : "";
   switch (role) {
     case "original":

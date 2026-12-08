@@ -528,6 +528,7 @@
   "workbench.card.dl.langVideo": "וידאו מתורגם {language}",
   "workbench.card.dl.langFinal": "וידאו סופי {language}",
   "workbench.card.dl.translatedVideo": "וידאו מתורגם",
+  "workbench.card.dl.subtitlePositions": "נתוני מיקום כתוביות",
   "workbench.card.dl.typeVideo": "וידאו",
   "workbench.card.dl.typeAudio": "שמע",
   "workbench.card.dl.typeSubtitle": "כתוביות",

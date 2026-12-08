@@ -528,6 +528,7 @@
   "workbench.card.dl.langVideo": "{language} 번역 영상",
   "workbench.card.dl.langFinal": "{language} 최종 영상",
   "workbench.card.dl.translatedVideo": "번역 영상",
+  "workbench.card.dl.subtitlePositions": "자막 위치 데이터",
   "workbench.card.dl.typeVideo": "영상",
   "workbench.card.dl.typeAudio": "오디오",
   "workbench.card.dl.typeSubtitle": "자막",

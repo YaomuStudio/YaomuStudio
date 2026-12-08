@@ -528,6 +528,7 @@
   "workbench.card.dl.langVideo": "Перекладене відео ({language})",
   "workbench.card.dl.langFinal": "Підсумкове відео ({language})",
   "workbench.card.dl.translatedVideo": "Перекладене відео",
+  "workbench.card.dl.subtitlePositions": "Дані позиції субтитрів",
   "workbench.card.dl.typeVideo": "Відео",
   "workbench.card.dl.typeAudio": "Аудіо",
   "workbench.card.dl.typeSubtitle": "Субтитри",
