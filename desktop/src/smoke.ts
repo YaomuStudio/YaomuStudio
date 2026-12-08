@@ -1226,6 +1226,24 @@ export async function runSmoke(
             reuse_subtitle_track_id: sourceTrack.data.id,
           });
           if (!run?.ok) return fail("RUN:" + JSON.stringify(run?.error ?? {}));
+          // 无本地模型时 06 任务会很快失败并把 Run 收敛到 PARTIAL。这里先等待
+          // 这一环境状态，交给上层按“模型未就绪”跳过，避免与任务失败竞速。
+          const modelFailed = await (async () => {
+            const deadline = Date.now() + 3000;
+            while (Date.now() < deadline) {
+              const current = await window.yaomu.api.getRun(run.data.id);
+              const status = current?.data?.status;
+              if (status && ["PARTIAL", "FAILED", "SUCCEEDED", "CANCELED"].includes(status)) {
+                const translate = (current.data.nodes ?? []).find(
+                  (node) => node.key === "06_translate",
+                );
+                return translate?.status === "failed" ? "06_translate" : "";
+              }
+              await new Promise((resolve) => setTimeout(resolve, 100));
+            }
+            return "";
+          })();
+          if (modelFailed) return fail("MODEL_TASK_FAILED:" + modelFailed);
           // 必须在 Run 创建后导入译文轨：创建时已有译文会被冻结为导入译稿，
           // 06 节点直接完成、Run 立即终态，保存就不会产生交付门槛。
           const translationTrack = await window.yaomu.api.importSubtitleTrack({
@@ -1291,7 +1309,8 @@ export async function runSmoke(
       const batchSkippedForModel =
         batchSetup?.ok !== true &&
         typeof batchSetup?.error === "string" &&
-        batchSetup.error.includes("PREFLIGHT_STALE") &&
+        (batchSetup.error.includes("PREFLIGHT_STALE") ||
+          batchSetup.error.startsWith("MODEL_TASK_FAILED")) &&
         !coreContext?.requireRunnerModelReady;
       if (batchSkippedForModel) {
         console.log(`[smoke] batch export: SKIP (model not ready) ${batchSetup.error}`);
