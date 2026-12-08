@@ -222,12 +222,12 @@ function metaFor(asset: Asset): DownloadMeta {
           prefix: "_",
         };
       }
-      return {
-        label: t("workbench.card.dl.originalSub"),
-        stem: t("workbench.card.dl.originalSub"),
-        previewLabel: t("workbench.card.dl.originalSub"),
-        prefix: "_",
-      };
+      {
+        const label = lang
+          ? t("workbench.card.dl.langOriginalSubtitle", { language: lang })
+          : t("workbench.card.dl.originalSub");
+        return { label, stem: label, previewLabel: label, prefix: "_" };
+      }
     case "translated_subtitle": {
       const label = lang
         ? t("workbench.card.dl.langSubtitle", { language: lang })
@@ -279,6 +279,14 @@ function metaFor(asset: Asset): DownloadMeta {
     default:
       return unknownMeta(asset);
   }
+}
+
+/**
+ * 素材详情页展示名：已知角色统一走产物命名（语种 + 内容类型），
+ * 未知角色只回显原文件名，避免凭空推测业务语义。
+ */
+export function artifactDisplayName(asset: Asset): string {
+  return isKnownRole(asset.role) ? metaFor(asset).label : asset.name;
 }
 
 function roleVisible(simpleType: CardSimpleType, role: AssetRole): boolean {
