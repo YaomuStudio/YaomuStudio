@@ -230,6 +230,58 @@ func TestGenerateCandidatesAllowedOnSucceededRun(t *testing.T) {
 	}
 }
 
+func TestGenerateCandidatesWithReferenceAndCount(t *testing.T) {
+	env, run, _ := seedFrozenCloneRun(t)
+	ctx := context.Background()
+
+	response, err := env.svc.GenerateCandidates(ctx, Idem{}, "sentence-2", CreateCandidatesRequest{
+		Language:           "zh",
+		ReferenceSegmentID: "sentence-1",
+		CandidateCount:     3,
+	})
+	if err != nil {
+		t.Fatalf("GenerateCandidates: %v", err)
+	}
+	job := response.Body.(SegmentCandidateJob)
+	if job.TaskID == "" || len(job.TaskIDs) != 3 {
+		t.Fatalf("job = %+v, want 3 task ids", job)
+	}
+	tasks, err := env.store.ListRunTasks(ctx, run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	drawn := 0
+	for _, task := range tasks {
+		if task.Kind != domain.TaskKindSegment || task.SegmentID != "sentence-2" || task.Language != "zh" {
+			continue
+		}
+		if task.Params["text"] != "世界" {
+			t.Fatalf("task text = %v, want current sentence 世界", task.Params["text"])
+		}
+		// 参考句覆盖为 sentence-1 对应的原文窗口与参考文本。
+		if start := task.Params["start_ms"]; start != float64(0) && start != domain.Millis(0) {
+			t.Fatalf("start_ms = %v, want 0", start)
+		}
+		if end := task.Params["end_ms"]; end != float64(900) && end != domain.Millis(900) {
+			t.Fatalf("end_ms = %v, want 900", end)
+		}
+		if task.Params["original_text"] != "Hello" {
+			t.Fatalf("original_text = %v, want Hello", task.Params["original_text"])
+		}
+		drawn++
+	}
+	if drawn != 3 {
+		t.Fatalf("drawn tasks = %d, want 3", drawn)
+	}
+
+	if _, err := env.svc.GenerateCandidates(ctx, Idem{}, "sentence-2", CreateCandidatesRequest{
+		Language:       "zh",
+		CandidateCount: 10,
+	}); err == nil {
+		t.Fatal("candidate_count=10 should be rejected")
+	}
+}
+
 func verifyTaskInputDigest(task domain.Task) error {
 	digest, err := taskInputDigest(CreateTaskRequest{
 		RunID: task.RunID, Kind: task.Kind, NodeKey: task.NodeKey, SegmentID: task.SegmentID,

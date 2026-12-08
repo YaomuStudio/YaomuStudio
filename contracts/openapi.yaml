@@ -4002,6 +4002,17 @@ components:
       properties:
         language:
           type: string
+        reference_segment_id:
+          type: string
+          description: >-
+            可选：用同项目、同语种另一句的原文音频/参考文本做参考；空表示沿用
+            当前句自己的参考原文。参考音频仍从 Run 冻结的声源资产按该句时间窗切片。
+        candidate_count:
+          type: integer
+          minimum: 1
+          maximum: 9
+          default: 1
+          description: 本次追加的候选数量；候选只追加、不覆盖，已有候选可继续增加。
 
     SelectCandidateRequest:
       type: object
@@ -4019,6 +4030,11 @@ components:
       properties:
         task_id:
           type: string
+        task_ids:
+          type: array
+          items:
+            type: string
+          description: 本次受理的全部任务 ID；一次多张时 task_id 为首个任务
         segment_id:
           type: string
         language:

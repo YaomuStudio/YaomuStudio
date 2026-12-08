@@ -873,6 +873,7 @@ function mapCandidateJob(value: unknown): SegmentCandidateJob {
   const raw = asRecord(value);
   return {
     taskId: str(raw.task_id),
+    taskIds: Array.isArray(raw.task_ids) ? stringArray(raw.task_ids) : undefined,
     segmentId: str(raw.segment_id),
     language: str(raw.language),
     attemptNo: num(raw.attempt_no),
@@ -1371,7 +1372,13 @@ export function createBridgeApi(bridge: YaomuBridgeApi): YaoMuApi {
     },
     async generateCandidates(input: GenerateCandidatesInput) {
       return mapCandidateJob(
-        await call(bridge.generateCandidates(input.segmentId, { language: input.language })),
+        await call(
+          bridge.generateCandidates(input.segmentId, {
+            language: input.language,
+            reference_segment_id: input.referenceSegmentId,
+            candidate_count: input.candidateCount,
+          }),
+        ),
       );
     },
     async listCandidates(segmentId, language) {

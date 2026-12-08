@@ -418,6 +418,7 @@ export interface CandidateSelection {
 /** 句级重抽受理（202）：只表示已创建新 attempt，候选通过列表读回。 */
 export interface SegmentCandidateJob {
   taskId: ID;
+  taskIds?: ID[];
   segmentId: ID;
   language: string;
   attemptNo: number;

@@ -63,6 +63,9 @@ const selectedLanguage = ref("");
 const selectedSegmentId = ref<string | null>(null);
 /** 行内候选展开的句段（同一时刻只展开一行）；不保留独立候选 tab。 */
 const expandedSegmentId = ref<string | null>(null);
+/** 本次单句重抽的参考句（同语种译文句；空=当前句）与数量。 */
+const candidateReferenceId = ref("");
+const candidateCount = ref(1);
 const shortcutsOpen = ref(false);
 const saving = ref(false);
 /** 自动保存/显式保存共用的最终状态；错误状态优先于 dirty 展示。 */
@@ -1564,6 +1567,14 @@ const expandedCandidateId = computed(() =>
   expandedSegmentId.value ? selectedCandidates.value[expandedSegmentId.value] : undefined,
 );
 const candidateLanguage = computed(() => translationTrack.value?.language ?? "");
+/** 参考句选项：当前句 + 同语种所有译文句（序号即句段顺序）。 */
+const candidateReferenceOptions = computed(() => [
+  { value: "", label: t("pipeline.candidates.referenceCurrent") },
+  ...translationSegments.value.map((segment, index) => ({
+    value: segment.id,
+    label: `${String(index + 1).padStart(2, "0")} · ${segment.text.slice(0, 40)}`,
+  })),
+]);
 
 /**
  * 候选生成绑定最近一次 Run（Core 取项目最新 Run 派发）。已成功 Run 在完成后
@@ -1598,15 +1609,17 @@ async function readCandidates(
   segmentId: string,
   language: string,
   knownCount: number,
+  expectedCount = 1,
 ): Promise<AudioCandidate[]> {
-  const deadline = Date.now() + 8_000;
+  const target = knownCount + Math.max(1, expectedCount);
+  const deadline = Date.now() + 90_000;
   let list = await api.listCandidates(segmentId, language);
   while (Date.now() < deadline) {
-    if (list.length > knownCount) return list;
-    await delay(400);
+    if (list.length >= target) return list;
+    await delay(500);
     list = await api.listCandidates(segmentId, language);
   }
-  if (list.length === knownCount) notice.value = messageNotice("pipeline.candidates.pending");
+  if (list.length < target) notice.value = messageNotice("pipeline.candidates.pending");
   return list;
 }
 
@@ -1646,10 +1659,12 @@ function toggleCandidates(id: string): void {
     expandedSegmentId.value = null;
     return;
   }
+  if (expandedSegmentId.value !== id) candidateReferenceId.value = "";
   selectedSegmentId.value = id;
   expandedSegmentId.value = id;
   candidateError.value = null;
-  if (!candidatesBySegment.value[id]) void loadCandidatesFor(id);
+  // 每次展开都从 Core 重读，避免抽卡追加后仍展示旧的候选缓存。
+  void loadCandidatesFor(id);
 }
 
 async function ensureCandidates(force = false): Promise<void> {
@@ -1668,9 +1683,20 @@ async function ensureCandidates(force = false): Promise<void> {
         // 运行已结束：只读回既有候选，不再派发新任务。
         if (force) notice.value = messageNotice("pipeline.candidates.terminal");
       } else {
+        const drawCount = force ? candidateCount.value : 1;
         const knownCount = force ? candidates.length : 0;
-        await api.generateCandidates({ segmentId, language: candidateLanguage.value });
-        candidates = await readCandidates(segmentId, candidateLanguage.value, knownCount);
+        await api.generateCandidates({
+          segmentId,
+          language: candidateLanguage.value,
+          referenceSegmentId: candidateReferenceId.value || undefined,
+          candidateCount: drawCount,
+        });
+        candidates = await readCandidates(
+          segmentId,
+          candidateLanguage.value,
+          knownCount,
+          drawCount,
+        );
       }
     }
     candidatesBySegment.value = { ...candidatesBySegment.value, [segmentId]: candidates };
@@ -2045,6 +2071,9 @@ onBeforeUnmount(() => {
             :candidate-error="candidateErrorText"
             :candidate-disabled="!candidateGenerationAllowed"
             :candidate-disabled-reason="candidateTerminalHint"
+            :reference-options="candidateReferenceOptions"
+            :reference-segment-id="candidateReferenceId"
+            :candidate-count="candidateCount"
             :selected-candidate-id="expandedCandidateId"
             :playing-candidate-id="playingCandidateId"
             @select="selectedSegmentId = $event"
@@ -2057,6 +2086,8 @@ onBeforeUnmount(() => {
             @toggle-candidates="toggleCandidates"
             @select-language="selectedLanguage = $event"
             @generate-candidates="regenerateCandidates"
+            @update:reference-segment-id="candidateReferenceId = $event"
+            @update:candidate-count="candidateCount = $event"
             @choose="chooseCandidate"
             @audition-candidate="auditionCandidate"
           />

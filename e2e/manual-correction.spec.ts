@@ -440,6 +440,10 @@ test("generates, selects and audits inline candidates through the Core API", asy
   // 无可编造参数：不出现参考句/生成数量/恢复自动配音控件。
   await expect(inline.getByText("Reference sentence parameters: pending")).toHaveCount(0);
   await expect(inline.getByText("Use auto dubbing")).toHaveCount(0);
+  // 单句重抽支持选择参考句与本次追加数量。
+  await expect(inline.getByText("Reference sentence")).toBeVisible();
+  await expect(inline.getByText("Count")).toBeVisible();
+  await expect(inline.getByText("Current sentence (default)")).toBeVisible();
   await expect(inline.locator("select")).toHaveCount(0);
 
   await inline
