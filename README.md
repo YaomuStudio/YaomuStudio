@@ -109,11 +109,14 @@ The renderer never talks to the Core, the filesystem, or arbitrary IPC directly.
 npm install
 npm run typecheck
 npm run build
+npm run relaunch    # local desktop preview; reuses unchanged builds
 npm run test:macos   # local macOS automation baseline
 npm run test:e2e     # UI E2E with browser fixtures
 ```
 
 Requires Node 22, Go 1.23+, and Python 3.11+. Desktop changes need to be verified in a real Electron run; a successful compile is not enough.
+
+`relaunch` builds changed desktop/UI/Core inputs in parallel and uses the release icon for the macOS development shell. Use `npm run relaunch -- --rebuild` to force a full preview rebuild. An explicit `VITE_DEV_SERVER_URL` uses the existing Vite server; `YAOMU_CORE_BIN` keeps an explicit Core executable.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) before submitting changes.
 
