@@ -1785,16 +1785,32 @@ def parse_args() -> argparse.Namespace:
     )
 
     server = parser.add_argument_group(
-        "FlashRT serve 连接",
-        "模型推理在 flashcli serve 端执行；以下参数只影响 HTTP 连接。",
+        "FlashRT serve / flashserver 网关连接",
+        "模型推理在 flashcli serve 或本地 flashserver 网关执行；以下参数只影响 HTTP 连接。",
     )
     server.add_argument(
         "--server-url",
         type=str,
-        default=os.environ.get("FLASHCLI_SERVE_URL", ""),
+        default=os.environ.get(
+            "FLASHCLI_SERVE_URL",
+            os.environ.get("FLASHCLI_OPENAI_BASE_URL", ""),
+        ),
         help=(
-            "flashcli serve 地址，如 http://192.168.2.36:8080（也可设 "
-            "FLASHCLI_SERVE_URL）。可带 /v1 后缀。没有字幕的输入不需要该参数。"
+            "flashcli serve 或 flashserver 网关地址，如 http://127.0.0.1:8790"
+            "（也可设 FLASHCLI_SERVE_URL / FLASHCLI_OPENAI_BASE_URL）。"
+            "可带 /v1 后缀。没有字幕的输入不需要该参数。"
+        ),
+    )
+    server.add_argument(
+        "--model",
+        type=str,
+        default=os.environ.get(
+            "FLASHCLI_ERASE_MODEL",
+            os.environ.get("MINIMAX_REMOVER_MODEL", ""),
+        ),
+        help=(
+            "网关模型选择器（?model=），如 zibojia/minimax-remover；直连 "
+            "flashcli serve 时留空。"
         ),
     )
     server.add_argument(
@@ -1938,6 +1954,7 @@ def main() -> None:
         config = ServeConfig(
             base_url=args.server_url,
             api_key=args.api_key,
+            model=args.model,
             request_timeout=args.request_timeout,
             job_timeout=args.job_timeout,
             poll_interval=args.poll_interval,
