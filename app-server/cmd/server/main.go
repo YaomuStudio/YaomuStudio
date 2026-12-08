@@ -270,6 +270,8 @@ func run() error {
 		Epoch:       epoch,
 		WorkDir:     filepath.Join(absDataDir, "work"),
 		DataDir:     absDataDir,
+		// 擦除走 Runner 时，用同一份模型选择覆盖把 ?model= 投影给网关。
+		ModelResolver: overrideStore.Get,
 		Hooks: scheduler.Hooks{
 			PrepareExecution: svc.PrepareTaskExecution,
 			PrepareResult:    svc.PrepareNodeResult,

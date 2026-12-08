@@ -25,7 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import quote, urlsplit, urlunsplit
 
 import numpy as np
 import requests
@@ -108,6 +108,8 @@ class ServeConfig:
 
     base_url: str
     api_key: str = ""
+    # flashserver 网关用 ?model= 选择模型；直连 flashcli serve 时留空。
+    model: str = ""
     request_timeout: float = 300.0
     job_timeout: float = 3600.0
     poll_interval: float = 0.5
@@ -259,7 +261,11 @@ class ServeClient:
     def _url(self, path: str) -> str:
         if path.startswith(("http://", "https://")):
             return path
-        return self.config.base_url + ("" if path.startswith("/") else "/") + path
+        url = self.config.base_url + ("" if path.startswith("/") else "/") + path
+        # flashserver 网关的自定义路径用 ?model= 选择模型；直连 serve 时 model 为空。
+        if self.config.model and path.startswith("/v1/") and "?" not in url:
+            url += "?model=" + quote(self.config.model, safe="")
+        return url
 
     def _log(self, message: str) -> None:
         try:

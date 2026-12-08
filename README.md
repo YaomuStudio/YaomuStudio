@@ -12,7 +12,7 @@ English | [简体中文](README.zh-CN.md)
   <img alt="License" src="https://img.shields.io/badge/license-Apache--2.0-blue">
   <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%20x64-1677ff">
   <img alt="Preview" src="https://img.shields.io/badge/preview-Windows%20%2F%20Linux-3ccffa">
-  <img alt="Release" src="https://img.shields.io/static/v1?label=release&amp;message=v0.1.0-beta.18&amp;color=6b7280">
+  <img alt="Release" src="https://img.shields.io/static/v1?label=release&amp;message=v0.1.0-beta.16&amp;color=6b7280">
   <img alt="Status" src="https://img.shields.io/badge/status-control%20plane-6b7280">
 </p>
 
@@ -47,8 +47,8 @@ Installers are built by GitHub Actions on `v*` tags. Download them from the [off
 
 | Platform | Installer | Notes |
 |---|---|---|
-| Windows x64 | `YaoMuStudio-0.1.0-beta.18-win-x64.exe` | NSIS. SmartScreen may warn. Model execution uses WSL2. |
-| Linux x64 | `YaoMuStudio-0.1.0-beta.18-linux-x64.AppImage` | Preview; requires a GPU driver. Model execution is best-effort. |
+| Windows x64 | `YaoMuStudio-0.1.0-beta.16-win-x64.exe` | NSIS. SmartScreen may warn. Model execution uses WSL2. |
+| Linux x64 | `YaoMuStudio-0.1.0-beta.16-linux-x64.AppImage` | Preview; requires a GPU driver. Model execution is best-effort. |
 | macOS | — | Release builds are temporarily excluded until macOS packaging is fixed and models are ready. |
 
 **Requirements:** model execution on Windows needs a working WSL2 environment. Linux is best-effort. macOS release builds are temporarily unavailable. Windows builds are unsigned; SmartScreen may warn.
@@ -109,14 +109,11 @@ The renderer never talks to the Core, the filesystem, or arbitrary IPC directly.
 npm install
 npm run typecheck
 npm run build
-npm run relaunch    # local desktop preview; reuses unchanged builds
 npm run test:macos   # local macOS automation baseline
 npm run test:e2e     # UI E2E with browser fixtures
 ```
 
 Requires Node 22, Go 1.23+, and Python 3.11+. Desktop changes need to be verified in a real Electron run; a successful compile is not enough.
-
-`relaunch` builds changed desktop/UI/Core inputs in parallel and uses the release icon for the macOS development shell. Use `npm run relaunch -- --rebuild` to force a full preview rebuild. An explicit `VITE_DEV_SERVER_URL` uses the existing Vite server; `YAOMU_CORE_BIN` keeps an explicit Core executable.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) before submitting changes.
 

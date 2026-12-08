@@ -59,7 +59,7 @@ async function overrideSystemLanguage(page: Page, code: string): Promise<void> {
   }, code);
 }
 
-test("lists all 26 languages and applies the zh-TW complete pack", async ({ page }) => {
+test("lists all 26 languages and applies the zh-TW high-coverage pack", async ({ page }) => {
   await openLanguageSettings(page);
 
   const trigger = page.locator(".ym-select__trigger");
@@ -83,10 +83,16 @@ test("lists all 26 languages and applies the zh-TW complete pack", async ({ page
   await expect(page.getByRole("heading", { level: 1, name: "語言" })).toBeVisible();
   await expect(page.getByText("當前介面語言")).toBeVisible();
 
-  // 完整语言包：不显示完成度 badge/进度条，也没有“部分翻译”提示。
-  await expect(page.locator(".current-card .ym-progress")).toHaveCount(0);
-  await expect(page.locator(".current-card .ym-badge")).toHaveCount(0);
-  await expect(page.getByRole("alert")).toHaveCount(0);
+  // 完成度按实际键数计算：高覆盖但非完整，不伪造 100%。
+  const completionBadge = page.getByText(/^已翻譯 \d+%$/);
+  await expect(completionBadge).toBeVisible();
+  const percent = Number(/(\d+)%/.exec((await completionBadge.textContent()) ?? "")?.[1]);
+  expect(percent).toBeGreaterThanOrEqual(95);
+  expect(percent).toBeLessThan(100);
+
+  await expect(page.getByRole("alert")).toHaveText(
+    "該語言僅完成部分翻譯，缺失文案回退英文。",
+  );
 
   const details = await page.evaluate(async () => {
     const i18n = await import("/src/i18n/index.ts");
@@ -99,11 +105,12 @@ test("lists all 26 languages and applies the zh-TW complete pack", async ({ page
     };
   });
   expect(details.completion).toBeGreaterThanOrEqual(95);
+  expect(details.completion).toBeLessThan(100);
   expect(details.translatedNav).toBe("專案");
   expect(details.fallback).not.toBe("pipeline.editor.saving");
 });
 
-test("applies a complete Japanese pack without a missing-pack notice", async ({ page }) => {
+test("applies a high-coverage Japanese pack without a missing-pack notice", async ({ page }) => {
   await openLanguageSettings(page);
 
   await chooseLanguage(page, "ja");
@@ -117,10 +124,13 @@ test("applies a complete Japanese pack without a missing-pack notice", async ({ 
     await i18n.ensureLocalePack("ja");
     return i18n.getLocaleCompletion("ja");
   });
-  expect(completion).toBe(100);
+  expect(completion).toBeGreaterThan(0);
+  expect(completion).toBeLessThan(100);
 
-  // 完整语言包：既不是“尚无语言包”，也不显示“部分翻译”提示。
-  await expect(page.getByRole("alert")).toHaveCount(0);
+  // 有包但非完整：显示“部分翻译”，不是“尚无语言包”。
+  await expect(page.getByRole("alert")).toHaveText(
+    "この言語は一部のみ翻訳されています。未翻訳部分は英語にフォールバックします。",
+  );
   await expect(page.getByRole("main")).toBeVisible();
 });
 
@@ -160,11 +170,14 @@ test("hides completion badge and progress for a fully translated locale", async 
   await expect(page.locator(".current-card .ym-progress")).toHaveCount(0);
   await expect(page.locator(".current-card .ym-badge")).toHaveCount(0);
 
-  // 同一页面切到另一个完整语言包（ja）后仍隐藏，也不显示部分翻译提示。
-  await chooseLanguage(page, "ja");
-  await expect(page.locator(".current-card .ym-progress")).toHaveCount(0);
-  await expect(page.locator(".current-card .ym-badge")).toHaveCount(0);
-  await expect(page.getByRole("alert")).toHaveCount(0);
+  // 同一页面切到 zh-TW（95%）：部分翻译的 badge、进度条与提示仍然显示。
+  await chooseLanguage(page, "zh-TW");
+  await expect(page.locator(".current-card .ym-progress")).toHaveCount(1);
+  await expect(page.locator(".current-card .ym-badge")).toHaveCount(1);
+  await expect(page.getByText(/^已翻譯 \d+%$/)).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveText(
+    "該語言僅完成部分翻譯，缺失文案回退英文。",
+  );
 
   // 切回 compiled 100% 语言后 badge/进度条再次隐藏。
   await chooseLanguage(page, "en");
