@@ -248,6 +248,3 @@ export const targetLanguageName = (code: string, locale: string): string => {
   }
   return raw;
 };
-
-export const languageName = (code: string, list: Language[]): string =>
-  list.find((l) => l.code === code)?.name ?? code;

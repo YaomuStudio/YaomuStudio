@@ -233,7 +233,8 @@ function metaFor(asset: Asset): DownloadMeta {
         prefix: "_",
       };
     case "source_subtitle":
-      // 导入 SRT 没有语言与 run_id：保留原文件名，不声称是译文或某个语种。
+      // 未分类的导入 SRT（无语言、无 Run）保留原文件名，避免把用户文件猜成某个语种；
+      // 导入建轨后 Core 会补写语言与原文/译文角色，走上面的标准命名。
       if (!lang && !asset.runId) {
         const label = `${t("workbench.card.dl.importedSub")} · ${asset.name}`;
         return {
