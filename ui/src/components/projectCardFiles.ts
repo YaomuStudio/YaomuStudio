@@ -249,7 +249,7 @@ function metaFor(asset: Asset): DownloadMeta {
       };
     case "source_subtitle":
       // 未分类的导入 SRT（无语言、无 Run）保留原文件名，避免把用户文件猜成某个语种；
-      // 导入建轨后 Core 会补写语言与原文/译文角色，走上面的标准命名。
+      // 导入建轨后 Core 会补写语言与原文/译文角色，走下面的标准命名。
       if (!lang && !asset.runId) {
         const label = `${t("workbench.card.dl.importedSub")} · ${asset.name}`;
         return {
@@ -259,12 +259,13 @@ function metaFor(asset: Asset): DownloadMeta {
           prefix: "_",
         };
       }
-      {
-        const label = lang
-          ? t("workbench.card.dl.langOriginalSubtitle", { language: lang })
-          : t("workbench.card.dl.originalSub");
-        return { label, stem: label, previewLabel: label, prefix: "_" };
-      }
+      // 原文字幕就是从源视频/音频提取的字幕，不带语言前缀。
+      return {
+        label: t("workbench.card.dl.originalSub"),
+        stem: t("workbench.card.dl.originalSub"),
+        previewLabel: t("workbench.card.dl.originalSub"),
+        prefix: "_",
+      };
     case "translated_subtitle": {
       const label = lang
         ? t("workbench.card.dl.langSubtitle", { language: lang })

@@ -511,9 +511,10 @@ async function downloadTrack(track: SubtitleTrack): Promise<void> {
     "",
   );
   const artifactLang = artifactLanguageName(track.language, getLocale());
+  // 原文字幕不带语言；译文字幕带上目标语种（中文/英文…）避免歧义。
   const label =
     track.type === "transcription"
-      ? t("workbench.card.dl.langOriginalSubtitle", { language: artifactLang })
+      ? t("workbench.card.dl.originalSub")
       : t("workbench.card.dl.langSubtitle", { language: artifactLang });
   const base = fileSafe(`${projectName}_${label}`);
   const filename = `${base || "subtitles"}.srt`;
