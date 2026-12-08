@@ -703,7 +703,7 @@ test("disables candidate generation for a failed run without reporting an API er
   ).toBeDisabled();
   await expect(
     inline.getByText(
-      "This run did not finish successfully, so candidates cannot be generated. Start a new run first.",
+      "This run has no dubbing-clone step or did not finish successfully, so candidates cannot be generated. Use a successful run that includes dubbing clone.",
     ),
   ).toBeVisible();
   await expect(inline.getByText("Candidate generation failed")).toHaveCount(0);

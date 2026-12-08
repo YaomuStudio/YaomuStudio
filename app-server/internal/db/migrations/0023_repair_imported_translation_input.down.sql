@@ -1,0 +1,3 @@
+-- 数据修复不可逆：Up 会把导入译稿的 input_revision_id 指向当时唯一的源
+-- transcription revision，并恢复被 OCR 移走的 source current 指针。
+-- Down 不恢复旧值（旧值就是缺陷状态，恢复只会让“无法确认原文版本”重现）。

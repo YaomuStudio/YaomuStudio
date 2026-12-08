@@ -873,7 +873,7 @@
   "pipeline.candidates.noSegmentTitle": "Pilih ayat dahulu",
   "pipeline.candidates.noSegmentDesc": "Pilih ayat di kiri untuk melihat calonnya.",
   "pipeline.candidates.error": "Penjanaan calon gagal",
-  "pipeline.candidates.terminal": "This run did not finish successfully, so candidates cannot be generated. Start a new run first.",
+  "pipeline.candidates.terminal": "This run has no dubbing-clone step or did not finish successfully, so candidates cannot be generated. Use a successful run that includes dubbing clone.",
   "pipeline.candidates.pending": "Penjanaan calon masih berjalan; hasil akan muncul apabila sedia.",
   "pipeline.candidates.audition": "Uji bakat",
   "pipeline.candidates.count.one": "{count} calon",

@@ -873,7 +873,7 @@
   "pipeline.candidates.noSegmentTitle": "בחר משפט תחילה",
   "pipeline.candidates.noSegmentDesc": "בחר משפט משמאל כדי לראות את המועמדים שלו.",
   "pipeline.candidates.error": "יצירת המועמדים נכשלה",
-  "pipeline.candidates.terminal": "This run did not finish successfully, so candidates cannot be generated. Start a new run first.",
+  "pipeline.candidates.terminal": "This run has no dubbing-clone step or did not finish successfully, so candidates cannot be generated. Use a successful run that includes dubbing clone.",
   "pipeline.candidates.pending": "יצירת המועמדים עדיין רצה; התוצאות יופיעו כשיהיו מוכנות.",
   "pipeline.candidates.audition": "אודישן",
   "pipeline.candidates.count.one": "מועמד {count}",

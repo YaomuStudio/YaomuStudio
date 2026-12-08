@@ -873,7 +873,7 @@
   "pipeline.candidates.noSegmentTitle": "先に文を選択してください",
   "pipeline.candidates.noSegmentDesc": "左側で文を選ぶと候補が表示されます。",
   "pipeline.candidates.error": "候補の生成に失敗しました",
-  "pipeline.candidates.terminal": "This run did not finish successfully, so candidates cannot be generated. Start a new run first.",
+  "pipeline.candidates.terminal": "This run has no dubbing-clone step or did not finish successfully, so candidates cannot be generated. Use a successful run that includes dubbing clone.",
   "pipeline.candidates.pending": "候補の生成が進行中です。完了すると表示されます。",
   "pipeline.candidates.audition": "試聴",
   "pipeline.candidates.count.one": "{count} 件の候補",

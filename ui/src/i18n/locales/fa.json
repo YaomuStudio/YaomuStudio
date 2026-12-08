@@ -873,7 +873,7 @@
   "pipeline.candidates.noSegmentTitle": "ابتدا جمله‌ای انتخاب کنید",
   "pipeline.candidates.noSegmentDesc": "برای دیدن نامزدهایش، جمله‌ای را در چپ انتخاب کنید.",
   "pipeline.candidates.error": "تولید نامزد ناموفق بود",
-  "pipeline.candidates.terminal": "This run did not finish successfully, so candidates cannot be generated. Start a new run first.",
+  "pipeline.candidates.terminal": "This run has no dubbing-clone step or did not finish successfully, so candidates cannot be generated. Use a successful run that includes dubbing clone.",
   "pipeline.candidates.pending": "تولید نامزد هنوز در جریان است؛ نتایج با آماده شدن نمایش داده می‌شوند.",
   "pipeline.candidates.audition": "شنیداری",
   "pipeline.candidates.count.one": "{count} نامزد",

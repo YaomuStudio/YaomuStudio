@@ -873,7 +873,7 @@
   "pipeline.candidates.noSegmentTitle": "먼저 문장을 선택하세요",
   "pipeline.candidates.noSegmentDesc": "왼쪽에서 문장을 고르면 후보가 표시됩니다.",
   "pipeline.candidates.error": "후보 생성 실패",
-  "pipeline.candidates.terminal": "This run did not finish successfully, so candidates cannot be generated. Start a new run first.",
+  "pipeline.candidates.terminal": "This run has no dubbing-clone step or did not finish successfully, so candidates cannot be generated. Use a successful run that includes dubbing clone.",
   "pipeline.candidates.pending": "후보 생성이 진행 중입니다. 준비되면 표시됩니다.",
   "pipeline.candidates.audition": "시청",
   "pipeline.candidates.count.one": "후보 {count}개",

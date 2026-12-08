@@ -873,7 +873,7 @@
   "pipeline.candidates.noSegmentTitle": "Vælg først en sætning",
   "pipeline.candidates.noSegmentDesc": "Vælg en sætning til venstre for at se dens kandidater.",
   "pipeline.candidates.error": "Generering af kandidater mislykkedes",
-  "pipeline.candidates.terminal": "This run did not finish successfully, so candidates cannot be generated. Start a new run first.",
+  "pipeline.candidates.terminal": "This run has no dubbing-clone step or did not finish successfully, so candidates cannot be generated. Use a successful run that includes dubbing clone.",
   "pipeline.candidates.pending": "Generering af kandidater kører stadig; resultaterne vises, når de er klar.",
   "pipeline.candidates.audition": "Prøveafspilning",
   "pipeline.candidates.count.one": "{count} kandidat",
