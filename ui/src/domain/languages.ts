@@ -230,6 +230,84 @@ function resolveTargetLanguage(code: string): TargetLanguage | undefined {
 }
 
 /**
+ * 产物文件名里的语种名：中文界面用「中文 / 英文 / 法文…」而不是语言选择器里的
+ * 「简体中文 / 英语」，避免把泛化的 zh 写成“简体中文”造成歧义。
+ * 其他界面语言仍沿用本地化语言名。
+ */
+const ARTIFACT_LANGUAGE_NAMES_ZH: Record<string, string> = {
+  "zh-CN": "中文",
+  "zh-tw": "繁体中文",
+  en: "英文",
+  ja: "日文",
+  ko: "韩文",
+  fr: "法文",
+  de: "德文",
+  es: "西班牙文",
+  "es-mx": "墨西哥西班牙文",
+  "pt-br": "葡萄牙文",
+  it: "意大利文",
+  ru: "俄文",
+  ar: "阿拉伯文",
+  hi: "印地文",
+  th: "泰文",
+  vi: "越南文",
+  id: "印尼文",
+  tr: "土耳其文",
+  uk: "乌克兰文",
+  pl: "波兰文",
+  nl: "荷兰文",
+  sv: "瑞典文",
+  da: "丹麦文",
+  fi: "芬兰文",
+  no: "挪威文",
+  cs: "捷克文",
+  he: "希伯来文",
+  fa: "波斯文",
+  ms: "马来文",
+  el: "希腊文",
+  hu: "匈牙利文",
+  sw: "斯瓦希里文",
+  kk: "哈萨克文",
+  uz: "乌兹别克文",
+  "chinese-粤语": "粤语",
+};
+
+const ARTIFACT_LANGUAGE_NAMES_ZH_TW: Record<string, string> = {
+  ...ARTIFACT_LANGUAGE_NAMES_ZH,
+  "zh-CN": "中文",
+  "zh-tw": "繁體中文",
+  ko: "韓文",
+  it: "義大利文",
+  uk: "烏克蘭文",
+  pl: "波蘭文",
+  nl: "荷蘭文",
+  sv: "瑞典文",
+  da: "丹麥文",
+  fi: "芬蘭文",
+  no: "挪威文",
+  cs: "捷克文",
+  he: "希伯來文",
+  ms: "馬來文",
+  el: "希臘文",
+  hu: "匈牙利文",
+  sw: "斯瓦希里文",
+  kk: "哈薩克文",
+  uz: "烏茲別克文",
+};
+
+export const artifactLanguageName = (code: string, locale: string): string => {
+  const lower = (locale || "").toLowerCase();
+  const matched = resolveTargetLanguage(code);
+  if (matched && lower.startsWith("zh")) {
+    const table = lower.startsWith("zh-tw") || lower.startsWith("zh-hant")
+      ? ARTIFACT_LANGUAGE_NAMES_ZH_TW
+      : ARTIFACT_LANGUAGE_NAMES_ZH;
+    return table[matched.code] ?? targetLanguageLabel(matched, locale);
+  }
+  return targetLanguageName(code, locale);
+};
+
+/**
  * code → 显示名（目标语言口径）。
  * 先按目标语言表（含 zh→zh-CN 等别名）解析，保证中文界面显示中文全称而不是裸码；
  * 未识别的 code 用 Intl.DisplayNames 按界面语言生成全称，最后才退回原 code。
