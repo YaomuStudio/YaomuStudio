@@ -182,9 +182,24 @@ function subtitleAuxMeta(asset: Asset): DownloadMeta {
   };
 }
 
+/**
+ * 导入字幕的角色以用户文件名里的「原文字幕 / 译文字幕」为准：
+ * 历史导入可能把中文原稿放进译文轨（例如测试项目 source=en,target=zh），
+ * 仅凭轨道会把「test_原文字幕.srt」标成译文字幕，和用户的文件语义冲突。
+ * 生成产物（有 run_id）仍以下游轨道角色为准，不做文件名推断。
+ */
+function effectiveSubtitleRole(asset: Asset, role: AssetRole): AssetRole {
+  if (asset.runId || asset.type !== "subtitle") return role;
+  if (role !== "source_subtitle" && role !== "translated_subtitle") return role;
+  if (/原文字幕|原文字母|原文/.test(asset.name)) return "source_subtitle";
+  if (/译文字幕|译文/.test(asset.name)) return "translated_subtitle";
+  return role;
+}
+
 function metaFor(asset: Asset): DownloadMeta {
-  const role = asset.role;
-  if (!isKnownRole(role)) return unknownMeta(asset);
+  const storedRole = asset.role;
+  if (!isKnownRole(storedRole)) return unknownMeta(asset);
+  const role = effectiveSubtitleRole(asset, storedRole);
   if (
     (role === "source_subtitle" || role === "translated_subtitle") &&
     asset.type !== "subtitle"
