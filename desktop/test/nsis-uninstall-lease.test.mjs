@@ -74,7 +74,7 @@ test("page has two independent default-off choices and model state", () => {
   assert.match(page, /\$yaomuPersonalRequested == "1"/);
   assert.match(page, /\$yaomuModelsRequested == "1"/);
   assert.match(page, /models_size_display/);
-  assert.match(page, /暂时无法确认可删除的模型，本次保留。/);
+  assert.match(page, /暂时无法确认哪些模型可以安全删除/);
   assert.match(page, /\$\{NSD_OnClick\} \$yaomuPersonalCheckbox un\.yaomuPersonalClick/);
   assert.match(page, /\$\{NSD_OnClick\} \$yaomuModelsCheckbox un\.yaomuModelsClick/);
   assert.match(installer, /Function un\.yaomuPersonalClick/);

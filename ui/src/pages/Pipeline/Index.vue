@@ -476,14 +476,31 @@ const steps = computed(() => [
   { key: "export", label: t("pipeline.step.export") },
 ]);
 
-const primaryLabel = computed(() =>
-  currentRun.value ? t("mcs.title") : t("pipeline.primary.produce"),
+/** 人工校正只在项目完成后开放；运行中仍留在本页看进度。 */
+const correctionAvailable = computed(() => {
+  const run = currentRun.value;
+  if (!run) return false;
+  if (run.status !== "WAITING_REVIEW" && run.status !== "SUCCEEDED") return false;
+  return Boolean(translationTrack.value);
+});
+
+const primaryLabel = computed(() => {
+  if (!currentRun.value) return t("pipeline.primary.produce");
+  return correctionAvailable.value ? t("mcs.title") : t("pipeline.node.review");
+});
+
+const primaryIcon = computed(() =>
+  correctionAvailable.value ? "subtitles" : currentRun.value ? "film" : "play",
 );
 
-const primaryIcon = computed(() => (currentRun.value ? "subtitles" : "play"));
-
 const primaryDisabled = computed(
-  () => loading.value || busy.value || importing.value || exporting.value || !project.value,
+  () =>
+    loading.value ||
+    busy.value ||
+    importing.value ||
+    exporting.value ||
+    !project.value ||
+    (Boolean(currentRun.value) && !correctionAvailable.value),
 );
 
 const resultTabs = computed<SelectOption[]>(() => [
@@ -1833,6 +1850,7 @@ function onPrimary(): void {
     return;
   }
   if (currentRun.value) {
+    if (!correctionAvailable.value) return;
     void router.push(`/manual-correction/${projectId.value}`);
     return;
   }

@@ -1,9 +1,5 @@
 import { expect, test } from "@playwright/test";
 
-// 视觉基线按渲染平台命名；仓库当前只维护 darwin（本地 macOS）基线。
-// Linux CI 没有对应基线，跳过而不是拿 macOS 基线做跨平台像素比较。
-test.skip(process.platform !== "darwin", "visual baselines are maintained for darwin only");
-
 const PAGES = [
   { name: "workbench", url: "/#/" },
   { name: "settings-general", url: "/#/settings/general" },
