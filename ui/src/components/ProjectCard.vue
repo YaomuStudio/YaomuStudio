@@ -518,7 +518,7 @@ const previewItems = computed(() =>
     simpleType: "",
     allowedGroups: ["video", "audio", "subtitle"] as DownloadGroup[],
     extractModeByRunId: extractModeByRunId.value,
-  }),
+  }).filter((item) => item.asset.role !== "dub_audio"),
 );
 const previewTabs = computed(() =>
   previewItems.value.filter((item) => canPreview(item.asset)),

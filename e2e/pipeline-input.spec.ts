@@ -23,6 +23,20 @@ interface RunInputProbe {
   adjustDuration?: boolean;
 }
 
+test("running pipeline keeps manual correction unavailable until completion", async ({ page }) => {
+  await page.addInitScript(() => {
+    const scope = window as unknown as { __yaomuMock?: Record<string, unknown> };
+    const control = (scope.__yaomuMock ??= {});
+    control.runStatusOverride = "RUNNING";
+  });
+  await page.goto("/#/projects/proj-demo/pipeline");
+
+  const running = page.getByRole("button", { name: "In production" });
+  await expect(running).toBeVisible();
+  await expect(running).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Manual correction" })).toHaveCount(0);
+});
+
 test("submits the selected source asset as input_revision_ids", async ({ page }) => {
   const projectId = await createProject(page, "E2E source project");
   await openPipelineForProject(page, projectId);
@@ -91,7 +105,7 @@ test("selects target languages from the grouped language picker", async ({ page 
   expect(input?.targetLanguages).toEqual(["en", "ja"]);
 });
 
-test("keeps duration adjustment default-off and submits the timestamp choice", async ({ page }) => {
+test("keeps duration adjustment disabled and submits the timestamp choice", async ({ page }) => {
   const projectId = await createProject(page, "E2E options project");
   await openPipelineForProject(page, projectId);
   await importSampleMedia(page);
@@ -101,7 +115,7 @@ test("keeps duration adjustment default-off and submits the timestamp choice", a
   const adjust = page.getByRole("checkbox", { name: "Dynamically adjust video duration" });
   const validate = page.getByRole("checkbox", { name: "Validate subtitle timestamps" });
   await expect(adjust).not.toBeChecked();
-  await expect(adjust).toBeEnabled();
+  await expect(adjust).toBeDisabled();
   await expect(validate).not.toBeChecked();
 
   await toggleSwitch(page, "Validate subtitle timestamps");
@@ -142,7 +156,7 @@ test("shows frozen historical run options without replacing form defaults", asyn
   ).not.toBeChecked();
   const adjust = page.getByRole("checkbox", { name: "Dynamically adjust video duration" });
   await expect(adjust).not.toBeChecked();
-  await expect(adjust).toBeEnabled();
+  await expect(adjust).toBeDisabled();
 });
 
 

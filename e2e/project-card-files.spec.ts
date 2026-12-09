@@ -54,6 +54,49 @@ test.beforeEach(async ({ page }) => {
   await seedMockControl(page);
 });
 
+test("project preview hides per-sentence dubbing slices", async ({ page }) => {
+  await page.addInitScript(() => {
+    const scope = window as Window & { __yaomuMock?: Record<string, unknown> };
+    const control = (scope.__yaomuMock ??= {});
+    control.runStatusOverride = "SUCCEEDED";
+  });
+  await seedAssetFixtures(page, {
+    "proj-demo": [
+      asset({
+        projectId: "proj-demo",
+        id: "asset-final-video",
+        name: "final.mp4",
+        type: "video",
+        role: "final_video",
+      }),
+      asset({
+        projectId: "proj-demo",
+        id: "asset-dub-slice-1",
+        name: "sentence-1.wav",
+        type: "audio",
+        role: "dub_audio",
+        language: "en",
+      }),
+      asset({
+        projectId: "proj-demo",
+        id: "asset-dub-slice-2",
+        name: "sentence-2.wav",
+        type: "audio",
+        role: "dub_audio",
+        language: "en",
+      }),
+    ],
+  });
+
+  await page.goto("/#/projects");
+  await card(page, "星际译制 · 试播集").getByRole("button", { name: "Preview video" }).click();
+
+  const tabs = page.locator(".product-preview__tab");
+  await expect(tabs).toHaveCount(1);
+  await expect(tabs.filter({ hasText: "dubbing slice" })).toHaveCount(0);
+  await expect(tabs.filter({ hasText: "final" })).toBeVisible();
+});
+
 test("imported WAV and MP4 keep their real type in the card download list", async ({ page }) => {
   const projectId = await createProject(page, "E2E card import");
   await openPipelineForProject(page, projectId);

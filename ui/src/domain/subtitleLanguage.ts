@@ -2,14 +2,66 @@
  * 字幕语种识别只看文件内容，不看文件名/标题。
  *
  * 识别基于整份字幕的字符脚本统计：中文/日文/韩文/泰文/阿拉伯文等脚本
- * 各自计数后取占比最高者；纯拉丁内容无法仅凭字符集区分语种，按英文兜底。
- * 文件名里的 `cs`、`泰语` 等字样不参与判断，避免“wsy泰语cs_原文字幕.srt”
- * 这类素材名把中文字幕误判成泰语或捷克语。
+ * 各自计数后取占比最高者；拉丁脚本再用常见功能词做一次轻量语言判定。
+ * 无法区分时保留英文兜底，文件名里的 `cs`、`泰语` 等字样不参与判断，
+ * 避免“wsy泰语cs_原文字幕.srt”这类素材名把中文字幕误判成泰语或捷克语。
  */
 
 interface ScriptSignal {
   code?: string;
   hasLatin: boolean;
+}
+
+/** 拉丁语种功能词；用于区分西/法/德/葡等纯拉丁字幕，不追求完整语言识别。 */
+const LATIN_STOPWORDS: Record<string, readonly string[]> = {
+  en: ["the", "and", "to", "of", "a", "in", "is", "you", "that", "it", "for", "on", "with", "as", "this", "be", "are", "i", "your", "we", "they", "not", "have", "was", "from"],
+  es: ["el", "la", "los", "las", "un", "una", "de", "del", "y", "que", "en", "por", "para", "con", "se", "su", "al", "lo", "como", "mas", "pero", "me", "te", "nos", "les", "mi", "mis", "tu", "tus", "es", "son", "fue", "era", "esta", "este", "estos", "estas", "quiero", "quieres", "tienes", "digo"],
+  fr: ["le", "la", "les", "un", "une", "des", "de", "du", "et", "que", "qui", "en", "pour", "avec", "se", "sur", "pas", "je", "tu", "il", "elle", "nous", "vous", "ils", "elles", "ce", "cette", "est", "sont", "mais", "dans", "au", "aux", "plus"],
+  de: ["der", "die", "das", "den", "dem", "des", "ein", "eine", "einen", "und", "zu", "von", "mit", "sich", "auf", "nicht", "ist", "sind", "ich", "du", "er", "sie", "es", "wir", "ihr", "aber", "auch", "wie", "was", "fur", "uber"],
+  it: ["il", "lo", "la", "i", "gli", "le", "un", "una", "di", "del", "e", "che", "in", "per", "con", "si", "su", "non", "sono", "io", "tu", "lui", "lei", "noi", "voi", "come", "ma", "piu", "questo", "questa"],
+  pt: ["o", "a", "os", "as", "um", "uma", "de", "do", "da", "e", "que", "em", "para", "com", "se", "nao", "voce", "eu", "ele", "ela", "nos", "como", "mas", "mais", "este", "esta", "sou", "esta", "foi"],
+  nl: ["de", "het", "een", "en", "van", "in", "is", "dat", "op", "te", "voor", "met", "niet", "ik", "je", "hij", "zij", "wij", "jullie", "maar", "ook", "als", "wat", "dit", "deze"],
+  pl: ["i", "w", "z", "na", "do", "to", "jest", "sie", "nie", "ze", "co", "jak", "dla", "od", "po", "przez", "ale", "tak", "ten", "ta", "te", "moj", "twoj"],
+  cs: ["a", "v", "se", "na", "je", "to", "ze", "do", "pro", "s", "z", "o", "jak", "co", "ale", "tak", "ten", "ta", "te", "jsem", "jsi", "jsou"],
+  da: ["og", "i", "at", "det", "en", "et", "er", "som", "til", "af", "pa", "med", "for", "ikke", "jeg", "du", "han", "hun", "vi", "de", "men", "ogsa"],
+  no: ["og", "i", "at", "det", "en", "et", "er", "som", "til", "av", "pa", "med", "for", "ikke", "jeg", "du", "han", "hun", "vi", "de", "men", "ogsa"],
+  sv: ["och", "i", "att", "det", "en", "ett", "ar", "som", "till", "av", "pa", "med", "for", "inte", "jag", "du", "han", "hon", "vi", "de", "men", "ocksa"],
+  fi: ["ja", "on", "ei", "se", "etta", "oli", "ovat", "minä", "sina", "han", "me", "te", "he", "mutta", "kun", "niin", "kuin", "myos"],
+  tr: ["ve", "bir", "bu", "da", "de", "icin", "ile", "ama", "ne", "ben", "sen", "o", "biz", "siz", "onlar", "var", "yok", "gibi", "daha"],
+  vi: ["va", "la", "cua", "trong", "co", "khong", "duoc", "cho", "voi", "mot", "nhung", "toi", "ban", "anh", "chi", "chung", "nhu", "nay", "do"],
+};
+
+const LATIN_STOPWORD_INDEX = Object.fromEntries(
+  Object.entries(LATIN_STOPWORDS).map(([code, words]) => [code, new Set(words)]),
+) as Record<string, Set<string>>;
+
+function detectLatinLanguage(text: string): string | undefined {
+  const words = text
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .match(/[a-z]+/g);
+  if (!words || words.length === 0) return undefined;
+  const scores = new Map<string, number>();
+  for (const word of words) {
+    for (const [code, stopwords] of Object.entries(LATIN_STOPWORD_INDEX)) {
+      if (stopwords.has(word)) scores.set(code, (scores.get(code) ?? 0) + 1);
+    }
+  }
+  let best = "";
+  let bestScore = 0;
+  let secondScore = 0;
+  for (const [code, score] of scores) {
+    if (score > bestScore) {
+      secondScore = bestScore;
+      best = code;
+      bestScore = score;
+    } else if (score > secondScore) {
+      secondScore = score;
+    }
+  }
+  // 短字幕里单个功能词可能同时命中多个语种；并列时交给英文兜底。
+  return bestScore > secondScore ? best : undefined;
 }
 
 const SCRIPTS = {
@@ -45,7 +97,7 @@ function detectScriptLanguage(text: string): ScriptSignal {
     if (!winner || counts[key] > counts[winner]) winner = key;
   }
   if (winner && winner !== "latin") return { code: SCRIPTS[winner].code, hasLatin: false };
-  return { hasLatin: counts.latin > 0 };
+  return { code: detectLatinLanguage(text), hasLatin: counts.latin > 0 };
 }
 
 /** 去掉时间轴与标签，避免把 `-->` 等符号计入判断；不截断内容。 */
