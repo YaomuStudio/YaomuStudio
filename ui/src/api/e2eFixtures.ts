@@ -120,8 +120,6 @@ interface MockControl {
   environmentFailure?: boolean;
   /** 仅供 e2e 模拟预载 job 失败，返回该具体接口错误。 */
   modelPreloadError?: string;
-  /** 仅供 e2e 拉长预载请求，断言请求期间的按钮状态。 */
-  modelPreloadDelayMs?: number;
   /** 仅供 e2e 直接覆盖模型网关视图（如「已下载但残留失败 job」）。 */
   modelGatewayOverride?: ModelGatewayView;
   /** 仅供 e2e 断言 SRT 导入轨入参。 */
@@ -165,10 +163,6 @@ interface MockControl {
   remixOnApprove?: boolean;
   /** 仅供 e2e 用显式 fixture 替换审核列表（含 currentBindings 原样返回，不重新投影）。 */
   reviewFixtures?: ReviewGate[];
-  /** 仅供 e2e 覆盖项目 Run 列表（验证人工校正按节点能力开页签）。 */
-  runFixtures?: Record<ID, WorkflowRun[]>;
-  /** 仅供 e2e 覆盖项目字幕轨（配合 runFixtures 构造提取/擦除/克隆项目）。 */
-  trackFixtures?: Record<ID, SubtitleTrack[]>;
   /** 仅供 e2e 覆盖 Run 目标语种（多语种交付审核选择）。 */
   reviewRunLanguages?: string[];
   /** 仅供 e2e 覆盖 Run 终态/暂停（验证批准入口与导出例外）。 */
@@ -1867,10 +1861,6 @@ export const fixtureApi: YaoMuApi = {
     return clone(modelGatewayState);
   },
   async preloadModelSlot(slot) {
-    const delay = mockControl()?.modelPreloadDelayMs;
-    if (typeof delay === "number" && delay > 0) {
-      await new Promise((resolve) => setTimeout(resolve, delay));
-    }
     const item = modelGatewayState.slots.find((entry) => entry.slot === slot);
     if (!item) throw invalidRequest();
     const failure = mockControl()?.modelPreloadError;
@@ -1933,10 +1923,6 @@ export const fixtureApi: YaoMuApi = {
         for (const revision of track.revisions) revision.inputRevisionId = undefined;
       }
     }
-    const runFixture = control?.runFixtures?.[projectId];
-    if (runFixture) project.runs = structuredClone(runFixture);
-    const trackFixture = control?.trackFixtures?.[projectId];
-    if (trackFixture) project.tracks = structuredClone(trackFixture);
     if (control?.reviewRunLanguages) {
       for (const run of project.runs) run.languages = [...control.reviewRunLanguages];
     }
@@ -2013,7 +1999,7 @@ export const fixtureApi: YaoMuApi = {
     if (!project || project.runs.length === 0) throw notFound();
     const latest = project.runs.reduce((a, b) => (a.createdAt >= b.createdAt ? a : b));
     const status = mockControl()?.runStatusOverride ?? latest.status;
-    if (status !== "FAILED" && status !== "PARTIAL") {
+    if (status !== "FAILED") {
       throw new ApiError({
         code: "REVISION_CONFLICT",
         messageKey: "api.revisionConflict",
@@ -2947,10 +2933,6 @@ export const fixtureApi: YaoMuApi = {
         .map((gate) => ({ ...gate }));
     }
     return structuredClone(rev);
-  },
-
-  async executeEraseBlocks() {
-    return { taskIds: [], tasks: [] };
   },
 
   async generateCandidates(input): Promise<SegmentCandidateJob> {

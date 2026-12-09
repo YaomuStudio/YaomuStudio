@@ -6,7 +6,6 @@ import { useRouter } from "vue-router";
 import { t, formatBytes } from "@/i18n";
 import { api, ApiError } from "@/api";
 import { TARGET_LANGUAGES } from "@/domain/languages";
-import type { SubtitleStyle } from "@/domain/types";
 import type { EraseMode } from "./types";
 import WorkbenchPage from "@/components/layout/WorkbenchPage.vue";
 import CreationNotice from "@/components/tools/CreationNotice.vue";
@@ -37,18 +36,6 @@ const eraseMode = ref<EraseMode>("dialog_only");
 const validateTimestamps = ref(false);
 const adjustDuration = ref(false);
 const bilingual = ref(false);
-const subtitleStyle = ref<SubtitleStyle>({
-  x: 0.5,
-  y: 0.85,
-  font: "Arial",
-  fontSize: 48,
-  lineSpacing: 0.2,
-  bold: false,
-  align: "center",
-  outline: { color: "#000000", width: 2 },
-  shadow: { color: "#000000", blur: 0, x: 0, y: 0 },
-  background: "",
-});
 const videoFile = ref<SelectedVideo | null>(null);
 const previewUrl = ref("");
 const error = ref("");
@@ -100,8 +87,7 @@ function clearTargets(): void {
 }
 
 function setEraseMode(value: string): void {
-  // 艺术字擦除暂不开放。
-  if (value === "dialog_only") eraseMode.value = value;
+  if (value === "dialog_only" || value === "dialog_and_art") eraseMode.value = value;
 }
 
 async function pickFile(): Promise<void> {
@@ -195,15 +181,6 @@ async function create(): Promise<void> {
       paths: [videoFile.value.path],
       copyMode: true,
     });
-    // 新建设置里的字幕样式交给项目流水线首启 Run 使用；query 不适合放大对象。
-    try {
-      sessionStorage.setItem(
-        `yaomu.pipeline.style.${project.id}`,
-        JSON.stringify(subtitleStyle.value),
-      );
-    } catch {
-      // sessionStorage 不可用时回退到项目流水线默认样式。
-    }
     await router.push({
       path: `/projects/${project.id}/pipeline`,
       query: {
@@ -299,7 +276,6 @@ async function create(): Promise<void> {
             :validate-timestamps="validateTimestamps"
             :adjust-duration="adjustDuration"
             :bilingual="bilingual"
-            :subtitle-style="subtitleStyle"
             :show-reuse="false"
             @update:project-name="onName"
             @toggle-target="toggleTarget"
@@ -309,7 +285,6 @@ async function create(): Promise<void> {
             @update:validate-timestamps="validateTimestamps = $event"
             @update:adjust-duration="adjustDuration = $event"
             @update:bilingual="bilingual = $event"
-            @update:subtitle-style="subtitleStyle = $event"
           />
           </div>
         </YmPanel>
@@ -376,15 +351,10 @@ async function create(): Promise<void> {
   flex-direction: column;
   gap: 12px;
   min-height: 0;
-  overflow: hidden;
 }
 .results-stack--fill .preview {
   flex: 1;
   min-height: 0;
-}
-/* 新建全流程的右侧预览只占一屏：结果列不滚动，视频按剩余高度 contain。 */
-:deep(.wb-page__results) {
-  overflow: hidden;
 }
 .summary-head {
   display: flex;
@@ -425,8 +395,7 @@ async function create(): Promise<void> {
   display: block;
   width: 100%;
   height: 100%;
-  max-height: 100%;
-  min-height: 0;
+  min-height: 260px;
   object-fit: contain;
   background: var(--color-media);
 }
@@ -437,7 +406,7 @@ async function create(): Promise<void> {
   align-items: center;
   justify-content: center;
   gap: 10px;
-  min-height: 0;
+  min-height: 240px;
   padding: 28px 20px;
   text-align: center;
   color: var(--color-text-muted);

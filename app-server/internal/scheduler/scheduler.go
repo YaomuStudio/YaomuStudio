@@ -74,26 +74,22 @@ type Options struct {
 	Now     func() time.Time
 	// TickInterval 是暂停收敛与恢复扫描的兜底间隔。
 	TickInterval time.Duration
-	// ModelResolver 返回槽位当前选中的网关模型；Runner 路径用它把擦除
-	// 模型的 ?model= 选择器投影给 flashserver。为空时 Runner 用规则默认值。
-	ModelResolver func(slot string) string
 }
 
 // Scheduler 是内存唤醒 + 数据库事实的调度器。
 type Scheduler struct {
-	store         *store.Store
-	bus           *events.Bus
-	log           *logging.Logger
-	executor      Executor
-	hooks         Hooks
-	preDispatch   func(ctx context.Context, tx *store.Tx, task domain.Task) error
-	epoch         int64
-	workspace     string
-	workDir       string
-	dataDir       string
-	now           func() time.Time
-	tick          time.Duration
-	modelResolver func(slot string) string
+	store       *store.Store
+	bus         *events.Bus
+	log         *logging.Logger
+	executor    Executor
+	hooks       Hooks
+	preDispatch func(ctx context.Context, tx *store.Tx, task domain.Task) error
+	epoch       int64
+	workspace   string
+	workDir     string
+	dataDir     string
+	now         func() time.Time
+	tick        time.Duration
 
 	slots chan struct{}
 	// exportSlots 是导出任务的执行器级互斥：Runner 单执行，同一时刻只派发
@@ -129,23 +125,22 @@ func New(opts Options) *Scheduler {
 		opts.TickInterval = time.Second
 	}
 	return &Scheduler{
-		store:         opts.Store,
-		bus:           opts.Bus,
-		log:           opts.Log,
-		executor:      opts.Executor,
-		hooks:         opts.Hooks,
-		preDispatch:   opts.PreDispatch,
-		epoch:         opts.Epoch,
-		workspace:     opts.WorkspaceID,
-		workDir:       opts.WorkDir,
-		dataDir:       opts.DataDir,
-		now:           opts.Now,
-		tick:          opts.TickInterval,
-		modelResolver: opts.ModelResolver,
-		slots:         make(chan struct{}, opts.Slots),
-		exportSlots:   make(chan struct{}, 1),
-		wake:          make(chan struct{}, 1),
-		running:       make(map[domain.ID]context.CancelFunc),
+		store:       opts.Store,
+		bus:         opts.Bus,
+		log:         opts.Log,
+		executor:    opts.Executor,
+		hooks:       opts.Hooks,
+		preDispatch: opts.PreDispatch,
+		epoch:       opts.Epoch,
+		workspace:   opts.WorkspaceID,
+		workDir:     opts.WorkDir,
+		dataDir:     opts.DataDir,
+		now:         opts.Now,
+		tick:        opts.TickInterval,
+		slots:       make(chan struct{}, opts.Slots),
+		exportSlots: make(chan struct{}, 1),
+		wake:        make(chan struct{}, 1),
+		running:     make(map[domain.ID]context.CancelFunc),
 	}
 }
 
@@ -755,8 +750,6 @@ func (s *Scheduler) execute(parent context.Context, cl *claim) bool {
 			s.executionPreparationFailed(cl, err)
 			return true
 		}
-		// 本地 Linux 验证：系统 flashserver 以独立用户运行，进程写入 work 输出目录需要 other 写权限。
-		_ = os.Chmod(outputDir, 0o777)
 	}
 	adapter, runtime, model := adapterForTask(cl.task)
 	params := cl.task.Params
@@ -779,20 +772,7 @@ func (s *Scheduler) execute(parent context.Context, cl *claim) bool {
 		}
 	}
 	// separate / voice_clone mock 需要绝对路径 input；从冻结输入资产投影，不猜 FlashCLI argv。
-	// 05 走 flashserver 网关：把槽位当前选中的模型投影为 ?model= 选择器。
-	// 把槽位当前选中的模型投影给 Runner：擦除走网关 ?model=，整轨克隆走 FLASHCLI_MODEL。
-	// 覆盖值为空时 Runner 回退各自规则默认。
-	eraseModel := ""
-	cloneModel := ""
-	if s.modelResolver != nil {
-		if adapter.ID == subtitleEraseAdapterID {
-			eraseModel = s.modelResolver(string(domain.CapabilitySlotSubtitleErase))
-		}
-		if adapter.ID == voiceCloneAdapterID {
-			cloneModel = s.modelResolver(string(domain.CapabilitySlotVoiceClone))
-		}
-	}
-	params = projectFileInputParam(parent, s.store, cl.task, adapter.ID, params, eraseModel, cloneModel)
+	params = projectFileInputParam(parent, s.store, cl.task, adapter.ID, params)
 	req := execadapter.Request{
 		Workspace:   s.workspace,
 		ServerEpoch: s.epoch,
@@ -1041,12 +1021,13 @@ func projectFileInputParam(
 	task domain.Task,
 	adapterID string,
 	params map[string]any,
-	eraseModel string,
-	cloneModel string,
 ) map[string]any {
 	switch adapterID {
 	case separateAdapterID, voiceCloneAdapterID, asrAdapterID, ocrAdapterID, subtitleEraseAdapterID:
 	default:
+		return params
+	}
+	if st == nil || len(task.InputRevisionIDs) == 0 {
 		return params
 	}
 	out := params
@@ -1058,13 +1039,6 @@ func projectFileInputParam(
 			cloned[k] = v
 		}
 		out = cloned
-	}
-	// 克隆覆盖值优先于规则默认，投影给 Runner（voice-clone.py 据此选择 FLASHCLI_MODEL）。
-	if adapterID == voiceCloneAdapterID && strings.TrimSpace(cloneModel) != "" {
-		out["clone_model"] = cloneModel
-	}
-	if st == nil || len(task.InputRevisionIDs) == 0 {
-		return out
 	}
 	if raw, ok := out["input"].(string); ok && strings.TrimSpace(raw) != "" && adapterID != subtitleEraseAdapterID {
 		return out
@@ -1082,19 +1056,10 @@ func projectFileInputParam(
 			case "subtitle_positions.json":
 				out["subtitle_positions"] = asset.Path
 			default:
-				if asset.Type != domain.AssetTypeVideo {
-					continue
-				}
-				// 05 补擦：第一个视频是重擦来源（原片），第二个视频是补丁回填基底（纯净版）。
-				if raw, exists := out["input"].(string); !exists || raw == "" {
+				if _, exists := out["input"]; !exists && asset.Type == domain.AssetTypeVideo {
 					out["input"] = asset.Path
-				} else if raw, exists := out["base"].(string); !exists || raw == "" {
-					out["base"] = asset.Path
 				}
 			}
-		}
-		if eraseModel != "" {
-			out["erase_model"] = eraseModel
 		}
 		if raw, ok := out["input"].(string); ok && strings.TrimSpace(raw) != "" {
 			return out
@@ -1275,29 +1240,7 @@ func (s *Scheduler) complete(cl *claim, result execadapter.Result, prepared Prep
 			}
 		case result.Error != nil || result.TransportErr != nil:
 			target = domain.TaskStatusFailed
-			info = errorInfoFor(cl.task, result)
-			// 任务失败事件只带安全 code；这里额外把执行侧真实错误码+消息（已脱敏）
-			// 落到诊断日志，避免“全流程报错”却看不到原因（Runner stderr 默认被过滤）。
-			if s.log != nil {
-				code, msg := "", ""
-				if result.Error != nil {
-					code = result.Error.Code
-					msg = result.Error.Message
-				}
-				if msg == "" && result.TransportErr != nil {
-					msg = result.TransportErr.Error()
-				}
-				if len(msg) > 500 {
-					msg = msg[:500]
-				}
-				s.log.Warn("scheduler", "scheduler.exec_failed", map[string]any{
-					"task_id": string(cl.task.ID),
-					"kind":    string(task.Kind),
-					"node":    string(task.NodeKey),
-					"code":    code,
-					"message": msg,
-				})
-			}
+			info = errorInfoFor(result)
 		default:
 			target = domain.TaskStatusSucceeded
 			artifacts = artifactIDs
@@ -1506,7 +1449,7 @@ func nodeStatus(run domain.WorkflowRun, key domain.PipelineNodeKey) domain.NodeS
 	return domain.NodeStatusPending
 }
 
-func errorInfoFor(task domain.Task, result execadapter.Result) *domain.ErrorInfo {
+func errorInfoFor(result execadapter.Result) *domain.ErrorInfo {
 	if result.TransportErr != nil {
 		return &domain.ErrorInfo{
 			Code:       domain.ErrorCodeWorkerExited,
@@ -1532,12 +1475,6 @@ func errorInfoFor(task domain.Task, result execadapter.Result) *domain.ErrorInfo
 		actions = appendActionUnique(actions, "open_model_setup")
 	case "CAPABILITY_INVALID_PARAMS":
 		code = domain.ErrorCodeInvalidRequest
-		// 05 缺少 04 的 OCR 位置时，Runner 只能报通用参数错误；映射成可读的
-		// 具体原因，避免卡片只显示“执行进程失败”。该输入已冻结，重试无法修复。
-		if task.NodeKey == domain.NodeKeyErase &&
-			strings.Contains(strings.ToLower(result.Error.Message), "positions") {
-			messageKey = "task.erase_positions_missing"
-		}
 	case "MEDIA_TOOL_UNAVAILABLE":
 		// 固定版本媒体工具未注入/不可执行：按“需要安装/修复运行时”呈现。
 		code = domain.ErrorCodeModelNotInstalled
@@ -1577,11 +1514,9 @@ func errorInfoFor(task domain.Task, result execadapter.Result) *domain.ErrorInfo
 		code = domain.ErrorCodeResourceExhausted
 	}
 	if len(actions) == 0 {
-		// 冻结输入导致的失败无法靠原地重试修复，不能默认推荐 retry_task。
-		switch {
-		case result.Error.Code == "CLONE_TIMELINE_OUT_OF_RANGE" ||
-			result.Error.Code == "CLONE_TIMELINE_UNKNOWN_DURATION" ||
-			messageKey == "task.erase_positions_missing":
+		// 冻结输入导致的时间轴失败无法靠原地重试修复，不能默认推荐 retry_task。
+		switch result.Error.Code {
+		case "CLONE_TIMELINE_OUT_OF_RANGE", "CLONE_TIMELINE_UNKNOWN_DURATION":
 		default:
 			actions = []domain.ID{"retry_task"}
 		}

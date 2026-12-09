@@ -3,10 +3,8 @@ package service
 import (
 	"context"
 	"testing"
-	"time"
 
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/domain"
-	"github.com/YaomuStudio/YaomuStudio/app-server/internal/store"
 )
 
 func TestProjectCardsCoreFields(t *testing.T) {
@@ -52,8 +50,7 @@ func TestProjectCardsCoreFields(t *testing.T) {
 	if run.ModeType != "full_pipeline" {
 		t.Fatalf("mode_type = %q, want full_pipeline", run.ModeType)
 	}
-	if run.Params == nil || run.Params.ExtractMode != domain.ExtractModeASROCR ||
-		run.Params.OCRLanguage != domain.OCRLanguageChinese || run.Params.ASRLanguage != "zh" {
+	if run.Params == nil || run.Params.ExtractMode != domain.ExtractModeASR || run.Params.ASRLanguage != "zh" {
 		t.Fatalf("params = %+v", run.Params)
 	}
 
@@ -66,85 +63,12 @@ func TestProjectCardsCoreFields(t *testing.T) {
 	}
 }
 
-// TestProjectSummaryLatestFailure 验证项目卡片摘要带上最近失败任务的安全错误，
-// 且不包含底层异常文本。
-func TestProjectSummaryLatestFailure(t *testing.T) {
-	env := newExportTestEnv(t)
-	ctx := context.Background()
-	created, err := env.svc.CreateProject(ctx, Idem{}, CreateProjectRequest{Name: "失败摘要"})
-	if err != nil {
-		t.Fatalf("CreateProject: %v", err)
-	}
-	project := created.Body.(domain.Project)
-	run := env.seedRun(project.ID)
-
-	now := time.Now().UTC()
-	current, err := env.store.GetWorkflowRun(ctx, run.ID)
-	if err != nil {
-		t.Fatalf("GetWorkflowRun: %v", err)
-	}
-	running, err := env.store.UpdateRunStatus(ctx, current.ID, domain.RunStatusRunning, current.StateVersion, now)
-	if err != nil {
-		t.Fatalf("mark running: %v", err)
-	}
-	partial, err := env.store.UpdateRunStatus(ctx, current.ID, domain.RunStatusPartial, running.StateVersion, now)
-	if err != nil {
-		t.Fatalf("mark partial: %v", err)
-	}
-	task := domain.Task{
-		ID:        store.NewID("task"),
-		ProjectID: project.ID,
-		RunID:     partial.ID,
-		Kind:      domain.TaskKindSegment,
-		NodeKey:   domain.NodeKeyClone,
-		SegmentID: "seg-1",
-		Language:  "en",
-		Status:    domain.TaskStatusQueued,
-		CreatedAt: now,
-		UpdatedAt: now,
-	}
-	if err := env.store.CreateTask(ctx, task); err != nil {
-		t.Fatalf("CreateTask: %v", err)
-	}
-	queued, err := env.store.GetTask(ctx, task.ID)
-	if err != nil {
-		t.Fatalf("GetTask: %v", err)
-	}
-	failed, err := env.store.UpdateTaskResult(ctx, task.ID, domain.TaskStatusFailed, nil,
-		&domain.ErrorInfo{
-			Code:       domain.ErrorCodeInvalidRequest,
-			MessageKey: "task.invalid_result_artifacts",
-			Retryable:  false,
-		}, queued.StateVersion, now)
-	if err != nil {
-		t.Fatalf("UpdateTaskResult: %v", err)
-	}
-
-	summaries, err := env.svc.ListProjects(ctx)
-	if err != nil {
-		t.Fatalf("ListProjects: %v", err)
-	}
-	if len(summaries) != 1 {
-		t.Fatalf("summaries = %d, want 1", len(summaries))
-	}
-	failure := summaries[0].LatestRunFailure
-	if failure == nil {
-		t.Fatal("latest_run_failure missing")
-	}
-	if failure.TaskID != failed.ID || failure.NodeKey != string(domain.NodeKeyClone) ||
-		failure.Language != "en" || failure.Code != string(domain.ErrorCodeInvalidRequest) ||
-		failure.MessageKey != "task.invalid_result_artifacts" {
-		t.Fatalf("latest_run_failure = %+v", failure)
-	}
-}
-
 func TestAssetRoleForTask(t *testing.T) {
 	cases := []struct {
-		name      string
-		task      domain.Task
-		meta      *domain.MediaMeta
-		assetType domain.AssetType
-		role      domain.AssetRole
+		name string
+		task domain.Task
+		meta *domain.MediaMeta
+		role domain.AssetRole
 	}{
 		{name: "segment", task: domain.Task{Kind: domain.TaskKindSegment}, role: domain.AssetRoleDubAudio},
 		{
@@ -166,10 +90,8 @@ func TestAssetRoleForTask(t *testing.T) {
 			role: domain.AssetRoleFullDubAudio,
 		},
 		{name: "erase", task: domain.Task{Kind: domain.TaskKindNode, NodeKey: domain.NodeKeyErase}, role: domain.AssetRoleCleanVideo},
-		{name: "extract", task: domain.Task{Kind: domain.TaskKindNode, NodeKey: domain.NodeKeyExtract}, assetType: domain.AssetTypeSubtitle, role: domain.AssetRoleSourceSubtitle},
-		{name: "extract positions json", task: domain.Task{Kind: domain.TaskKindNode, NodeKey: domain.NodeKeyExtract}, assetType: domain.AssetTypeOther, role: ""},
-		{name: "translate", task: domain.Task{Kind: domain.TaskKindNode, NodeKey: domain.NodeKeyTranslate}, assetType: domain.AssetTypeSubtitle, role: domain.AssetRoleTranslatedSubtitle},
-		{name: "translate aux json", task: domain.Task{Kind: domain.TaskKindNode, NodeKey: domain.NodeKeyTranslate}, assetType: domain.AssetTypeOther, role: ""},
+		{name: "extract", task: domain.Task{Kind: domain.TaskKindNode, NodeKey: domain.NodeKeyExtract}, role: domain.AssetRoleSourceSubtitle},
+		{name: "translate", task: domain.Task{Kind: domain.TaskKindNode, NodeKey: domain.NodeKeyTranslate}, role: domain.AssetRoleTranslatedSubtitle},
 		{name: "mix", task: domain.Task{Kind: domain.TaskKindNode, NodeKey: domain.NodeKeyMix}, role: domain.AssetRoleFinalVideo},
 		{
 			name: "separate vocals",
@@ -186,7 +108,7 @@ func TestAssetRoleForTask(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if role := assetRoleForTask(tc.task, tc.meta, tc.assetType); role != tc.role {
+			if role := assetRoleForTask(tc.task, tc.meta); role != tc.role {
 				t.Fatalf("role = %q, want %q", role, tc.role)
 			}
 		})

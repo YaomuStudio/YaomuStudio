@@ -16,9 +16,7 @@ import (
 // runTransitions 是 Run 的合法状态迁移表。
 //
 // PAUSED 只能由 PAUSE_REQUESTED 在安全单元边界确认得到；恢复重新预检后回 QUEUED。
-// 非终止状态都可以进入终止状态（取消/失败/部分成功/成功）。终止状态默认不可
-// 再迁移；唯一例外是 FAILED / PARTIAL 的显式原地重试：只重派失败任务，
-// SUCCEEDED / CANCELED 仍不可重开。
+// 非终止状态都可以进入终止状态（取消/失败/部分成功/成功），终止状态不可再迁移。
 var runTransitions = map[RunStatus]map[RunStatus]bool{
 	RunStatusDraft: {
 		RunStatusQueued:   true,
@@ -58,10 +56,9 @@ var runTransitions = map[RunStatus]map[RunStatus]bool{
 		RunStatusFailed:         true,
 		RunStatusCanceled:       true,
 	},
-	// FAILED / PARTIAL 允许显式「原地重试」重开为 RUNNING：只重派失败任务、
-	// 保留已完成节点与已审核交付物。PARTIAL 可能已有部分交付，重开只用于补齐
-	// 失败节点，成功后仍可再次收敛为 SUCCEEDED；SUCCEEDED/CANCELED 不在此列。
-	RunStatusPartial:   {RunStatusRunning: true},
+	// 仅 FAILED 允许显式「一键重试」重开为 RUNNING：只重派失败节点、保留已完成节点。
+	// PARTIAL 可能已有通过审核的交付物，重开语义不清；SUCCEEDED/CANCELED 不在此列。
+	RunStatusPartial:   {},
 	RunStatusSucceeded: {},
 	RunStatusFailed:    {RunStatusRunning: true},
 	RunStatusCanceled:  {},

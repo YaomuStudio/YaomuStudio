@@ -15,8 +15,6 @@ const props = defineProps<{
   source: PlayerSource | null;
   playing: boolean;
   visible?: boolean;
-  /** 是否显示原生控制条；擦除页签用自定义按钮避免覆盖层挡住控制条。 */
-  showControls?: boolean;
   ariaLabel?: string;
 }>();
 
@@ -159,17 +157,6 @@ function onTimeUpdate(): void {
   clampWindow();
 }
 
-/** 用户直接点原生控制条时，把播放态回写给父级，避免 UI 与实际播放脱节。 */
-function onNativePlay(): void {
-  startTicker();
-  if (!props.playing) emit("update:playing", true);
-}
-
-function onNativePause(): void {
-  stopTicker();
-  if (props.playing) emit("update:playing", false);
-}
-
 function onEnded(): void {
   stopTicker();
   const el = mediaEl();
@@ -242,12 +229,10 @@ onBeforeUnmount(() => {
       v-if="kind === 'audio'"
       ref="audioEl"
       :src="src"
-      :controls="visible && showControls !== false"
+      :controls="visible"
       preload="metadata"
       :aria-label="ariaLabel"
       @loadedmetadata="onLoadedMetadata"
-      @play="onNativePlay"
-      @pause="onNativePause"
       @timeupdate="onTimeUpdate"
       @ended="onEnded"
       @error="onMediaError"
@@ -256,13 +241,11 @@ onBeforeUnmount(() => {
       v-else
       ref="videoEl"
       :src="src"
-      :controls="visible && showControls !== false"
+      :controls="visible"
       playsinline
       preload="metadata"
       :aria-label="ariaLabel"
       @loadedmetadata="onLoadedMetadata"
-      @play="onNativePlay"
-      @pause="onNativePause"
       @timeupdate="onTimeUpdate"
       @ended="onEnded"
       @error="onMediaError"

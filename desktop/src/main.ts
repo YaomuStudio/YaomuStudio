@@ -688,12 +688,6 @@ function createRuntimeController(dataDir: string): RuntimeController {
           voiceCloneScript,
         }),
       };
-      // Linux 本地网关兼容：系统 flashserver 常以独立用户运行，应用数据目录对其
-      // 不可访问。把临时 work 目录放到系统临时目录，网关与 Core 共同可见。
-      if (process.platform === "linux" && !runtimeEnv.YAOMU_WORK_DIR) {
-        runtimeEnv.YAOMU_WORK_DIR =
-          process.env.YAOMU_WORK_DIR ?? path.join(app.getPath("temp"), "yaomu-work");
-      }
       if (runtimeEnv.YAOMU_WSL_RUNNER_COMMAND) {
         // 只记录来源类别与能力执行器选择；不输出完整 argv/env（可能含本机路径与配置）。
         log(
@@ -842,21 +836,6 @@ function registerWindowControlsIpc(): void {
   ipcMain.handle("window:is-maximized", (event) => {
     authorization.requireSender(event);
     return mainWindow?.isMaximized() ?? false;
-  });
-}
-
-/**
- * 诊断日志 IPC：让设置页内嵌查看「桌面 + Core」日志尾部（无需 Ctrl+Shift+L），
- * 并提供打开独立实时日志窗口的入口。只读文本，携带来源分段标注。
- */
-function registerDiagnosticsIpc(): void {
-  ipcMain.handle("yaomu:diagnostics:get-log", (event) => {
-    authorization.requireSender(event);
-    return combinedDiagnosticsText();
-  });
-  ipcMain.handle("yaomu:diagnostics:open-window", (event) => {
-    authorization.requireSender(event);
-    openLogWindow();
   });
 }
 
@@ -1227,7 +1206,6 @@ void app.whenReady().then(async () => {
   // 窗口控件 IPC 必须在创建/加载窗口前注册：smoke 模式会提前进入断言分支，
   // 正常模式 renderer 也可能在 createWindow() 后立即调用 window:is-maximized。
   registerWindowControlsIpc();
-  registerDiagnosticsIpc();
   // 冒烟 no-core 刻意不拉起 Core：给出有限失败快照，而不是永久 preparing。
   if (smokeMode === "no-core") {
     controller.markFailed("startup_failed", false);

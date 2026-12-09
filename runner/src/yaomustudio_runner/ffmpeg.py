@@ -697,7 +697,7 @@ def build_video_merge_argv(
     output = _require_path(output_path, "输出路径")
     if isinstance(audio_inputs, (str, bytes)) or not isinstance(audio_inputs, Sequence):
         raise ValueError("audio_inputs 必须是 AudioMixInput 数组")
-    if len(audio_inputs) > 512:
+    if len(audio_inputs) > 32:
         raise ValueError("audio_inputs 数量超过上限")
     items: list[AudioMixInput] = []
     for item in audio_inputs:

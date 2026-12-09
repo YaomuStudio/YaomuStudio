@@ -1,9 +1,8 @@
 // 项目卡片下载/预览条目构造：把角色、语言、真实类型与建议文件名收敛到单一纯逻辑。
 // 未被 Core 或旧数据证实的信息不猜测：无 role/未知 role 只按真实类型与文件名展示。
 import { getLocale, t } from "@/i18n";
-import { artifactLanguageName } from "@/domain/languages";
-import { projectTypeKeyFromMode } from "@/domain/projects";
-import type { Asset, AssetRole, Task, WorkflowRun } from "@/domain/types";
+import { targetLanguageName } from "@/domain/languages";
+import type { Asset, AssetRole } from "@/domain/types";
 
 export type DownloadGroup = "video" | "audio" | "subtitle";
 export type CardSimpleType =
@@ -13,18 +12,6 @@ export type CardSimpleType =
   | "translate"
   | "clone"
   | "extract";
-
-/** run_id → 04 提取方式（asr / ocr / asr_ocr），用于区分原文字幕来源。 */
-export type ExtractModeByRun = Record<string, string>;
-
-/** 素材命名上下文：提取方式、任务切片、句段序号。 */
-export interface ArtifactNamingContext {
-  extractModeByRunId?: ExtractModeByRun;
-  /** asset_id → 生成该素材的任务；用于把配音切片标成“第 N 句”。 */
-  assetTaskMap?: ReadonlyMap<string, Task>;
-  /** segment_id → 所在 revision 的句段序号（1-based）。 */
-  segmentIndexMap?: ReadonlyMap<string, number>;
-}
 
 export interface ProjectDownloadItem {
   asset: Asset;
@@ -171,10 +158,6 @@ function typeLabel(type: Asset["type"]): string {
 
 /** 无可信 role 的资产：只展示真实类型 + 原文件名，不推测人声/环境/语种。 */
 function unknownMeta(asset: Asset): DownloadMeta {
-  // 04 OCR/擦除定位 JSON 即使没有 role 也不当普通文件：按内容给出明确名称。
-  if (asset.type === "other" && /_positions\.json$/i.test(asset.name)) {
-    return subtitleAuxMeta(asset);
-  }
   const label = `${typeLabel(asset.type)} · ${asset.name}`;
   return {
     label,
@@ -184,222 +167,10 @@ function unknownMeta(asset: Asset): DownloadMeta {
   };
 }
 
-/** 字幕角色但真实类型不是字幕：多为 04 OCR/擦除定位的附属 JSON，不冒充字幕。 */
-function subtitleAuxMeta(asset: Asset): DownloadMeta {
-  const isErase = /^srt_positions\.json$/i.test(asset.name);
-  const base = isErase
-    ? t("workbench.card.dl.erasePositions")
-    : t("workbench.card.dl.subtitlePositions");
-  const label = `${base} · ${asset.name}`;
-  return {
-    label,
-    stem: `${base}_${safeStemOf(asset.name)}`,
-    previewLabel: label,
-    prefix: "_",
-  };
-}
-
-/**
- * 导入字幕的角色以用户文件名里的「原文字幕 / 译文字幕」为准：
- * 历史导入可能把中文原稿放进译文轨（例如测试项目 source=en,target=zh），
- * 仅凭轨道会把「test_原文字幕.srt」标成译文字幕，和用户的文件语义冲突。
- * 生成产物（有 run_id）仍以下游轨道角色为准，不做文件名推断。
- */
-function effectiveSubtitleRole(asset: Asset, role: AssetRole): AssetRole {
-  if (asset.runId || asset.type !== "subtitle") return role;
-  if (role !== "source_subtitle" && role !== "translated_subtitle") return role;
-  if (/原文字幕|原文字母|原文/.test(asset.name)) return "source_subtitle";
-  if (/译文字幕|译文/.test(asset.name)) return "translated_subtitle";
-  return role;
-}
-
-function sourceSubtitleLabel(asset: Asset, extractModeByRunId?: ExtractModeByRun): string {
-  const mode = asset.runId ? extractModeByRunId?.[asset.runId] ?? "" : "";
-  switch (mode) {
-    case "ocr":
-      return t("workbench.card.dl.ocrSourceSubtitle");
-    case "asr":
-      return t("workbench.card.dl.asrSourceSubtitle");
-    case "asr_ocr":
-      return t("workbench.card.dl.correctedSourceSubtitle");
-    default:
-      return t("workbench.card.dl.originalSub");
-  }
-}
-
-function versionGroupKey(
-  asset: Asset,
-  extractModeByRunId?: ExtractModeByRun,
-): string | null {
-  const storedRole = asset.role;
-  if (!isKnownRole(storedRole)) {
-    if (asset.type === "other" && /_positions\.json$/i.test(asset.name)) {
-      return `positions|${asset.name}`;
-    }
-    return null;
-  }
-  const role = effectiveSubtitleRole(asset, storedRole);
-  switch (role) {
-    case "original":
-      // 原片/原始音频是不同文件，不互相覆盖；同类型多份时才按最新版本收敛。
-      return `original|${asset.type}`;
-    case "source_subtitle":
-      // 导入字幕可能是同语言的不同文件，只有 Core 生成的产物才按版本组收敛。
-      if (!asset.runId) return null;
-      return `source_subtitle|${asset.language ?? ""}|${sourceSubtitleLabel(asset, extractModeByRunId)}`;
-    case "translated_subtitle":
-      if (!asset.runId) return null;
-      return `translated_subtitle|${asset.language ?? ""}`;
-    case "clean_video":
-      return "clean_video";
-    case "translated_video":
-      return `translated_video|${asset.language ?? ""}`;
-    case "final_video":
-      return `final_video|${asset.language ?? ""}`;
-    case "voice":
-      return "voice";
-    case "ambience":
-      return "ambience";
-    case "full_dub_audio":
-      return `full_dub_audio|${asset.language ?? ""}`;
-    default:
-      return null;
-  }
-}
-
-function versionFor(
-  asset: Asset,
-  assets: readonly Asset[],
-  context: ArtifactNamingContext,
-): { version: number; total: number } {
-  const key = versionGroupKey(asset, context.extractModeByRunId);
-  if (!key) return { version: 0, total: 0 };
-  const list = assets
-    .filter((item) => versionGroupKey(item, context.extractModeByRunId) === key)
-    .sort((a, b) => {
-      const byTime = Date.parse(a.importedAt) - Date.parse(b.importedAt);
-      return byTime !== 0 ? byTime : a.id.localeCompare(b.id);
-    });
-  if (list.length <= 1) return { version: 0, total: list.length };
-  return { version: list.findIndex((item) => item.id === asset.id) + 1, total: list.length };
-}
-
-/** 同一角色/语种只保留最新产物；配音切片等无版本组的文件全部保留。 */
-function latestVersionAssets(
-  assets: readonly Asset[],
-  extractModeByRunId?: ExtractModeByRun,
-): Asset[] {
-  const latest = new Map<string, Asset>();
-  const standalone: Asset[] = [];
-  for (const asset of assets) {
-    const key = versionGroupKey(asset, extractModeByRunId);
-    if (!key) {
-      standalone.push(asset);
-      continue;
-    }
-    const current = latest.get(key);
-    if (!current || Date.parse(asset.importedAt) > Date.parse(current.importedAt)) {
-      latest.set(key, asset);
-    }
-  }
-  return [...standalone, ...latest.values()];
-}
-
-function dubAudioSliceLabel(
-  asset: Asset,
-  assets: readonly Asset[],
-  context: ArtifactNamingContext,
-): string {
-  const lang = asset.language ? artifactLanguageName(asset.language, getLocale()) : "";
-  const task = context.assetTaskMap?.get(asset.id);
-  const segmentId = task?.segmentId;
-  const segmentIndex = segmentId ? context.segmentIndexMap?.get(segmentId) : undefined;
-  if (segmentIndex) {
-    const index = String(segmentIndex).padStart(2, "0");
-    return lang
-      ? t("workbench.card.dl.langDubSlice", { language: lang, index })
-      : t("workbench.card.dl.dubSlice", { index });
-  }
-  const peers = assets
-    .filter(
-      (item) =>
-        item.role === "dub_audio" &&
-        item.language === asset.language &&
-        item.runId === asset.runId,
-    )
-    .sort((a, b) => {
-      const byTime = Date.parse(a.importedAt) - Date.parse(b.importedAt);
-      return byTime !== 0 ? byTime : a.id.localeCompare(b.id);
-    });
-  const index = String(peers.findIndex((item) => item.id === asset.id) + 1).padStart(2, "0");
-  return lang
-    ? t("workbench.card.dl.langDubSliceNoSegment", { language: lang, index })
-    : t("workbench.card.dl.dubSlice", { index });
-}
-
-function namedMetaFor(
-  asset: Asset,
-  assets: readonly Asset[],
-  context: ArtifactNamingContext,
-): DownloadMeta {
-  const base = metaFor(asset, context.extractModeByRunId);
-  const storedRole = asset.role;
-  if (!isKnownRole(storedRole)) {
-    const version = versionFor(asset, assets, context);
-    if (version.total > 1 && version.version > 0) {
-      const suffix = t("workbench.card.version", { version: version.version });
-      return {
-        ...base,
-        label: `${base.label} · ${suffix}`,
-        previewLabel: `${base.previewLabel} · ${suffix}`,
-      };
-    }
-    return base;
-  }
-  const role = effectiveSubtitleRole(asset, storedRole);
-  if (role === "dub_audio") {
-    const baseLabel = dubAudioSliceLabel(asset, assets, context);
-    const peers = assets
-      .filter(
-        (item) =>
-          item.role === "dub_audio" &&
-          dubAudioSliceLabel(item, assets, context) === baseLabel,
-      )
-      .sort((a, b) => {
-        const byTime = Date.parse(a.importedAt) - Date.parse(b.importedAt);
-        return byTime !== 0 ? byTime : a.id.localeCompare(b.id);
-      });
-    const version = peers.length > 1
-      ? t("workbench.card.version", {
-          version: peers.findIndex((item) => item.id === asset.id) + 1,
-        })
-      : "";
-    const label = version ? `${baseLabel} · ${version}` : baseLabel;
-    return { ...base, label, previewLabel: label };
-  }
-  const version = versionFor(asset, assets, context);
-  if (version.total > 1 && version.version > 0) {
-    const suffix = t("workbench.card.version", { version: version.version });
-    return {
-      ...base,
-      label: `${base.label} · ${suffix}`,
-      previewLabel: `${base.previewLabel} · ${suffix}`,
-    };
-  }
-  return base;
-}
-
-function metaFor(asset: Asset, extractModeByRunId?: ExtractModeByRun): DownloadMeta {
-  const storedRole = asset.role;
-  if (!isKnownRole(storedRole)) return unknownMeta(asset);
-  const role = effectiveSubtitleRole(asset, storedRole);
-  if (
-    (role === "source_subtitle" || role === "translated_subtitle") &&
-    asset.type !== "subtitle"
-  ) {
-    return subtitleAuxMeta(asset);
-  }
-  const lang = asset.language ? artifactLanguageName(asset.language, getLocale()) : "";
+function metaFor(asset: Asset): DownloadMeta {
+  const role = asset.role;
+  if (!isKnownRole(role)) return unknownMeta(asset);
+  const lang = asset.language ? targetLanguageName(asset.language, getLocale()) : "";
   switch (role) {
     case "original":
       if (asset.type === "video") {
@@ -441,8 +212,7 @@ function metaFor(asset: Asset, extractModeByRunId?: ExtractModeByRun): DownloadM
         prefix: "_",
       };
     case "source_subtitle":
-      // 未分类的导入 SRT（无语言、无 Run）保留原文件名，避免把用户文件猜成某个语种；
-      // 导入建轨后 Core 会补写语言与原文/译文角色，走下面的标准命名。
+      // 导入 SRT 没有语言与 run_id：保留原文件名，不声称是译文或某个语种。
       if (!lang && !asset.runId) {
         const label = `${t("workbench.card.dl.importedSub")} · ${asset.name}`;
         return {
@@ -452,9 +222,12 @@ function metaFor(asset: Asset, extractModeByRunId?: ExtractModeByRun): DownloadM
           prefix: "_",
         };
       }
-      // 原文字幕按 04 提取方式命名：画面 OCR / 音频 ASR / ASR 校正 OCR。
-      const label = sourceSubtitleLabel(asset, extractModeByRunId);
-      return { label, stem: label, previewLabel: label, prefix: "_" };
+      return {
+        label: t("workbench.card.dl.originalSub"),
+        stem: t("workbench.card.dl.originalSub"),
+        previewLabel: t("workbench.card.dl.originalSub"),
+        prefix: "_",
+      };
     case "translated_subtitle": {
       const label = lang
         ? t("workbench.card.dl.langSubtitle", { language: lang })
@@ -506,18 +279,6 @@ function metaFor(asset: Asset, extractModeByRunId?: ExtractModeByRun): DownloadM
     default:
       return unknownMeta(asset);
   }
-}
-
-/**
- * 素材详情页展示名：已知角色统一走产物命名（语种 + 内容类型），
- * 未知角色只回显原文件名，避免凭空推测业务语义。
- */
-export function artifactDisplayName(
-  asset: Asset,
-  assets: readonly Asset[] = [asset],
-  context: ArtifactNamingContext = {},
-): string {
-  return namedMetaFor(asset, assets, context).label;
 }
 
 function roleVisible(simpleType: CardSimpleType, role: AssetRole): boolean {
@@ -574,7 +335,7 @@ function uniqueFilename(leading: string, extension: string, used: Set<string>): 
   return filename;
 }
 
-export interface BuildDownloadItemsOptions extends ArtifactNamingContext {
+export interface BuildDownloadItemsOptions {
   projectName: string;
   assets: readonly Asset[];
   simpleType?: CardSimpleType;
@@ -584,10 +345,6 @@ export interface BuildDownloadItemsOptions extends ArtifactNamingContext {
    * 翻译/克隆不提供原件时由 role 可见性排除。
    */
   allowedGroups?: readonly DownloadGroup[];
-  /** run_id → 04 提取方式；用于把原文字幕标成画面/音频/校正来源。 */
-  extractModeByRunId?: ExtractModeByRun;
-  /** 每个版本组只保留最新产物；配音切片等独立文件不受影响。 */
-  latestVersionsOnly?: boolean;
 }
 
 export function buildProjectDownloadItems(
@@ -597,20 +354,27 @@ export function buildProjectDownloadItems(
     fileSafe(options.projectName) || t("workbench.card.dl.projectFallback");
   const simpleType = options.simpleType ?? "";
   const allowedGroups = options.allowedGroups ?? ALL_GROUPS;
-  const visibleAssets = options.assets
+  const fullDubLanguages = new Set(
+    options.assets
+      .filter((asset) => asset.status === "ready" && asset.role === "full_dub_audio")
+      .map((asset) => asset.language ?? ""),
+  );
+  const candidates = options.assets
     .filter((asset) => asset.status === "ready" && DOWNLOADABLE_TYPES.has(asset.type))
     .filter((asset) => {
+      if (
+        asset.role === "dub_audio" &&
+        fullDubLanguages.has(asset.language ?? "")
+      ) {
+        return false;
+      }
       const role = asset.role;
       // 无/未知 role 保留为文件级条目，不能因其他资产有 role 而整体丢失。
       if (!isKnownRole(role)) return true;
       return roleVisible(simpleType, role);
-    });
-  const candidates = (options.latestVersionsOnly
-    ? latestVersionAssets(visibleAssets, options.extractModeByRunId)
-    : visibleAssets
-  )
+    })
     .map((asset) => {
-      const meta = namedMetaFor(asset, options.assets, options);
+      const meta = metaFor(asset);
       const extension = assetExtension(asset, asset.role);
       return {
         asset,
@@ -635,80 +399,4 @@ export function buildProjectDownloadItems(
     ...item,
     filename: uniqueFilename(leading, item.extension, used),
   }));
-}
-
-export interface ProjectCardDownloadInput {
-  projectName: string;
-  assets: readonly Asset[];
-  runs: readonly WorkflowRun[];
-  /** 无 Run 时用于推断项目类型的摘要字段。 */
-  modeType?: string;
-  extractModeByRunId?: ExtractModeByRun;
-}
-
-function cardRunTypeKey(run: WorkflowRun | undefined, modeType?: string): string {
-  if (!run) return projectTypeKeyFromMode(modeType) ?? "project";
-  const fromMode = projectTypeKeyFromMode(run.modeType);
-  if (fromMode) return fromMode;
-  const nodes = new Set(run.nodes.map((node) => node.key));
-  if (nodes.has("06_translate") && nodes.has("07_clone") && nodes.has("08_mix")) {
-    return "pipeline";
-  }
-  const types: string[] = [];
-  if (nodes.has("03_separate")) types.push("separation");
-  if (nodes.has("04_extract")) types.push("extract");
-  if (nodes.has("05_erase")) types.push("erase");
-  if (nodes.has("06_translate")) types.push("translate");
-  if (nodes.has("07_clone")) types.push("clone");
-  if (nodes.has("08_mix")) types.push("mix");
-  if (types.length === 0) return "project";
-  if (types.length > 1) return "custom";
-  return types[0] === "mix" ? "custom" : types[0];
-}
-
-/**
- * 项目卡片下载菜单的权威构造：人工校正页的下载下拉复用同一入口，
- * 保证两处条目数量、分组与文件名一致，并只暴露每组最新版本。
- */
-export function buildProjectCardDownloadItems(
-  input: ProjectCardDownloadInput,
-): ProjectDownloadItem[] {
-  const primaryRun = [...input.runs].sort((a, b) =>
-    b.updatedAt.localeCompare(a.updatedAt),
-  )[0];
-  const typeKey = cardRunTypeKey(primaryRun, input.modeType);
-  const simpleType = (
-    ["erase", "separation", "translate", "clone", "extract"].includes(typeKey)
-      ? typeKey
-      : ""
-  ) as CardSimpleType;
-  const keys = new Set<string>();
-  for (const run of input.runs) {
-    for (const node of run.nodes) {
-      if (node.status !== "skipped") keys.add(node.key);
-    }
-  }
-  const hasCap = (key: string) => keys.has(key);
-  const hasAnyCap = keys.size > 0;
-  const capTranslate = hasCap("06_translate");
-  const capClone = hasCap("07_clone");
-  const capErase = hasCap("05_erase") || Boolean(primaryRun?.modeType?.includes("erase"));
-  const capSep = hasCap("03_separate");
-  const capMix = hasCap("08_mix");
-  const capIsFullPipeline = capTranslate && capClone && capMix;
-  const pureTranslate = capTranslate && !capErase && !capSep && !capMix && !capClone;
-  const pureClone = capClone && !capErase && !capSep && !capTranslate && !capMix;
-  const allowVideoDownload = !pureTranslate && !pureClone;
-  const allowAudioDownload = !hasAnyCap || capSep || capClone || capIsFullPipeline;
-  const allowedGroups: DownloadGroup[] = ["subtitle"];
-  if (allowVideoDownload) allowedGroups.push("video");
-  if (allowAudioDownload) allowedGroups.push("audio");
-  return buildProjectDownloadItems({
-    projectName: input.projectName,
-    assets: input.assets,
-    simpleType,
-    allowedGroups: hasAnyCap ? allowedGroups : ALL_GROUPS,
-    extractModeByRunId: input.extractModeByRunId,
-    latestVersionsOnly: true,
-  });
 }

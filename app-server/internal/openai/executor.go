@@ -2,7 +2,6 @@ package openai
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -53,8 +52,6 @@ type Executor struct {
 	registry *modeladapter.Registry
 	// modelResolver 返回槽位在应用内选中的模型（空表示用规则默认），执行时覆盖 model_id。
 	modelResolver func(slot string) string
-	// recovery 在模型进程启动失败后清理本地模型服务，避免网关重试一直命中坏实例。
-	recovery func(ctx context.Context, slot, model string) error
 }
 
 // ExecutorOption 配置 Executor。
@@ -63,26 +60,6 @@ type ExecutorOption func(*Executor)
 // WithModelResolver 注入「槽位 → 选中模型」解析器，用于应用内替换模型。
 func WithModelResolver(fn func(slot string) string) ExecutorOption {
 	return func(e *Executor) { e.modelResolver = fn }
-}
-
-// WithModelRecovery 注入模型进程异常后的恢复动作（如卸载驻留实例后重试）。
-func WithModelRecovery(fn func(ctx context.Context, slot, model string) error) ExecutorOption {
-	return func(e *Executor) { e.recovery = fn }
-}
-
-func modelStartFailure(err error) bool {
-	var callErr *CallError
-	if !errors.As(err, &callErr) {
-		return false
-	}
-	if callErr.Code != domain.ErrorCodeCapabilityUnverified {
-		return false
-	}
-	message := strings.ToLower(callErr.Message)
-	return strings.Contains(message, "model_start_failed") ||
-		strings.Contains(message, "serve process") ||
-		strings.Contains(message, "inference_failed") ||
-		strings.Contains(message, "exited")
 }
 
 // NewExecutor 构造 OpenAI HTTP 执行器。
@@ -166,12 +143,6 @@ func (e *Executor) transcribe(ctx context.Context, req execadapter.Request, logf
 		logf("runner", "asr via flashcli gateway", 1)
 	}
 	srt, err := e.client.TranscribeSRT(ctx, adapter, audioPath, language)
-	if err != nil && e.recovery != nil && modelStartFailure(err) {
-		// ASR 也会因残留模型实例启动失败；清理驻留实例后重试一次。
-		if recoveryErr := e.recovery(ctx, "asr", adapter.ModelID); recoveryErr == nil {
-			srt, err = e.client.TranscribeSRT(ctx, adapter, audioPath, language)
-		}
-	}
 	if err != nil {
 		return "", callFailure(err)
 	}
@@ -192,13 +163,6 @@ func (e *Executor) executeTranslate(ctx context.Context, req execadapter.Request
 		logf("runner", "translate via flashcli gateway", 1)
 	}
 	srt, err := e.client.TranslateSRT(ctx, adapter, sourceSRT, language)
-	if err != nil && e.recovery != nil && modelStartFailure(err) {
-		// 06 的模型进程卡死时，先清理驻留实例再重试一次；避免整轮组合测试
-		// 因为上一次模型进程残留而连续失败。
-		if recoveryErr := e.recovery(ctx, "translate", adapter.ModelID); recoveryErr == nil {
-			srt, err = e.client.TranslateSRT(ctx, adapter, sourceSRT, language)
-		}
-	}
 	if err != nil {
 		return execadapter.Result{Error: callFailure(err), Binding: binding, OutputDir: req.OutputDir}
 	}
@@ -238,9 +202,6 @@ func (e *Executor) executeVoiceClone(ctx context.Context, req execadapter.Reques
 		if err := sliceReferenceAudio(ctx, voicePath, slicePath, startMs, endMs); err != nil {
 			return execadapter.Result{Error: &execadapter.ExecError{Code: string(domain.ErrorCodeInvalidRequest), Message: err.Error(), Retryable: false}, Binding: binding, OutputDir: req.OutputDir}
 		}
-		// 切片由本地 ffmpeg 生成（默认可能 0600）；flashserver 以独立用户读取
-		// reference_audio，必须让网关可读，否则会被判为 not decodable。
-		_ = os.Chmod(slicePath, 0o644)
 		referenceAudio = slicePath
 	}
 
@@ -250,17 +211,6 @@ func (e *Executor) executeVoiceClone(ctx context.Context, req execadapter.Reques
 		logf("runner", "voice clone via flashcli gateway", 1)
 	}
 	result, err := e.client.Invoke(ctx, adapter, Input{Values: values})
-	if err != nil && hasStart && hasEnd {
-		// 网关 OmniVoice 对极短参考切片易返回 500：把该句切片补静音到最小参考长度
-		// 后，用同一份单句参考原位重试一次。绝不改用整轨参考——否则单句也要发几
-		// 分钟人声（48k 立体声轻松 >10MB），既违背“按句切参考”的规范，模型返回也
-		// 会异常变大。参考始终是 [start_ms,end_ms] 的单句切片（必要时补静音）。
-		if padErr := padReferenceWAVToMin(referenceAudio, minReferenceMs); padErr == nil {
-			if retried, retryErr := e.client.Invoke(ctx, adapter, Input{Values: values}); retryErr == nil {
-				result, err = retried, nil
-			}
-		}
-	}
 	if err != nil {
 		return execadapter.Result{Error: callFailure(err), Binding: binding, OutputDir: req.OutputDir}
 	}
@@ -344,12 +294,7 @@ func (e *Executor) executeSeparate(ctx context.Context, req execadapter.Request,
 		if err != nil {
 			return execadapter.Result{Error: &execadapter.ExecError{Code: string(domain.ErrorCodeWorkerExited), Message: "separation stem missing", Retryable: false}, Binding: binding, OutputDir: req.OutputDir}
 		}
-		media := map[string]any{"role": stemRole(stem.Type), "format_name": stem.Format}
-		if stem.DurationMs > 0 {
-			media["duration"] = strconv.FormatFloat(float64(stem.DurationMs)/1000, 'f', 3, 64)
-			media["streams"] = []any{map[string]any{"codec_type": "audio", "sample_rate": "44100"}}
-		}
-		outputs = append(outputs, execadapter.Output{RelPath: relPath, SizeBytes: info.Size(), Media: media})
+		outputs = append(outputs, execadapter.Output{RelPath: relPath, SizeBytes: info.Size(), Media: map[string]any{"role": stemRole(stem.Type)}})
 	}
 	if progress != nil {
 		progress("separate", 1, 1)

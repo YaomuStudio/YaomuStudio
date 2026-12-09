@@ -193,15 +193,7 @@ func (s *Service) createReviewGate(ctx context.Context, tx *store.Tx, runID doma
 		Status:         domain.ReviewStatusPending,
 		CreatedAt:      &createdAt,
 	}
-	if err := tx.CreateReviewGate(ctx, gate); err != nil {
-		return domain.ReviewGate{}, err
-	}
-	if !s.opts.AutoApproveReviews {
-		return gate, nil
-	}
-	// 审核门槛必须先以 pending 落库，再在同一事务内放行；直接创建 approved
-	// 会被存储层拒绝（review must start pending）。
-	return tx.ApproveReview(ctx, gate.ID, digest, typ, createdAt)
+	return gate, tx.CreateReviewGate(ctx, gate)
 }
 
 // onNodeTaskSucceeded 是节点任务成功后的业务钩子：
@@ -227,7 +219,7 @@ func (s *Service) onNodeTaskSucceeded(ctx context.Context, task domain.Task) err
 			}
 			nodeStatus = domain.NodeStatusRunning
 		}
-		if domain.NodeRequiresReview(task.NodeKey) && !s.opts.AutoApproveReviews {
+		if domain.NodeRequiresReview(task.NodeKey) {
 			digest, err := domain.NodeReviewDigest(task.RunID, task.NodeKey, task.Language,
 				task.ID, task.ArtifactIDs, task.InputDigest)
 			if err != nil {

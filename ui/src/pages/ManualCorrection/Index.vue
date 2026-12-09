@@ -4,23 +4,17 @@
 // 数据与写操作全部沿用现有 Core 契约：GET /projects/{id}、PUT /subtitle-tracks/{id}/revisions、
 // /reviews、/reviews/{id}/approve、/segments/{id}/candidates 与 selection。
 // 保存仍是唯一显式入口（顶栏 Save / Ctrl+S），成功后权威重读；不做自动保存或离开 flush。
-// 擦除块随 revision 保存；提交时由 Core 创建本地 05 任务，完成后重读项目并展示最新纯净视频。
-// 交付审核始终人工放行。
+// 擦除块只随 revision 读写，不派发擦除任务；交付审核始终人工放行。
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { onBeforeRouteLeave, useRoute, useRouter } from "vue-router";
 import { getLocale, t, formatDuration, formatTimestamp } from "@/i18n";
 import { messageNotice, errorNotice, renderNotice, type SafeNotice } from "@/i18n/notice";
-import { api, apiMode, ApiError } from "@/api";
-import {
-  buildProjectCardDownloadItems,
-  type ProjectDownloadItem,
-} from "@/components/projectCardFiles";
+import { api, ApiError } from "@/api";
 import type {
   Asset,
   AssetRole,
   AudioCandidate,
   EraseBlock,
-  EraseBlockRunState,
   Project,
   ReviewGate,
   Segment,
@@ -29,8 +23,7 @@ import type {
   SubtitleTrack,
   WorkflowRun,
 } from "@/domain/types";
-import { displayLanguageName } from "@/domain/languages";
-import { correctionCapabilities } from "@/domain/correction";
+import { targetLanguageName } from "@/domain/languages";
 import type { EditorRow, SegmentActionState } from "@/pages/Pipeline/types";
 import { translationReviewView } from "@/pages/Pipeline/reviewBinding";
 import type { PlayerSource } from "@/components/media/types";
@@ -45,9 +38,7 @@ import YmBackButton from "@/components/ui/YmBackButton.vue";
 import YmButton from "@/components/ui/YmButton.vue";
 import YmDialog from "@/components/ui/YmDialog.vue";
 import YmEmpty from "@/components/ui/YmEmpty.vue";
-import YmIcon from "@/components/ui/YmIcon.vue";
 import YmIconButton from "@/components/ui/YmIconButton.vue";
-import YmNotice from "@/components/ui/YmNotice.vue";
 import YmSpinner from "@/components/ui/YmSpinner.vue";
 import { useRuntimeStore } from "@/stores/runtime";
 import { createReadVersion } from "@/composables/readGeneration";
@@ -59,33 +50,19 @@ const runtime = useRuntimeStore();
 const projectReads = createReadVersion();
 
 type McsTab = "subtitle" | "style" | "erase";
+const TAB_ORDER: readonly McsTab[] = ["subtitle", "style", "erase"];
 
 const project = ref<Project | null>(null);
-/** 项目列表摘要中的本地序号；用于顶栏显示与项目卡一致的 ID:121。 */
-const projectSeq = ref<number | undefined>();
 const loading = ref(true);
 const loadError = ref<SafeNotice | null>(null);
 const notice = ref<SafeNotice | null>(null);
 const loadErrorText = computed(() => renderNotice(loadError.value));
 const noticeText = computed(() => renderNotice(notice.value));
-/** 保存成功只更新标题下的保存时间；其余操作反馈/错误仍按统一提示展示。 */
-const noticeVisibleText = computed(() =>
-  notice.value?.key === "mcs.saved" ? "" : noticeText.value,
-);
-const noticeTone = computed<"info" | "warning" | "error">(() => {
-  if (notice.value?.error) return "error";
-  if (saveState.value === "conflict") return "warning";
-  return "info";
-});
 const activeTab = ref<McsTab>("subtitle");
 const selectedLanguage = ref("");
 const selectedSegmentId = ref<string | null>(null);
 /** 行内候选展开的句段（同一时刻只展开一行）；不保留独立候选 tab。 */
 const expandedSegmentId = ref<string | null>(null);
-/** 本次单句重抽的参考句（同语种译文句；空=当前句）与数量。 */
-const candidateReferenceId = ref("");
-const candidateCount = ref(1);
-const MAX_DRAW_COUNT = 8;
 const shortcutsOpen = ref(false);
 const saving = ref(false);
 /** 自动保存/显式保存共用的最终状态；错误状态优先于 dirty 展示。 */
@@ -104,51 +81,12 @@ const leaveTarget = ref<string | null>(null);
 const leaveError = ref<string | null>(null);
 let allowLeave = false;
 
-/** revision 级样式表单；进入页面即填入当前 effective style，用户修改后随保存提交。 */
+/** revision 级样式表单；仅 enabled 时随保存提交，否则回退运行样式。 */
 const styleForm = ref<SubtitleStyle>({});
-// 初始表单与基线相同，避免首帧被误判为“未保存样式”而阻断首次 load。
-const styleBaseline = ref(JSON.stringify(styleForm.value));
-/** 擦除块；随 revision 保存，框选/缩放/起止帧编辑都在本地草稿中完成。 */
+const styleOverride = ref(false);
+const styleBaseline = ref("");
+/** 擦除块只读占位：保存时原样回传，避免编辑字幕时丢块。 */
 const eraseBlocks = ref<EraseBlock[]>([]);
-const selectedEraseBlockId = ref<string | null>(null);
-/** 源视频帧率：优先从 04 的 positions 产物读取，读不到时按 30fps 显示。 */
-const projectFps = ref(30);
-const eraseBusy = ref(false);
-/** 每个选框的本地运行态：提交/重跑后更新，不写入 revision 契约。 */
-const eraseBlockRunState = ref<Record<string, EraseBlockRunState>>({});
-const eraseBlockBusy = ref<Record<string, boolean>>({});
-const ERASE_STATE_STORAGE_PREFIX = "yaomu.mcs.eraseState.";
-function eraseStateStorageKey(): string {
-  return `${ERASE_STATE_STORAGE_PREFIX}${projectId.value}:${editRevision.value?.id ?? ""}`;
-}
-/** 选框运行态只在前端保存；刷新后恢复“已擦除/失败”，避免成功后又显示未擦除。 */
-function readStoredEraseStates(): Record<string, EraseBlockRunState> {
-  try {
-    const raw = sessionStorage.getItem(eraseStateStorageKey());
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    const result: Record<string, EraseBlockRunState> = {};
-    for (const [id, value] of Object.entries(parsed)) {
-      // running 不能跨页面恢复（轮询已停止），回到未擦除让用户重新确认。
-      if (value === "done" || value === "failed" || value === "idle") result[id] = value;
-    }
-    return result;
-  } catch {
-    return {};
-  }
-}
-function persistEraseRunStates(): void {
-  try {
-    if (!projectId.value || !editRevision.value?.id) return;
-    sessionStorage.setItem(eraseStateStorageKey(), JSON.stringify(eraseBlockRunState.value));
-  } catch {
-    // sessionStorage 不可用不影响擦除执行。
-  }
-}
-const eraseStatus = ref<SafeNotice | null>(null);
-const eraseError = ref<SafeNotice | null>(null);
-const eraseStatusText = computed(() => renderNotice(eraseStatus.value));
-const eraseErrorText = computed(() => renderNotice(eraseError.value));
 
 // ---- 撤销/重做：本地编辑快照，只覆盖 UI 草稿与样式表单，不伪装 Core 状态 ----
 const undoStack = ref<string[]>([]);
@@ -209,39 +147,6 @@ const playback = reactive({
 /** 舞台模式：源素材 / 成品（final/translated/clean 中优先级最高的 ready 资产）。 */
 const stageMode = ref<"source" | "final">("source");
 const stageCurrentMs = ref(0);
-const totalFrames = computed(() =>
-  Math.max(0, Math.ceil((mediaDurationMs.value / 1000) * projectFps.value)),
-);
-const currentFrame = computed(() =>
-  Math.min(totalFrames.value, Math.max(0, Math.round((stageCurrentMs.value / 1000) * projectFps.value))),
-);
-
-function seekStageMs(ms: number): void {
-  const total = Math.max(0, mediaDurationMs.value);
-  const clamped = Math.min(total, Math.max(0, Math.round(ms)));
-  stageCurrentMs.value = clamped;
-  playback.key = `stage:${stageMode.value}`;
-  playback.assetId = stageMode.value === "source" ? sourceAssetId.value : finalAssetId.value;
-  playback.kind = assetKind(playback.assetId);
-  playback.startMs = clamped;
-  playback.endMs = undefined;
-  playback.playing = false;
-}
-
-function seekStageFrame(frame: number): void {
-  const fps = projectFps.value > 0 ? projectFps.value : 30;
-  const total = Math.max(0, Math.ceil((mediaDurationMs.value / 1000) * fps));
-  const clamped = Math.min(total, Math.max(0, Math.round(frame)));
-  const ms = (clamped / fps) * 1000;
-  stageCurrentMs.value = ms;
-  // 同一播放器源上更新 startMs 即触发 AssetPlayer 定位，不启动播放。
-  playback.key = `stage:${stageMode.value}`;
-  playback.assetId = stageMode.value === "source" ? sourceAssetId.value : finalAssetId.value;
-  playback.kind = assetKind(playback.assetId);
-  playback.startMs = ms;
-  playback.endMs = undefined;
-  playback.playing = false;
-}
 
 const playerSource = computed<PlayerSource | null>(() => {
   if (!playback.assetId || !playbackSupported) return null;
@@ -268,34 +173,6 @@ const playingCandidateId = computed(() =>
 );
 
 const projectId = computed(() => String(route.params.id ?? ""));
-type CorrectionOrigin = "workbench" | "projects" | "detail";
-/** 从卡片进入时回到卡片所在页；从项目详情/旧链接进入时回到项目详情。 */
-const correctionOrigin = computed<CorrectionOrigin>(() => {
-  const from = typeof route.query.from === "string" ? route.query.from : "";
-  if (from === "workbench") return "workbench";
-  if (from === "projects") return "projects";
-  return "detail";
-});
-const backTarget = computed(() => {
-  if (correctionOrigin.value === "workbench") return "/";
-  if (correctionOrigin.value === "projects") return "/projects";
-  return `/projects/${projectId.value}`;
-});
-const backLabel = computed(() =>
-  correctionOrigin.value === "detail" ? t("mcs.back") : t("common.back"),
-);
-function goBack(): void {
-  void router.push(backTarget.value);
-}
-const projectDisplayId = computed(() => {
-  if (projectSeq.value) return String(projectSeq.value);
-  return (
-    (project.value?.episodeId || project.value?.id || "")
-      .replace(/[^a-zA-Z0-9]/g, "")
-      .slice(-4)
-      .toUpperCase() || "——"
-  );
-});
 
 const translationTracks = computed<SubtitleTrack[]>(() =>
   (project.value?.tracks ?? []).filter((track) => track.type === "translation"),
@@ -344,32 +221,12 @@ const remixDisabledReason = computed(() => {
   return "";
 });
 
-/**
- * 字幕样式默认值：与 Core/08 未显式配置时的基线保持同一量级。
- * 样式面板进入页面即填满，用户不需要先勾选“自定义”才能看到/调整。
- */
-const DEFAULT_SUBTITLE_STYLE: SubtitleStyle = {
-  x: 0.5,
-  y: 0.85,
-  font: "Arial",
-  fontSize: 48,
-  lineSpacing: 0.2,
-  bold: false,
-  align: "center",
-  outline: { color: "#000000", width: 2 },
-  shadow: { color: "#000000", blur: 0, x: 0, y: 0 },
-  background: "",
-};
-
-/** revision → RunConfig → 默认值逐层回退；与 Core effectiveStyle 同口径并补全可编辑基线。 */
+/** revision 未设置样式时回退 RunConfig；与 Core effectiveStyle 同口径。 */
 const effectiveStyle = computed<SubtitleStyle>(() => {
-  const revisionStyle = editRevision.value?.style;
+  const revisionStyle = translationRevision.value?.style;
+  if (revisionStyle) return revisionStyle;
   const run = runForLanguage.value ?? latestRunForLanguage.value;
-  return {
-    ...DEFAULT_SUBTITLE_STYLE,
-    ...(run?.params?.subtitleStyle ?? {}),
-    ...(revisionStyle ?? {}),
-  };
+  return run?.params?.subtitleStyle ?? {};
 });
 
 const sourceLanguage = computed(() => project.value?.runs.at(-1)?.sourceLanguage ?? "");
@@ -381,49 +238,11 @@ const sourceTrack = computed<SubtitleTrack | undefined>(() => {
     ) ?? tracks.find((track) => track.type === "transcription")
   );
 });
-/** 项目实际包含的节点（跨 Run 取并集）；skipped 节点不算包含该能力。 */
-const correctionCaps = computed(() =>
-  correctionCapabilities(project.value?.runs, project.value?.tracks),
-);
-/** 内容校正优先编辑译文；只有字幕提取/擦除项目时退回编辑源字幕。 */
-const contentMode = computed<"translation" | "source" | null>(() => {
-  if (translationTracks.value.length > 0) return "translation";
-  if (sourceTrack.value) return "source";
-  return null;
-});
-const sourceOnly = computed(() => contentMode.value === "source");
-const hasClone = computed(() => correctionCaps.value.gacha);
-const showSubtitleTab = computed(
-  () => correctionCaps.value.content && contentMode.value !== null,
-);
-const showStyleTab = computed(() => correctionCaps.value.style);
-const showEraseTab = computed(() => correctionCaps.value.erase);
-const availableTabs = computed<McsTab[]>(() => [
-  ...(showSubtitleTab.value ? (["subtitle"] as const) : []),
-  ...(showStyleTab.value ? (["style"] as const) : []),
-  ...(showEraseTab.value ? (["erase"] as const) : []),
-]);
-watch(
-  availableTabs,
-  (tabs) => {
-    if (tabs.length > 0 && !tabs.includes(activeTab.value)) activeTab.value = tabs[0];
-  },
-  { immediate: true },
-);
-
 const sourceRevision = computed<SubtitleRevision | undefined>(() => {
   const track = sourceTrack.value;
   if (!track) return undefined;
   return track.revisions.find((item) => item.id === track.currentRevisionId) ?? track.revisions.at(-1);
 });
-/** 当前编辑 revision：译文模式是译文轨，源字幕模式退回源轨。 */
-const editRevision = computed<SubtitleRevision | undefined>(
-  () => translationRevision.value ?? (sourceOnly.value ? sourceRevision.value : undefined),
-);
-/** 擦除任务与保存使用同一条可编辑轨：译文模式用译文轨，擦除/提取模式用源轨。 */
-const editTrack = computed(
-  () => translationTrack.value ?? (sourceOnly.value ? sourceTrack.value : undefined),
-);
 
 function assetKind(assetId: string): "audio" | "video" {
   const asset = project.value?.assets.find((item) => item.id === assetId);
@@ -442,26 +261,12 @@ const sourceAssetId = computed(() => {
   return audio?.id ?? "";
 });
 
-/**
- * 右侧页签决定左侧第二个预览位读取什么：
- * - 内容校正：译文/配音视频（translated_video，缺省回退 final_video）
- * - 字幕样式：成片视频（final_video，缺省回退 translated_video）
- * - 擦除校正：纯净视频（clean_video）
- * 同一角色有多个语种时优先当前编辑语种，再回退无语言标记的通用产物。
- */
-const PREVIEW_ROLES: Record<McsTab, readonly AssetRole[]> = {
-  // 译文视频 = 纯净版画面 + 实时叠加译文字幕，避免在已烧录字幕的视频上重复叠字。
-  subtitle: ["clean_video", "translated_video", "final_video"],
-  style: ["clean_video", "final_video", "translated_video"],
-  erase: ["clean_video"],
-};
+const FINAL_ASSET_ROLES: readonly AssetRole[] = ["final_video", "translated_video", "clean_video"];
 const finalAsset = computed<Asset | undefined>(() => {
   const assets = (project.value?.assets ?? []).filter((asset) => asset.status === "ready");
-  for (const role of PREVIEW_ROLES[activeTab.value]) {
-    // 同一角色可能有历史产物和刚提交的二次擦除产物，默认预览最新一份。
-    const list = assets
-      .filter((asset) => asset.role === role)
-      .sort((a, b) => Date.parse(b.importedAt) - Date.parse(a.importedAt));
+  for (const role of FINAL_ASSET_ROLES) {
+    const list = assets.filter((asset) => asset.role === role);
+    // 成品视频按当前语种优先；无语言标记的 05 纯净视频作为回退。
     const found =
       list.find((asset) => asset.language === selectedLanguage.value) ??
       list.find((asset) => !asset.language) ??
@@ -471,68 +276,6 @@ const finalAsset = computed<Asset | undefined>(() => {
   return undefined;
 });
 const finalAssetId = computed(() => finalAsset.value?.id ?? "");
-const extractModeByRunId = computed<Record<string, string>>(() =>
-  Object.fromEntries(
-    (project.value?.runs ?? []).map((run) => [run.id, run.params?.extractMode ?? ""]),
-  ),
-);
-/** 与项目卡片同源：同一构造保证条目数量一致，且每组只保留最新版本。 */
-const downloadItems = computed(() =>
-  buildProjectCardDownloadItems({
-    projectName: project.value?.name ?? "",
-    assets: project.value?.assets ?? [],
-    runs: project.value?.runs ?? [],
-    modeType: project.value?.runs.at(-1)?.modeType,
-    extractModeByRunId: extractModeByRunId.value,
-  }),
-);
-const downloadMenuOpen = ref(false);
-const downloadMenuRoot = ref<HTMLElement | null>(null);
-const sliceDialogOpen = ref(false);
-/** 配音切片统一收进一个下载文件夹，避免下拉菜单被几十条切片撑乱。 */
-const sliceDownloadItems = computed(() =>
-  downloadItems.value.filter((item) => item.asset.role === "dub_audio"),
-);
-const regularDownloadItems = computed(() =>
-  downloadItems.value.filter((item) => item.asset.role !== "dub_audio"),
-);
-
-function toggleDownloadMenu(): void {
-  downloadMenuOpen.value = !downloadMenuOpen.value;
-}
-
-function openSliceDialog(): void {
-  downloadMenuOpen.value = false;
-  sliceDialogOpen.value = true;
-}
-
-function closeDownloadMenu(event: MouseEvent): void {
-  if (downloadMenuRoot.value && !downloadMenuRoot.value.contains(event.target as Node)) {
-    downloadMenuOpen.value = false;
-  }
-}
-
-async function downloadProjectItem(item: ProjectDownloadItem): Promise<void> {
-  downloadMenuOpen.value = false;
-  sliceDialogOpen.value = false;
-  if (apiMode === "unavailable") {
-    notice.value = messageNotice("workbench.card.downloadDesktop");
-    return;
-  }
-  try {
-    const saved = await api.saveAsset({
-      assetId: item.asset.id,
-      suggestedName: item.filename,
-    });
-    if (saved) {
-      notice.value = messageNotice("workbench.card.downloaded", { name: item.filename });
-    }
-  } catch {
-    notice.value = messageNotice("workbench.card.downloadFailed");
-  }
-}
-/** 只有纯净版画面才叠加实时译文字幕；已烧录成片/译文视频不重复叠字。 */
-const stageSubtitleOverlay = computed(() => finalAsset.value?.role === "clean_video");
 
 const mediaKind = computed<"audio" | "video">(() => assetKind(sourceAssetId.value));
 
@@ -544,13 +287,12 @@ const mediaDurationMs = computed(() => {
 const durationLabel = computed(() => formatDuration(mediaDurationMs.value));
 
 const stageFinalLabel = computed(() => {
-  switch (activeTab.value) {
-    case "subtitle":
-      return t("mcs.stage.translated");
-    case "style":
-      // 样式页预览的是成片效果：纯净版画面 + 实时字幕样式。
+  switch (finalAsset.value?.role) {
+    case "final_video":
       return t("mcs.stage.final");
-    case "erase":
+    case "translated_video":
+      return t("mcs.stage.dubbed");
+    case "clean_video":
       return t("mcs.stage.clean");
     default:
       return t("mcs.stage.final");
@@ -564,32 +306,17 @@ const stageFinalUnavailable = computed(() => t("mcs.stage.finalUnavailable"));
 const languageOptions = computed(() =>
   translationTracks.value.map((track) => ({
     value: track.language,
-    label: displayLanguageName(track.language, getLocale()),
+    label: targetLanguageName(track.language, getLocale()),
   })),
 );
-const languageLabel = computed(() => {
-  if (translationTrack.value) {
-    return displayLanguageName(translationTrack.value.language, getLocale());
-  }
-  if (sourceOnly.value && sourceTrackLanguage.value) {
-    return displayLanguageName(sourceTrackLanguage.value, getLocale());
-  }
-  return selectedLanguage.value;
-});
-/** 源字幕模式展示源语言；优先源轨自身语言，回退 Run 源语言。 */
-const sourceTrackLanguage = computed(
-  () => sourceTrack.value?.language ?? sourceLanguage.value,
+const languageLabel = computed(() =>
+  translationTrack.value
+    ? targetLanguageName(translationTrack.value.language, getLocale())
+    : selectedLanguage.value,
 );
 
 /** 译文句段按 lineage 配对原文；缺失时按相同起止、最大重叠回退。 */
 const editorRows = computed<EditorRow[]>(() => {
-  // 源字幕模式没有译文轨：主编辑列就是源句本身，面板只渲染一列。
-  if (sourceOnly.value) {
-    return translationSegments.value.map((segment) => ({
-      translation: segment,
-      original: segment,
-    }));
-  }
   const originals = sourceSegments.value;
   const byId = new Map(originals.map((segment) => [segment.id, segment]));
   return translationSegments.value.map((translation) => {
@@ -616,21 +343,6 @@ const editorRows = computed<EditorRow[]>(() => {
           original = item;
         }
       }
-    }
-    // 一句译文覆盖多句原文时（合并句/历史数据），原文列按重叠顺序拼接展示；
-    // 这种展示行不直接编辑，避免把合并文本写回单句来源。
-    const overlapping = originals
-      .filter((item) => item.startMs < translation.endMs && item.endMs > translation.startMs)
-      .sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
-    if (overlapping.length > 1) {
-      return {
-        translation,
-        original: {
-          ...overlapping[0],
-          text: overlapping.map((item) => item.text).join(" "),
-        },
-        originalMerged: true,
-      };
     }
     return { translation, original };
   });
@@ -694,39 +406,18 @@ const sourceDirty = computed(() =>
     (segment) => sourceBaseline.value[segment.id] !== segmentKey(segment),
   ),
 );
-/** 表单始终展示当前 effective style；只有用户实际改动后才产生 styleDirty。 */
-const styleKey = computed(() => JSON.stringify(styleForm.value));
+/** 未启用自定义样式时 styleKey 为空串，表示保存时不覆盖运行样式。 */
+const styleKey = computed(() => (styleOverride.value ? JSON.stringify(styleForm.value) : ""));
 const styleDirty = computed(() => styleKey.value !== styleBaseline.value);
-function eraseBlockKey(blocks: EraseBlock[]): string {
-  return JSON.stringify(
-    blocks.map((block) => [
-      block.id ?? "",
-      block.segmentId ?? "",
-      block.startMs,
-      block.endMs,
-      block.bbox,
-      block.source ?? "clean",
-    ]),
-  );
-}
-const eraseDirty = computed(
-  () =>
-    eraseBlockKey(eraseBlocks.value) !==
-    eraseBlockKey(editRevision.value?.eraseBlocks ?? []),
-);
-const dirty = computed(
-  () => segmentsDirty.value || styleDirty.value || sourceDirty.value || eraseDirty.value,
-);
+const dirty = computed(() => segmentsDirty.value || styleDirty.value || sourceDirty.value);
 /** 译文 revision 记录的源 revision 与当前源轨不一致：可能仍基于旧原文。 */
 const sourceStale = computed(() => {
-  if (!translationTrack.value) return false;
   const currentSourceId = sourceRevision.value?.id ?? "";
   const inputRevisionId = translationRevision.value?.inputRevisionId ?? "";
   return Boolean(currentSourceId && inputRevisionId && inputRevisionId !== currentSourceId);
 });
 /** 旧 revision 没有 input_revision_id：无法确认，不宣称最新。 */
 const sourceUnknown = computed(() => {
-  if (!translationTrack.value) return false;
   const currentSourceId = sourceRevision.value?.id ?? "";
   return Boolean(currentSourceId && !translationRevision.value?.inputRevisionId);
 });
@@ -768,7 +459,7 @@ const saveStatusText = computed(() => {
 /** 顶栏保存按钮与 Ctrl/Cmd+S 共用的可保存条件（同一保存入口）。 */
 const canSave = computed(
   () =>
-    Boolean(translationTrack.value || sourceOnly.value) &&
+    Boolean(translationTrack.value) &&
     dirty.value &&
     !saving.value &&
     !hasErrors.value &&
@@ -791,10 +482,6 @@ function isPersistedSegment(segment: Segment): boolean {
 }
 function lineageSources(segment: Segment): string[] {
   if (isPersistedSegment(segment)) return [segment.id];
-  return segment.lineage ?? [];
-}
-function sourceLineageSources(segment: Segment): string[] {
-  if (sourceBaseline.value[segment.id] !== undefined) return [segment.id];
   return segment.lineage ?? [];
 }
 function uniqueIds(ids: string[]): string[] {
@@ -828,7 +515,7 @@ function removeEditorRow(id: string): void {
 }
 
 const segmentActions = computed<Record<string, SegmentActionState>>(() => {
-  const hasTrack = contentMode.value !== null;
+  const hasTrack = Boolean(translationTrack.value);
   const result: Record<string, SegmentActionState> = {};
   translationSegments.value.forEach((segment, index) => {
     const next = translationSegments.value[index + 1];
@@ -880,7 +567,7 @@ function onSegmentTime(id: string, field: "start" | "end", value: string): void 
 }
 
 function onMergeSegment(id: string): void {
-  if (!contentMode.value) return;
+  if (!translationTrack.value) return;
   const index = translationSegments.value.findIndex((segment) => segment.id === id);
   const current = translationSegments.value[index];
   const next = translationSegments.value[index + 1];
@@ -893,44 +580,6 @@ function onMergeSegment(id: string): void {
   }
   const { startMs } = segmentWindow(current);
   const { endMs } = segmentWindow(next);
-  // 合并译文时同步合并对应的原文句，保证原文/译文两列都反映合并结果。
-  const rows = editorRows.value;
-  const currentOriginal = rows.find((row) => row.translation.id === current.id)?.original;
-  const nextOriginal = rows.find((row) => row.translation.id === next.id)?.original;
-  if (
-    translationTrack.value &&
-    currentOriginal &&
-    nextOriginal &&
-    currentOriginal.id !== nextOriginal.id
-  ) {
-    const currentSourceIndex = sourceSegments.value.findIndex(
-      (segment) => segment.id === currentOriginal.id,
-    );
-    const nextSourceIndex = sourceSegments.value.findIndex(
-      (segment) => segment.id === nextOriginal.id,
-    );
-    if (currentSourceIndex >= 0 && nextSourceIndex >= 0) {
-      const sourceText = [currentOriginal.text.trim(), nextOriginal.text.trim()]
-        .filter(Boolean)
-        .join(" ");
-      const mergedSource: Segment = {
-        id: nextLocalSegmentId(),
-        startMs: currentOriginal.startMs,
-        endMs: nextOriginal.endMs,
-        text: sourceText,
-        speaker: currentOriginal.speaker || nextOriginal.speaker || undefined,
-        contentRevision: 1,
-        contentDigest: digestText(sourceText, 1),
-        lineage: uniqueIds([
-          ...sourceLineageSources(currentOriginal),
-          ...sourceLineageSources(nextOriginal),
-        ]),
-      };
-      const removeIndexes = [currentSourceIndex, nextSourceIndex].sort((a, b) => b - a);
-      for (const sourceIndex of removeIndexes) sourceSegments.value.splice(sourceIndex, 1);
-      sourceSegments.value.splice(Math.min(currentSourceIndex, nextSourceIndex), 0, mergedSource);
-    }
-  }
   const text = [current.text.trim(), next.text.trim()].filter(Boolean).join(" ");
   const merged: Segment = {
     id: nextLocalSegmentId(),
@@ -962,14 +611,8 @@ function nearestWhitespace(text: string, target: number): number | null {
   return null;
 }
 
-function splitTextByRatio(text: string, ratio: number): [string, string] {
-  const target = Math.round(text.length * ratio);
-  const splitAt = nearestWhitespace(text, target) ?? target;
-  return [text.slice(0, splitAt).trim(), text.slice(splitAt).trim()];
-}
-
 function onSplitSegment(id: string): void {
-  if (!contentMode.value) return;
+  if (!translationTrack.value) return;
   const index = translationSegments.value.findIndex((segment) => segment.id === id);
   const segment = translationSegments.value[index];
   if (!segment) return;
@@ -978,54 +621,10 @@ function onSplitSegment(id: string): void {
   if (endMs - startMs < 2) return;
   const mid = startMs + Math.floor((endMs - startMs) / 2);
   const ratio = (mid - startMs) / (endMs - startMs);
-  const [leftText, rightText] = splitTextByRatio(segment.text, ratio);
-
-  // 拆分译文时同步拆分对应的原文句，否则左侧原文列会一直停留在拆分前的整句。
-  // 若当前行是多句原文合并展示（originalMerged），说明译文覆盖了多句原文，
-  // 此时不强行拆单句原文，避免把合并展示误写成一句来源。
-  const row = editorRows.value.find((item) => item.translation.id === id);
-  const original = row && !row.originalMerged ? row.original : undefined;
-  if (translationTrack.value && original && !original.text.includes("\n")) {
-    const sourceIndex = sourceSegments.value.findIndex((item) => item.id === original.id);
-    const sourceMid = Math.min(
-      Math.max(mid, original.startMs + 1),
-      original.endMs - 1,
-    );
-    if (
-      sourceIndex >= 0 &&
-      sourceMid > original.startMs &&
-      sourceMid < original.endMs
-    ) {
-      const sourceRatio = (sourceMid - original.startMs) / (original.endMs - original.startMs);
-      const [leftSourceText, rightSourceText] = splitTextByRatio(original.text, sourceRatio);
-      if (leftSourceText && rightSourceText) {
-        const sourceLineage = uniqueIds(sourceLineageSources(original));
-        const leftSource: Segment = {
-          id: nextLocalSegmentId(),
-          startMs: original.startMs,
-          endMs: sourceMid,
-          text: leftSourceText,
-          speaker: original.speaker,
-          contentRevision: 1,
-          contentDigest: digestText(leftSourceText, 1),
-          lineage: sourceLineage,
-        };
-        const rightSource: Segment = {
-          id: nextLocalSegmentId(),
-          startMs: sourceMid,
-          endMs: original.endMs,
-          text: rightSourceText,
-          speaker: original.speaker,
-          contentRevision: 1,
-          contentDigest: digestText(rightSourceText, 1),
-          lineage: sourceLineage,
-        };
-        sourceSegments.value.splice(sourceIndex, 1, leftSource, rightSource);
-        delete sourceBaseline.value[original.id];
-      }
-    }
-  }
-
+  const target = Math.round(segment.text.length * ratio);
+  const splitAt = nearestWhitespace(segment.text, target) ?? target;
+  const leftText = segment.text.slice(0, splitAt).trim();
+  const rightText = segment.text.slice(splitAt).trim();
   const lineage = uniqueIds(lineageSources(segment));
   const left: Segment = {
     id: nextLocalSegmentId(),
@@ -1080,6 +679,7 @@ const editorSignature = computed(() =>
     })),
     drafts: { ...drafts },
     style: styleForm.value,
+    styleOverride: styleOverride.value,
     erase: eraseBlocks.value,
   }),
 );
@@ -1155,6 +755,7 @@ function applyEditorSnapshot(raw: string): void {
       source?: Segment[];
       drafts?: Record<string, { start: string; end: string }>;
       style?: SubtitleStyle;
+      styleOverride?: boolean;
       erase?: EraseBlock[];
     };
     if (data.segments) {
@@ -1174,6 +775,7 @@ function applyEditorSnapshot(raw: string): void {
       drafts[key] = { ...value };
     }
     styleForm.value = { ...(data.style ?? {}) };
+    styleOverride.value = Boolean(data.styleOverride);
     eraseBlocks.value = (data.erase ?? []).map((block) => ({
       ...block,
       bbox: [...block.bbox] as [number, number, number, number],
@@ -1218,7 +820,7 @@ function redo(): void {
 function hydrateEditor(): void {
   hydrating = true;
   try {
-    const revision = editRevision.value;
+    const revision = translationRevision.value;
     translationSegments.value = revision ? revision.segments.map((segment) => ({ ...segment })) : [];
     for (const key of Object.keys(drafts)) delete drafts[key];
     const nextBaseline: Record<string, string> = {};
@@ -1234,21 +836,13 @@ function hydrateEditor(): void {
       nextSourceBaseline[segment.id] = segmentKey(segment);
     }
     sourceBaseline.value = nextSourceBaseline;
+    styleOverride.value = Boolean(revision?.style);
     styleForm.value = { ...effectiveStyle.value, ...(revision?.style ?? {}) };
-    styleBaseline.value = JSON.stringify(styleForm.value);
+    styleBaseline.value = styleOverride.value ? JSON.stringify(styleForm.value) : "";
     eraseBlocks.value = (revision?.eraseBlocks ?? []).map((block) => ({
       ...block,
       bbox: [...block.bbox] as [number, number, number, number],
     }));
-    const kept = new Set(eraseBlocks.value.map((block) => block.id).filter(Boolean));
-    eraseBlockRunState.value = Object.fromEntries(
-      Object.entries({ ...readStoredEraseStates(), ...eraseBlockRunState.value }).filter(
-        ([id, state]) => kept.has(id) && state !== "running",
-      ),
-    );
-    eraseBlockBusy.value = Object.fromEntries(
-      Object.entries(eraseBlockBusy.value).filter(([id]) => kept.has(id)),
-    );
     if (
       !selectedSegmentId.value ||
       !translationSegments.value.some((segment) => segment.id === selectedSegmentId.value)
@@ -1259,13 +853,6 @@ function hydrateEditor(): void {
     candidatesBySegment.value = {};
     selectedCandidates.value = {};
     candidateError.value = null;
-    // 保存/自动刷新后保留仍在的选框选择，避免缩放后突然失去手柄。
-    if (
-      selectedEraseBlockId.value &&
-      !eraseBlocks.value.some((block) => block.id === selectedEraseBlockId.value)
-    ) {
-      selectedEraseBlockId.value = null;
-    }
   } finally {
     hydrating = false;
     undoPending.value = null;
@@ -1275,57 +862,6 @@ function hydrateEditor(): void {
       clearTimeout(undoTimer);
       undoTimer = undefined;
     }
-  }
-}
-
-/** 从 04 positions 产物读取 fps；失败时保持 30fps 兜底。 */
-async function loadProjectFps(): Promise<void> {
-  const requestedId = projectId.value;
-  const assets = project.value?.assets ?? [];
-  const candidates = [
-    ...assets.filter((asset) => asset.status === "ready" && asset.name === "subtitle_positions.json"),
-    ...assets.filter((asset) => asset.status === "ready" && asset.name === "srt_positions.json"),
-  ];
-  for (const asset of candidates) {
-    try {
-      const response = await fetch(`yaomu-asset://asset/${encodeURIComponent(asset.id)}`);
-      if (!response.ok || projectId.value !== requestedId) continue;
-      const data: unknown = await response.json();
-      if (Array.isArray(data)) {
-        const first = data.find(
-          (item): item is { start_frame?: number; start_ms?: number } =>
-            typeof item === "object" && item !== null,
-        );
-        if (
-          first &&
-          Number.isFinite(first.start_frame) &&
-          Number.isFinite(first.start_ms) &&
-          Number(first.start_ms) > 0
-        ) {
-          const fps = Number(first.start_frame) / (Number(first.start_ms) / 1000);
-          if (fps > 1 && fps < 240) projectFps.value = fps;
-          return;
-        }
-      } else if (typeof data === "object" && data !== null) {
-        const fps = Number((data as { fps?: unknown }).fps);
-        if (Number.isFinite(fps) && fps > 1 && fps < 240) {
-          projectFps.value = fps;
-          return;
-        }
-      }
-    } catch {
-      // 自定义协议在测试夹具/无桥环境不可用时保持兜底帧率。
-    }
-  }
-}
-
-/** 完整 Project 响应不含列表序号，补读一次摘要；失败时回退短 ID。 */
-async function loadProjectSeq(): Promise<void> {
-  try {
-    const summaries = await api.listProjects();
-    projectSeq.value = summaries.find((item) => item.id === projectId.value)?.seq;
-  } catch {
-    projectSeq.value = undefined;
   }
 }
 
@@ -1365,11 +901,7 @@ async function load(
     project.value = next;
     loadError.value = null;
     const translations = next.tracks.filter((track) => track.type === "translation");
-    const caps = correctionCapabilities(next.runs, next.tracks);
-    const hasSourceTrack = next.tracks.some((track) => track.type === "transcription");
-    // 没有译文轨时，只要项目有源字幕/样式/擦除能力仍可进入对应页签；
-    // 真正没有任何可校正内容时才按“无译文轨”拒绝。
-    if (!translations.length && !hasSourceTrack && !caps.style && !caps.erase) {
+    if (!translations.length) {
       loadError.value = messageNotice("mcs.noTranslation");
       return "failed";
     }
@@ -1382,7 +914,6 @@ async function load(
       translations.at(-1)?.language ??
       "";
     hydrateEditor();
-    void loadProjectFps();
     resetStagePlayback();
     recoveryNotice.value = false;
     saveRefreshPending.value = false;
@@ -1418,23 +949,8 @@ function plainEraseBlockList(blocks: EraseBlock[]): EraseBlock[] {
   }));
 }
 
-/**
- * 整轨保存时，Core 只接受引用“本次提交里带稳定 ID 的句段”的擦除块。
- * 拆分/合并会删除旧句段 ID 或产生新句段（保存时 ID 为空），因此这些块的
- * segment_id 必须清空；擦除几何本来由 start/end + bbox 决定，不依赖句段关联。
- */
-function eraseBlocksForSave(
-  blocks: EraseBlock[],
-  segments: Segment[],
-  baselineMap: Record<string, string>,
-): EraseBlock[] {
-  const stableIds = new Set(
-    segments.filter((segment) => baselineMap[segment.id] !== undefined).map((segment) => segment.id),
-  );
-  return plainEraseBlockList(blocks).map((block) => {
-    if (!block.segmentId || stableIds.has(block.segmentId)) return block;
-    return { ...block, segmentId: undefined };
-  });
+function plainEraseBlocks(): EraseBlock[] {
+  return plainEraseBlockList(eraseBlocks.value);
 }
 
 /** 按轨构造保存输入；新段规则与现有整轨保存一致。 */
@@ -1470,17 +986,16 @@ async function persistCorrections(
   options: { notify?: boolean } = {},
 ): Promise<PersistOutcome | null> {
   const track = translationTrack.value;
-  const source = sourceTrack.value;
-  if ((!track && !sourceOnly.value) || saving.value || hasErrors.value) return null;
-  const sourceNeedsSave = !sourceOnly.value && sourceDirty.value && Boolean(source);
-  const primaryNeedsSave = segmentsDirty.value || styleDirty.value || eraseDirty.value;
-  if (!sourceNeedsSave && !primaryNeedsSave) return null;
+  if (!track || saving.value || hasErrors.value) return null;
+  const sourceNeedsSave = sourceDirty.value && Boolean(sourceTrack.value);
+  const translationNeedsSave = segmentsDirty.value || styleDirty.value;
+  if (!sourceNeedsSave && !translationNeedsSave) return null;
   saving.value = true;
   notice.value = null;
   let savedTranslation: SubtitleRevision | undefined;
-  let savedPrimary: SubtitleRevision | undefined;
   try {
-    if (sourceNeedsSave && source) {
+    if (sourceNeedsSave && sourceTrack.value) {
+      const source = sourceTrack.value;
       const sourceRev = sourceRevision.value;
       const savedSource = await api.saveSubtitle({
         trackId: source.id,
@@ -1488,47 +1003,23 @@ async function persistCorrections(
         segments: buildTrackSegments(sourceSegments.value, sourceBaseline.value),
         // 源轨不可编辑样式/擦除；原样回传当前 revision，避免保存时丢占位块。
         style: sourceRev?.style ? plainStyle(sourceRev.style) : undefined,
-        eraseBlocks: eraseBlocksForSave(
-          sourceRev?.eraseBlocks ?? [],
-          sourceSegments.value,
-          sourceBaseline.value,
-        ),
+        eraseBlocks: plainEraseBlockList(sourceRev?.eraseBlocks ?? []),
       });
       sourceSegments.value = savedSource.segments.map((segment) => ({ ...segment }));
       sourceBaseline.value = Object.fromEntries(
         savedSource.segments.map((segment) => [segment.id, segmentKey(segment)]),
       );
     }
-    if (primaryNeedsSave) {
-      if (track) {
-        const revision = translationRevision.value;
-        savedTranslation = await api.saveSubtitle({
-          trackId: track.id,
-          baseRevisionId: revision?.id ?? track.currentRevisionId,
-          segments: buildTrackSegments(translationSegments.value, baseline.value),
-          // 整轨替换：仅用户实际改动样式时提交；擦除块始终回传已读块。
-          style: styleDirty.value ? plainStyle(styleForm.value) : undefined,
-          eraseBlocks: eraseBlocksForSave(
-            eraseBlocks.value,
-            translationSegments.value,
-            baseline.value,
-          ),
-        });
-      } else if (source) {
-        // 源字幕/擦除工具没有译文轨：主编辑区直接保存到源轨。
-        const sourceRev = sourceRevision.value;
-        savedPrimary = await api.saveSubtitle({
-          trackId: source.id,
-          baseRevisionId: sourceRev?.id ?? source.currentRevisionId,
-          segments: buildTrackSegments(translationSegments.value, baseline.value),
-          style: sourceRev?.style ? plainStyle(sourceRev.style) : undefined,
-          eraseBlocks: eraseBlocksForSave(
-            eraseBlocks.value,
-            translationSegments.value,
-            baseline.value,
-          ),
-        });
-      }
+    if (translationNeedsSave) {
+      const revision = translationRevision.value;
+      savedTranslation = await api.saveSubtitle({
+        trackId: track.id,
+        baseRevisionId: revision?.id ?? track.currentRevisionId,
+        segments: buildTrackSegments(translationSegments.value, baseline.value),
+        // 整轨替换：只在用户显式覆盖时提交 style；擦除块始终回传已读块。
+        style: styleOverride.value ? plainStyle(styleForm.value) : undefined,
+        eraseBlocks: plainEraseBlocks(),
+      });
     }
     // 全部成功后才做权威重读；force 只绕过 dirty 检查，不绕过代次校验。
     const outcome = await load({ force: true });
@@ -1536,14 +1027,13 @@ async function persistCorrections(
       saveRefreshPending.value = false;
       recoveryNotice.value = false;
       saveState.value = "idle";
-      // 保存成功只用标题下的“已保存 HH:mm”，不占用全局提示区。
-      notice.value = null;
+      if (options.notify !== false) notice.value = messageNotice("mcs.saved");
     } else {
       // PUT 已成功但快照未应用：保留草稿与旧基准，明确提示需重新读取，不自动重放 PUT。
       saveRefreshPending.value = true;
       saveState.value = "refresh-pending";
     }
-    const savedRevision = translationRevision.value ?? savedTranslation ?? savedPrimary;
+    const savedRevision = translationRevision.value ?? savedTranslation;
     if (!savedRevision) return null;
     return { saved: savedRevision, applied: outcome === "applied" };
   } catch (err) {
@@ -1578,7 +1068,7 @@ async function saveNow(
   if (
     !dirty.value ||
     hasErrors.value ||
-    (!translationTrack.value && !sourceOnly.value) ||
+    !translationTrack.value ||
     saveState.value === "refresh-pending"
   ) {
     return null;
@@ -1714,76 +1204,53 @@ function resetStagePlayback(): void {
   setStageMode(stageMode.value);
 }
 
-const stageSubtitleText = computed(
-  () =>
-    translationSegments.value.find(
-      (segment) =>
-        stageCurrentMs.value >= segment.startMs && stageCurrentMs.value <= segment.endMs,
-    )?.text ?? "",
+const activeStageSegment = computed(() =>
+  translationSegments.value.find(
+    (segment) => stageCurrentMs.value >= segment.startMs && stageCurrentMs.value <= segment.endMs,
+  ),
 );
-/** 译文预览样式：仅用于纯净版画面叠加，不写回 revision。 */
-const stageSubtitleStyle = computed<Record<string, string>>(() => {
-  const style = styleForm.value;
-  const result: Record<string, string> = {};
-  if (style.font && style.font.trim()) result.fontFamily = style.font.trim();
-  if (style.align) result.textAlign = style.align;
-  if (style.bold) result.fontWeight = "700";
-  // 字号保留契约语义：0~1 相对短边，>1 为 1080p 基准像素；由舞台按实际画面换算。
-  if (style.fontSize !== undefined && style.fontSize > 0) {
-    result.fontSize = String(style.fontSize);
-  }
-  if (style.lineSpacing !== undefined) {
-    result.lineHeight =
-      style.lineSpacing >= 1 ? `${style.lineSpacing}px` : String(1 + style.lineSpacing);
-  }
-  if (style.background) result.background = style.background;
-
-  // 描边/阴影：[0,1) 相对字号（em），≥1 为 1080p 基准像素。
-  const cssLength = (value: number): string => (value < 1 ? `${value}em` : `${value}px`);
-  if (style.outline?.color) {
-    const width = style.outline.width ?? 2;
-    result.textShadow = width > 0 ? `0 0 ${cssLength(width)} ${style.outline.color}` : "none";
-  } else if (style.shadow?.color) {
-    const x = style.shadow.x ?? 0;
-    const y = style.shadow.y ?? 1;
-    const blur = style.shadow.blur ?? 2;
-    result.textShadow = `${cssLength(x)} ${cssLength(y)} ${cssLength(blur)} ${style.shadow.color}`;
-  }
-  if (style.y !== undefined) {
-    // y 与 Core 同口径：0-1 相对、≥1 为 1080p 基准像素。
-    const fraction = style.y > 1 ? style.y / 1080 : style.y;
-    result.bottom = `${Math.max(2, Math.min(92, (1 - fraction) * 100))}%`;
-  }
-  // x 与 Core 同口径：0-1 相对画面宽，≥1 为 1920 基准像素；水平和垂直都用百分比
-  // 定位，才能跟随画面实际比例缩放。默认 0.5 保持居中。
-  const xValue = style.x ?? 0.5;
-  const xPercent = Math.max(2, Math.min(98, xValue > 1 ? (xValue / 1920) * 100 : xValue * 100));
-  const align = style.align ?? "center";
-  result.left = `${xPercent}%`;
-  result.right = "auto";
-  if (align === "left") {
-    result.transform = "translateX(0)";
-    result.maxWidth = `${Math.max(10, Math.min(84, 96 - xPercent))}%`;
-  } else if (align === "right") {
-    result.transform = "translateX(-100%)";
-    result.maxWidth = `${Math.max(10, Math.min(84, xPercent - 2))}%`;
-  } else {
-    result.transform = "translateX(-50%)";
-    result.maxWidth = "84%";
-  }
-  return result;
-});
 const stageSegments = computed(() =>
   translationSegments.value.map((segment) => {
     const { startMs, endMs } = segmentWindow(segment);
     return { id: segment.id, startMs, endMs, text: segment.text };
   }),
 );
+const stageSubtitleText = computed(() => activeStageSegment.value?.text ?? "");
 const stageAuditionLabel = computed(() =>
   playback.kind === "audio" && playback.key.startsWith("candidate:")
     ? t("mcs.stage.audition")
     : "",
 );
+/** 样式预览只做映射展示，不写回 revision；无字段时使用默认媒体字幕样式。 */
+const stageSubtitleStyle = computed<Record<string, string>>(() => {
+  const style = styleOverride.value ? styleForm.value : effectiveStyle.value;
+  const result: Record<string, string> = {};
+  if (style.align) result.textAlign = style.align;
+  if (style.bold) result.fontWeight = "700";
+  if (style.fontSize !== undefined && style.fontSize > 0) {
+    result.fontSize = `${style.fontSize}px`;
+  }
+  if (style.lineSpacing !== undefined) {
+    result.lineHeight =
+      style.lineSpacing >= 1 ? `${style.lineSpacing}px` : String(1 + style.lineSpacing);
+  }
+  if (style.background) result.background = style.background;
+  if (style.outline?.color) {
+    const width = Math.max(1, style.outline.width ?? 1);
+    result.textShadow = `0 0 ${width}px ${style.outline.color}`;
+  } else if (style.shadow?.color) {
+    result.textShadow = `${style.shadow.x ?? 0}px ${style.shadow.y ?? 1}px ${
+      style.shadow.blur ?? 2
+    }px ${style.shadow.color}`;
+  }
+  if (style.y !== undefined) {
+    // y 与 Core 同口径：0-1 相对、≥1 为 1080p 基准像素。
+    const fraction = style.y > 1 ? style.y / 1080 : style.y;
+    result.bottom = `${Math.max(2, Math.min(92, (1 - fraction) * 100))}%`;
+  }
+  return result;
+});
+
 function onPlaybackError(): void {
   // AssetPlayer 的失败键固定为已注册的播放失败文案；不把运行时字符串当键。
   playback.playing = false;
@@ -1832,14 +1299,12 @@ function openExport(): void {
 }
 
 // ---- 重新合成（当前语种） ----
-/** 右上角直接重新合成：打开进度面板并立即提交，不再经过“确认译文”步骤。 */
 function openRemix(): void {
   remixOpen.value = true;
   remixBusy.value = false;
   remixDone.value = false;
   remixStatus.value = null;
   remixError.value = null;
-  void startRemix();
 }
 
 function stopRemixPolling(): void {
@@ -1969,7 +1434,7 @@ async function startRemix(): Promise<void> {
       if (!isRemixCurrent(token)) return;
       if (!outcome) {
         remixBusy.value = false;
-        remixError.value = notice.value?.error ? notice.value : messageNotice("mcs.saveFailed");
+        remixError.value = notice.value ?? messageNotice("mcs.saveFailed");
         return;
       }
       if (!outcome.applied || translationRevision.value?.id !== outcome.saved.id) {
@@ -2080,8 +1545,8 @@ function onPageKeydown(event: KeyboardEvent): void {
     }
     if (!event.shiftKey) {
       const numeric = Number(event.key);
-      if (Number.isInteger(numeric) && numeric >= 1 && numeric <= availableTabs.value.length) {
-        const tab = availableTabs.value[numeric - 1];
+      if (Number.isInteger(numeric) && numeric >= 1 && numeric <= TAB_ORDER.length) {
+        const tab = TAB_ORDER[numeric - 1];
         if (tab) {
           event.preventDefault();
           activeTab.value = tab;
@@ -2099,24 +1564,6 @@ const expandedCandidateId = computed(() =>
   expandedSegmentId.value ? selectedCandidates.value[expandedSegmentId.value] : undefined,
 );
 const candidateLanguage = computed(() => translationTrack.value?.language ?? "");
-/** 参考句选项：当前句 + 同语种所有译文句（序号即句段顺序）。 */
-const candidateReferenceOptions = computed(() => [
-  { value: "", label: t("pipeline.candidates.referenceCurrent") },
-  ...editorRows.value.map((row, index) => {
-    // 参考音色来自该句原文音轨；下拉同时带出原文与译文，避免只看到译文时无法判断原声内容。
-    const original = row.original?.text.trim() ?? "";
-    const translation = row.translation.text.trim();
-    const content =
-      original && translation && original !== translation
-        ? `${original} · ${translation}`
-        : original || translation;
-    const clipped = content.length > 42 ? `${content.slice(0, 42)}…` : content;
-    return {
-      value: row.translation.id,
-      label: `${String(index + 1).padStart(2, "0")} · ${clipped}`,
-    };
-  }),
-]);
 
 /**
  * 候选生成绑定最近一次 Run（Core 取项目最新 Run 派发）。已成功 Run 在完成后
@@ -2151,17 +1598,15 @@ async function readCandidates(
   segmentId: string,
   language: string,
   knownCount: number,
-  expectedCount = 1,
 ): Promise<AudioCandidate[]> {
-  const target = knownCount + Math.max(1, expectedCount);
-  const deadline = Date.now() + 90_000;
+  const deadline = Date.now() + 8_000;
   let list = await api.listCandidates(segmentId, language);
   while (Date.now() < deadline) {
-    if (list.length >= target) return list;
-    await delay(500);
+    if (list.length > knownCount) return list;
+    await delay(400);
     list = await api.listCandidates(segmentId, language);
   }
-  if (list.length < target) notice.value = messageNotice("pipeline.candidates.pending");
+  if (list.length === knownCount) notice.value = messageNotice("pipeline.candidates.pending");
   return list;
 }
 
@@ -2197,17 +1642,14 @@ async function loadCandidatesFor(segmentId: string): Promise<void> {
 }
 
 function toggleCandidates(id: string): void {
-  if (!hasClone.value) return;
   if (expandedSegmentId.value === id) {
     expandedSegmentId.value = null;
     return;
   }
-  if (expandedSegmentId.value !== id) candidateReferenceId.value = "";
   selectedSegmentId.value = id;
   expandedSegmentId.value = id;
   candidateError.value = null;
-  // 每次展开都从 Core 重读，避免抽卡追加后仍展示旧的候选缓存。
-  void loadCandidatesFor(id);
+  if (!candidatesBySegment.value[id]) void loadCandidatesFor(id);
 }
 
 async function ensureCandidates(force = false): Promise<void> {
@@ -2226,22 +1668,9 @@ async function ensureCandidates(force = false): Promise<void> {
         // 运行已结束：只读回既有候选，不再派发新任务。
         if (force) notice.value = messageNotice("pipeline.candidates.terminal");
       } else {
-        const drawCount = force
-          ? Math.min(MAX_DRAW_COUNT, Math.max(1, candidateCount.value))
-          : 1;
         const knownCount = force ? candidates.length : 0;
-        await api.generateCandidates({
-          segmentId,
-          language: candidateLanguage.value,
-          referenceSegmentId: candidateReferenceId.value || undefined,
-          candidateCount: drawCount,
-        });
-        candidates = await readCandidates(
-          segmentId,
-          candidateLanguage.value,
-          knownCount,
-          drawCount,
-        );
+        await api.generateCandidates({ segmentId, language: candidateLanguage.value });
+        candidates = await readCandidates(segmentId, candidateLanguage.value, knownCount);
       }
     }
     candidatesBySegment.value = { ...candidatesBySegment.value, [segmentId]: candidates };
@@ -2249,305 +1678,6 @@ async function ensureCandidates(force = false): Promise<void> {
     candidateError.value = errorNotice(err, "pipeline.candidates.error");
   } finally {
     candidateLoading.value = false;
-  }
-}
-
-function setCandidateCount(value: number): void {
-  candidateCount.value = Math.min(MAX_DRAW_COUNT, Math.max(1, Math.floor(value) || 1));
-}
-
-// ---- 擦除块：视频上拖拽框选，随当前译文 revision 一起保存 ----
-let eraseSeq = 0;
-function nextEraseBlockId(): string {
-  eraseSeq += 1;
-  return `local-eb-${Date.now().toString(36)}-${eraseSeq}`;
-}
-
-const eraseEditable = computed(
-  () => playbackSupported && mediaKind.value === "video" && Boolean(sourceAssetId.value),
-);
-const MAX_ERASE_BLOCK_AREA = 90000;
-const eraseBlockTooLarge = computed(() =>
-  eraseBlocks.value.some(
-    (block) =>
-      (block.bbox[2] - block.bbox[0]) * (block.bbox[3] - block.bbox[1]) >
-      MAX_ERASE_BLOCK_AREA,
-  ),
-);
-function setEraseRunState(ids: string[], state: EraseBlockRunState): void {
-  if (ids.length === 0) return;
-  const next = { ...eraseBlockRunState.value };
-  for (const id of ids) next[id] = state;
-  eraseBlockRunState.value = next;
-}
-
-function setEraseBlockBusy(ids: string[], busy: boolean): void {
-  if (ids.length === 0) return;
-  const next = { ...eraseBlockBusy.value };
-  for (const id of ids) {
-    if (busy) next[id] = true;
-    else delete next[id];
-  }
-  eraseBlockBusy.value = next;
-}
-
-const eraseSubmittable = computed(
-  () =>
-    eraseBlocks.value.length > 0 &&
-    !eraseBlockTooLarge.value &&
-    !eraseBusy.value &&
-    Boolean(translationTrack.value) &&
-    Boolean(translationRevision.value) &&
-    !hasErrors.value &&
-    saveState.value !== "refresh-pending",
-);
-
-function addEraseBlock(input: {
-  startMs: number;
-  endMs: number;
-  bbox: [number, number, number, number];
-  segmentId?: string;
-  source?: "clean" | "source";
-}): void {
-  const block: EraseBlock = {
-    id: nextEraseBlockId(),
-    segmentId: input.segmentId,
-    startMs: Math.max(0, Math.round(input.startMs)),
-    endMs: Math.max(1, Math.round(input.endMs)),
-    bbox: [...input.bbox],
-    source: input.source ?? "clean",
-  };
-  if (block.endMs <= block.startMs) block.endMs = block.startMs + 500;
-  eraseBlocks.value = [...eraseBlocks.value, block];
-  selectedEraseBlockId.value = block.id ?? null;
-  if (block.id) setEraseRunState([block.id], "idle");
-  notice.value = messageNotice("mcs.erase.added");
-}
-
-function addDefaultEraseBlock(): void {
-  const asset = project.value?.assets.find((item) => item.id === sourceAssetId.value);
-  const width = asset?.meta?.width ?? 1280;
-  const height = asset?.meta?.height ?? 720;
-  const boxWidth = Math.max(40, Math.round(width * 0.4));
-  const boxHeight = Math.max(36, Math.round(height * 0.18));
-  const x1 = Math.round((width - boxWidth) / 2);
-  const y1 = Math.round((height - boxHeight) / 2);
-  const fps = projectFps.value > 0 ? projectFps.value : 30;
-  const total = Math.max(0, totalFrames.value);
-  // 新增选框默认从当前播放帧开始，一直覆盖到视频结尾；随后可再调整。
-  const startFrame = Math.min(currentFrame.value, total);
-  const endFrame = Math.max(startFrame, total);
-  const startMs = (startFrame / fps) * 1000;
-  addEraseBlock({
-    startMs,
-    endMs: Math.max(startMs + 1, (endFrame / fps) * 1000),
-    bbox: [x1, y1, x1 + boxWidth, y1 + boxHeight],
-    source: stageMode.value === "final" ? "clean" : "source",
-  });
-}
-
-/** 选中选框时把预览定位到该选框的起始帧，方便直接核对擦除区间。 */
-function selectEraseBlock(id: string): void {
-  selectedEraseBlockId.value = id;
-  const block = eraseBlocks.value.find((item) => item.id === id);
-  if (!block) return;
-  seekStageMs(block.startMs);
-}
-
-function removeEraseBlock(id: string): void {
-  eraseBlocks.value = eraseBlocks.value.filter((block) => block.id !== id);
-  if (selectedEraseBlockId.value === id) selectedEraseBlockId.value = null;
-  const states = { ...eraseBlockRunState.value };
-  delete states[id];
-  eraseBlockRunState.value = states;
-  const busy = { ...eraseBlockBusy.value };
-  delete busy[id];
-  eraseBlockBusy.value = busy;
-  notice.value = messageNotice("mcs.erase.cleared.one");
-}
-
-function clearEraseBlocks(): void {
-  if (eraseBlocks.value.length === 0) return;
-  eraseBlocks.value = [];
-  selectedEraseBlockId.value = null;
-  eraseBlockRunState.value = {};
-  eraseBlockBusy.value = {};
-  notice.value = messageNotice("mcs.erase.cleared");
-}
-
-function updateEraseBlock(
-  id: string,
-  patch: { startMs?: number; endMs?: number; bbox?: [number, number, number, number] },
-): void {
-  eraseBlocks.value = eraseBlocks.value.map((block) => {
-    if (block.id !== id) return block;
-    return {
-      ...block,
-      ...patch,
-      bbox: patch.bbox ? [...patch.bbox] : block.bbox,
-    };
-  });
-  // 几何/时间被修改后，旧的“已完成”不再可信，需重新提交。
-  setEraseRunState([id], "idle");
-}
-
-async function runEraseTasks(
-  result: { taskIds: string[]; tasks: Array<{ taskId: string; blockIds: string[] }> },
-  relevantIds: string[],
-): Promise<boolean> {
-  const blocksByTask = new Map<string, string[]>();
-  if (result.tasks.length > 0) {
-    for (const task of result.tasks) blocksByTask.set(task.taskId, task.blockIds);
-  } else {
-    for (const taskId of result.taskIds) blocksByTask.set(taskId, relevantIds);
-  }
-  setEraseRunState(relevantIds, "running");
-  eraseStatus.value = messageNotice("mcs.erase.running");
-  const deadline = Date.now() + 10 * 60 * 1000;
-  const pending = new Set(result.taskIds);
-  let failed = false;
-  while (pending.size > 0 && Date.now() < deadline) {
-    await delay(1500);
-    for (const taskId of [...pending]) {
-      const task = await api.getTask(taskId);
-      const ids = blocksByTask.get(taskId) ?? relevantIds;
-      if (task.status === "SUCCEEDED") {
-        setEraseRunState(ids, "done");
-        pending.delete(taskId);
-      } else if (task.status === "FAILED" || task.status === "CANCELED") {
-        setEraseRunState(ids, "failed");
-        failed = true;
-        pending.delete(taskId);
-      }
-    }
-  }
-  if (pending.size > 0) {
-    for (const taskId of pending) {
-      setEraseRunState(blocksByTask.get(taskId) ?? relevantIds, "failed");
-    }
-    eraseError.value = messageNotice("mcs.erase.timeout");
-    eraseStatus.value = null;
-    return false;
-  }
-  await load({ force: true });
-  stageMode.value = "final";
-  stageCurrentMs.value = 0;
-  resetStagePlayback();
-  if (failed) {
-    eraseError.value = messageNotice("mcs.erase.failed");
-    eraseStatus.value = null;
-    return false;
-  }
-  eraseStatus.value = messageNotice("mcs.erase.done");
-  notice.value = messageNotice("mcs.erase.done");
-  return true;
-}
-
-async function submitEraseBlocks(): Promise<void> {
-  if (eraseBusy.value) return;
-  if (eraseBlocks.value.length === 0) {
-    eraseError.value = messageNotice("mcs.erase.needBlocks");
-    return;
-  }
-  if (eraseBlockTooLarge.value) {
-    eraseError.value = messageNotice("mcs.erase.tooLarge");
-    return;
-  }
-  if (hasErrors.value) {
-    eraseError.value = messageNotice("mcs.erase.failed");
-    return;
-  }
-  eraseBusy.value = true;
-  eraseError.value = null;
-  eraseStatus.value = messageNotice("mcs.erase.submitting");
-  const ids = eraseBlocks.value.map((block) => block.id).filter((id): id is string => Boolean(id));
-  try {
-    if (dirty.value) {
-      const outcome = await saveNow("manual");
-      if (!outcome?.applied) {
-        eraseError.value = notice.value ?? messageNotice("mcs.erase.failed");
-        eraseStatus.value = null;
-        return;
-      }
-    }
-    const track = editTrack.value;
-    const revision = editRevision.value;
-    if (!track || !revision) {
-      eraseError.value = messageNotice("mcs.erase.failed");
-      return;
-    }
-    const result = await api.executeEraseBlocks({
-      projectId: projectId.value,
-      trackId: track.id,
-      revisionId: revision.id,
-      fps: projectFps.value,
-      blockIds: ids,
-    });
-    if (result.taskIds.length === 0) {
-      eraseError.value = messageNotice("mcs.erase.failed");
-      return;
-    }
-    await runEraseTasks(result, ids);
-  } catch (err) {
-    setEraseRunState(ids, "failed");
-    eraseError.value = errorNotice(err, "mcs.erase.failed");
-    eraseStatus.value = null;
-  } finally {
-    eraseBusy.value = false;
-  }
-}
-
-async function rerunEraseBlock(id: string): Promise<void> {
-  if (eraseBusy.value || eraseBlockBusy.value[id]) return;
-  const block = eraseBlocks.value.find((item) => item.id === id);
-  if (!block) return;
-  const area = (block.bbox[2] - block.bbox[0]) * (block.bbox[3] - block.bbox[1]);
-  if (area > MAX_ERASE_BLOCK_AREA) {
-    eraseError.value = messageNotice("mcs.erase.tooLarge");
-    return;
-  }
-  if (hasErrors.value) {
-    eraseError.value = messageNotice("mcs.erase.failed");
-    return;
-  }
-  eraseBusy.value = true;
-  eraseError.value = null;
-  eraseStatus.value = messageNotice("mcs.erase.submitting");
-  setEraseBlockBusy([id], true);
-  try {
-    if (dirty.value) {
-      const outcome = await saveNow("manual");
-      if (!outcome?.applied) {
-        eraseError.value = notice.value ?? messageNotice("mcs.erase.failed");
-        eraseStatus.value = null;
-        return;
-      }
-    }
-    const track = editTrack.value;
-    const revision = editRevision.value;
-    if (!track || !revision) {
-      eraseError.value = messageNotice("mcs.erase.failed");
-      return;
-    }
-    const result = await api.executeEraseBlocks({
-      projectId: projectId.value,
-      trackId: track.id,
-      revisionId: revision.id,
-      fps: projectFps.value,
-      blockIds: [id],
-    });
-    if (result.taskIds.length === 0) {
-      eraseError.value = messageNotice("mcs.erase.failed");
-      return;
-    }
-    await runEraseTasks(result, [id]);
-  } catch (err) {
-    setEraseRunState([id], "failed");
-    eraseError.value = errorNotice(err, "mcs.erase.failed");
-    eraseStatus.value = null;
-  } finally {
-    setEraseBlockBusy([id], false);
-    eraseBusy.value = false;
   }
 }
 
@@ -2652,8 +1782,6 @@ watch(selectedSegmentId, (id) => {
   }
 });
 
-watch(eraseBlockRunState, () => persistEraseRunStates(), { deep: true });
-
 watch(selectedLanguage, () => {
   resetRemix();
   hydrateEditor();
@@ -2661,17 +1789,6 @@ watch(selectedLanguage, () => {
   resetStagePlayback();
   // 导出面板在本页打开时，交付审核绑定按语种重新读取。
   if (exportOpen.value) void loadReviews();
-});
-
-// 页签决定第二个预览位读取哪类产物；切换页签时立即切到对应资产。
-// 擦除校正默认以纯净版为定位画面，原片作为局部重擦来源。
-watch(activeTab, (tab) => {
-  if (tab === "erase" && finalAssetId.value) {
-    stageMode.value = "final";
-    resetStagePlayback();
-    return;
-  }
-  if (stageMode.value === "final") resetStagePlayback();
 });
 
 watch(remixOpen, (open) => {
@@ -2700,15 +1817,12 @@ watch(
 
 onMounted(() => {
   document.addEventListener("keydown", onPageKeydown);
-  document.addEventListener("mousedown", closeDownloadMenu);
   window.addEventListener("beforeunload", onBeforeUnload);
-  void loadProjectSeq();
   void load();
 });
 
 onBeforeUnmount(() => {
   document.removeEventListener("keydown", onPageKeydown);
-  document.removeEventListener("mousedown", closeDownloadMenu);
   window.removeEventListener("beforeunload", onBeforeUnload);
   clearSaveTimer();
   stopRemixPolling();
@@ -2721,13 +1835,13 @@ onBeforeUnmount(() => {
   <div class="mcs-page">
     <header class="mcs-top">
       <YmBackButton
-        :label="backLabel"
-        :text="backLabel"
-        @click="goBack"
+        :label="t('mcs.back')"
+        :text="t('mcs.back')"
+        @click="router.push(`/projects/${projectId}`)"
       />
       <span class="mcs-top__divider" aria-hidden="true"></span>
-      <span v-if="project?.id" class="mcs-top__id mono" :title="project.id">
-        <bdi dir="ltr">{{ t("workbench.card.id") }}:{{ projectDisplayId }}</bdi>
+      <span v-if="project?.episodeId" class="mcs-top__id mono">
+        <bdi dir="ltr">#{{ project.episodeId }}</bdi>
       </span>
       <div class="mcs-top__title">
         <h1 class="mcs-top__name truncate">{{ project?.name ?? t("mcs.title") }}</h1>
@@ -2771,8 +1885,8 @@ onBeforeUnmount(() => {
       </div>
       <div class="mcs-top__actions">
         <YmButton
-          size="md"
-          variant="secondary"
+          size="sm"
+          variant="primary"
           :loading="saving"
           :disabled="!canSave"
           @click="saveCorrections"
@@ -2780,74 +1894,9 @@ onBeforeUnmount(() => {
           {{ t("mcs.save") }}
         </YmButton>
       </div>
-      <div ref="downloadMenuRoot" class="mcs-top__download">
-        <YmIconButton
-          v-if="downloadItems.length"
-          name="download"
-          :label="t('workbench.card.download')"
-          :size="15"
-          :disabled="loading || !project"
-          :aria-expanded="downloadMenuOpen"
-          data-testid="mcs-download-open"
-          @click="toggleDownloadMenu"
-        />
-        <div
-          v-if="downloadMenuOpen && downloadItems.length"
-          class="mcs-download-menu"
-          role="menu"
-          data-testid="mcs-download-menu"
-        >
-          <button
-            v-for="item in regularDownloadItems"
-            :key="item.asset.id"
-            type="button"
-            role="menuitem"
-            class="mcs-download-menu__item"
-            :data-testid="`mcs-download-${item.asset.id}`"
-            @click="downloadProjectItem(item)"
-          >
-            <YmIcon
-              :name="
-                item.group === 'video'
-                  ? 'film'
-                  : item.group === 'audio'
-                    ? 'volume'
-                    : 'subtitles'
-              "
-              :size="15"
-            />
-            <span class="mcs-download-menu__main">
-              <span class="mcs-download-menu__label"><bdi dir="auto">{{ item.label }}</bdi></span>
-              <span class="mcs-download-menu__name" :title="item.filename">
-                <bdi dir="auto">{{ item.filename }}</bdi>
-              </span>
-            </span>
-            <span class="mcs-download-menu__ext mono"><bdi dir="ltr">{{ item.extension }}</bdi></span>
-          </button>
-          <button
-            v-if="sliceDownloadItems.length"
-            type="button"
-            role="menuitem"
-            class="mcs-download-menu__item mcs-download-menu__item--folder"
-            data-testid="mcs-download-dub-slice-folder"
-            @click="openSliceDialog"
-          >
-            <YmIcon name="folder" :size="15" />
-            <span class="mcs-download-menu__main">
-              <span class="mcs-download-menu__label">
-                {{ t("workbench.card.dl.dubSliceFolder", { count: sliceDownloadItems.length }) }}
-              </span>
-            </span>
-            <span v-if="sliceDownloadItems[0]" class="mcs-download-menu__ext mono">
-              <bdi dir="ltr">{{ sliceDownloadItems[0].extension }}</bdi>
-            </span>
-          </button>
-        </div>
-      </div>
       <YmIconButton
-        v-if="translationTrack"
         class="mcs-top__export"
-        name="gear"
+        name="download"
         :label="t('pipeline.export.title')"
         :size="15"
         :disabled="loading || !project"
@@ -2855,10 +1904,9 @@ onBeforeUnmount(() => {
         @click="openExport"
       />
       <YmButton
-        v-if="translationTrack"
         class="mcs-top__remix"
-        size="md"
-        variant="primary"
+        size="sm"
+        variant="secondary"
         icon="play"
         :aria-label="t('mcs.remix.button')"
         :disabled="!translationTrack || remixBusy || saving || !runForLanguage"
@@ -2869,42 +1917,34 @@ onBeforeUnmount(() => {
       </YmButton>
     </header>
 
-    <div
-      v-if="noticeVisibleText || sourceStale || sourceUnknown || recoveryNotice || saveRefreshPending"
-      class="mcs-notices"
+    <p v-if="noticeText" class="mcs-notice" role="status"><bdi>{{ noticeText }}</bdi></p>
+    <p
+      v-if="sourceStale"
+      class="mcs-notice mcs-source-warning"
+      role="status"
+      data-testid="source-changed-notice"
     >
-      <YmNotice v-if="noticeVisibleText" :tone="noticeTone">
-        <bdi>{{ noticeVisibleText }}</bdi>
-      </YmNotice>
-      <YmNotice
-        v-if="sourceStale"
-        tone="warning"
-        data-testid="source-changed-notice"
-      >
-        <bdi>{{ t("mcs.source.changed") }}</bdi>
-      </YmNotice>
-      <YmNotice
-        v-else-if="sourceUnknown"
-        tone="warning"
-        data-testid="source-unknown-notice"
-      >
-        <bdi>{{ t("mcs.source.unknown") }}</bdi>
-      </YmNotice>
-      <YmNotice
-        v-if="recoveryNotice"
-        tone="warning"
-        data-testid="runtime-recovery-notice"
-      >
-        <bdi>{{ t("runtime.recovery.dirty") }}</bdi>
-      </YmNotice>
-      <YmNotice
-        v-if="saveRefreshPending"
-        tone="warning"
-        data-testid="save-refresh-pending"
-      >
-        <bdi>{{ t("mcs.savedReloadRequired") }}</bdi>
-      </YmNotice>
-    </div>
+      <bdi>{{ t("mcs.source.changed") }}</bdi>
+    </p>
+    <p
+      v-else-if="sourceUnknown"
+      class="mcs-notice mcs-source-warning"
+      role="status"
+      data-testid="source-unknown-notice"
+    >
+      <bdi>{{ t("mcs.source.unknown") }}</bdi>
+    </p>
+    <p
+      v-if="recoveryNotice"
+      class="mcs-notice"
+      role="status"
+      data-testid="runtime-recovery-notice"
+    >
+      <bdi>{{ t("runtime.recovery.dirty") }}</bdi>
+    </p>
+    <p v-if="saveRefreshPending" class="mcs-notice" role="status" data-testid="save-refresh-pending">
+      <bdi>{{ t("mcs.savedReloadRequired") }}</bdi>
+    </p>
 
     <div v-if="loading" class="mcs-state">
       <YmSpinner :size="22" />
@@ -2939,27 +1979,14 @@ onBeforeUnmount(() => {
           :duration-ms="mediaDurationMs"
           :subtitle-text="stageSubtitleText"
           :subtitle-style="stageSubtitleStyle"
-          :subtitle-overlay="stageSubtitleOverlay"
           :audition-label="stageAuditionLabel"
           :language-label="languageLabel"
           :duration-label="durationLabel"
           :segment-count="translationSegments.length"
-          :total-frames="totalFrames"
-          :current-frame="currentFrame"
-          :erase-active="activeTab === 'erase'"
-          :show-locator="activeTab === 'subtitle'"
-          :erase-editable="eraseEditable"
-          :erase-blocks="eraseBlocks"
-          :selected-erase-id="selectedEraseBlockId"
           @update:playing="playback.playing = $event"
           @update:mode="setStageMode"
           @update:current-ms="stageCurrentMs = $event"
           @seek-segment="auditionSegment"
-          @seek-frame="seekStageFrame"
-          @seek-ms="seekStageMs"
-          @add-erase-block="addEraseBlock"
-          @select-erase-block="selectEraseBlock"
-          @update-erase-block="updateEraseBlock"
           @error="onPlaybackError"
         />
       </section>
@@ -2967,20 +1994,38 @@ onBeforeUnmount(() => {
       <aside class="mcs-panel">
         <nav class="mcs-tabs" role="tablist">
           <button
-            v-for="tab in availableTabs"
-            :key="tab"
             type="button"
             role="tab"
-            :aria-selected="activeTab === tab"
-            :tabindex="activeTab === tab ? 0 : -1"
-            :class="{ 'is-active': activeTab === tab }"
-            @click="activeTab = tab"
+            :aria-selected="activeTab === 'subtitle'"
+            :tabindex="activeTab === 'subtitle' ? 0 : -1"
+            :class="{ 'is-active': activeTab === 'subtitle' }"
+            @click="activeTab = 'subtitle'"
           >
-            {{ t(`mcs.tab.${tab}`) }}
+            {{ t("mcs.tab.subtitle") }}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="activeTab === 'style'"
+            :tabindex="activeTab === 'style' ? 0 : -1"
+            :class="{ 'is-active': activeTab === 'style' }"
+            @click="activeTab = 'style'"
+          >
+            {{ t("mcs.tab.style") }}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="activeTab === 'erase'"
+            :tabindex="activeTab === 'erase' ? 0 : -1"
+            :class="{ 'is-active': activeTab === 'erase' }"
+            @click="activeTab = 'erase'"
+          >
+            {{ t("mcs.tab.erase") }}
           </button>
         </nav>
 
-        <div class="mcs-panel__body" :class="{ 'is-erase': activeTab === 'erase' }">
+        <div class="mcs-panel__body">
           <SubtitlePanel
             v-if="activeTab === 'subtitle'"
             :rows="editorRows"
@@ -2991,7 +2036,6 @@ onBeforeUnmount(() => {
             :languages="languageOptions"
             :language="selectedLanguage"
             :source-editable="Boolean(sourceTrack)"
-            :source-only="sourceOnly"
             :playing-id="playingSegmentId"
             :auditionable="auditionableSegments"
             :actions="segmentActions"
@@ -3001,10 +2045,6 @@ onBeforeUnmount(() => {
             :candidate-error="candidateErrorText"
             :candidate-disabled="!candidateGenerationAllowed"
             :candidate-disabled-reason="candidateTerminalHint"
-            :show-candidates="hasClone"
-            :reference-options="candidateReferenceOptions"
-            :reference-segment-id="candidateReferenceId"
-            :candidate-count="candidateCount"
             :selected-candidate-id="expandedCandidateId"
             :playing-candidate-id="playingCandidateId"
             @select="selectedSegmentId = $event"
@@ -3017,36 +2057,16 @@ onBeforeUnmount(() => {
             @toggle-candidates="toggleCandidates"
             @select-language="selectedLanguage = $event"
             @generate-candidates="regenerateCandidates"
-            @update:reference-segment-id="candidateReferenceId = $event"
-            @update:candidate-count="setCandidateCount"
             @choose="chooseCandidate"
             @audition-candidate="auditionCandidate"
           />
-          <StylePanel v-else-if="activeTab === 'style'" v-model="styleForm" />
-          <ErasePanel
-            v-else
-            :blocks="eraseBlocks"
-            :editable="eraseEditable"
-            :fps="projectFps"
-            :selected-id="selectedEraseBlockId"
-            :current-frame="currentFrame"
-            :total-frames="totalFrames"
-            :busy="eraseBusy"
-            :status="eraseStatusText"
-            :error="eraseErrorText"
-            :warning="eraseBlockTooLarge ? t('mcs.erase.tooLarge') : ''"
-            :can-submit="eraseSubmittable"
-            :run-states="eraseBlockRunState"
-            :block-busy="eraseBlockBusy"
-            @select="selectEraseBlock"
-            @add="addDefaultEraseBlock"
-            @remove="removeEraseBlock"
-            @clear="clearEraseBlocks"
-            @update="updateEraseBlock"
-            @seek-frame="seekStageFrame"
-            @rerun="rerunEraseBlock"
-            @submit="submitEraseBlocks"
+          <StylePanel
+            v-else-if="activeTab === 'style'"
+            v-model="styleForm"
+            :enabled="styleOverride"
+            @update:enabled="styleOverride = $event"
           />
+          <ErasePanel v-else :blocks="eraseBlocks" />
         </div>
       </aside>
     </div>
@@ -3059,12 +2079,12 @@ onBeforeUnmount(() => {
       @update:model-value="onLeaveDialogVisibility"
     >
       <p class="mcs-leave__body">{{ t("mcs.leave.body") }}</p>
-      <YmNotice v-if="hasErrors" class="mcs-leave__notice" tone="error">
+      <p v-if="hasErrors" class="mcs-leave__error" role="alert">
         {{ t("mcs.leave.errors") }}
-      </YmNotice>
-      <YmNotice v-else-if="leaveError" class="mcs-leave__notice" tone="error">
+      </p>
+      <p v-else-if="leaveError" class="mcs-leave__error" role="alert">
         {{ leaveError }}
-      </YmNotice>
+      </p>
       <template #footer>
         <YmButton variant="secondary" @click="cancelLeave">
           {{ t("mcs.leave.stay") }}
@@ -3109,36 +2129,6 @@ onBeforeUnmount(() => {
       </template>
     </YmDialog>
 
-    <YmDialog
-      :model-value="sliceDialogOpen"
-      :title="t('workbench.card.dl.dubSliceFolder', { count: sliceDownloadItems.length })"
-      @update:model-value="sliceDialogOpen = $event"
-    >
-      <div class="mcs-download-menu mcs-download-menu--dialog" role="menu">
-        <button
-          v-for="item in sliceDownloadItems"
-          :key="item.asset.id"
-          type="button"
-          role="menuitem"
-          class="mcs-download-menu__item"
-          :data-testid="`mcs-download-slice-${item.asset.id}`"
-          @click="downloadProjectItem(item)"
-        >
-          <YmIcon name="volume" :size="15" />
-          <span class="mcs-download-menu__main">
-            <span class="mcs-download-menu__label"><bdi dir="auto">{{ item.label }}</bdi></span>
-            <span class="mcs-download-menu__name" :title="item.filename">
-              <bdi dir="auto">{{ item.filename }}</bdi>
-            </span>
-          </span>
-          <span class="mcs-download-menu__ext mono"><bdi dir="ltr">{{ item.extension }}</bdi></span>
-        </button>
-      </div>
-      <template #footer="{ close }">
-        <YmButton variant="secondary" @click="close">{{ t("common.close") }}</YmButton>
-      </template>
-    </YmDialog>
-
     <RemixDialog
       :model-value="remixOpen"
       :remixing="remixBusy"
@@ -3148,9 +2138,11 @@ onBeforeUnmount(() => {
       :source-stale="sourceStale"
       :source-unknown="sourceUnknown"
       :language-label="languageLabel"
+      :can-submit="remixDialogEnabled"
       :status-text="remixStatusText"
       :error-text="remixErrorText"
       @update:model-value="remixOpen = $event"
+      @confirm="startRemix"
       @go-delivery="goDelivery"
     />
   </div>
@@ -3241,79 +2233,6 @@ onBeforeUnmount(() => {
 .mcs-top__export {
   flex: none;
 }
-.mcs-top__download {
-  position: relative;
-  flex: none;
-}
-.mcs-download-menu {
-  position: absolute;
-  top: calc(100% + 8px);
-  right: 0;
-  z-index: 60;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  width: min(360px, calc(100vw - 24px));
-  max-height: min(420px, calc(100vh - 96px));
-  padding: 6px;
-  overflow-y: auto;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface);
-  box-shadow: var(--shadow-lg);
-}
-.mcs-download-menu__item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 9px 10px;
-  border-radius: var(--radius-md);
-  color: var(--color-text);
-  text-align: start;
-}
-.mcs-download-menu__item:hover {
-  background: var(--color-surface-2);
-}
-.mcs-download-menu__item--folder {
-  background: var(--color-surface-2);
-}
-.mcs-download-menu__item--folder .mcs-download-menu__label {
-  font-weight: 600;
-}
-.mcs-download-menu--dialog {
-  position: static;
-  width: 100%;
-  max-height: 52vh;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  box-shadow: none;
-}
-.mcs-download-menu__main {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 0;
-}
-.mcs-download-menu__label {
-  min-width: 0;
-  font-size: var(--font-size-sm);
-  overflow-wrap: anywhere;
-}
-.mcs-download-menu__name {
-  overflow: hidden;
-  color: var(--color-text-faint);
-  font-size: 10px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.mcs-download-menu__ext {
-  flex: none;
-  color: var(--color-text-faint);
-  font-size: 10px;
-}
 .mcs-status {
   display: inline-flex;
   align-items: center;
@@ -3352,19 +2271,26 @@ onBeforeUnmount(() => {
 .mcs-status.is-refresh-pending {
   color: var(--color-warning-strong);
 }
-.mcs-notices {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  padding: var(--space-3) var(--page-gutter, 24px) 0;
+.mcs-notice {
+  margin: 0;
+  padding: var(--space-2) var(--page-gutter, 24px);
+  background: var(--color-surface-2);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+.mcs-notice.mcs-source-warning {
+  background: var(--color-warning-soft);
+  color: var(--color-warning-strong);
 }
 .mcs-leave__body {
   margin: 0;
   color: var(--color-text);
   line-height: 1.6;
 }
-.mcs-leave__notice {
+.mcs-leave__error {
   margin: var(--space-2) 0 0;
+  color: var(--color-error-strong);
+  font-size: var(--font-size-sm);
 }
 .mcs-state {
   display: flex;
@@ -3440,16 +2366,6 @@ onBeforeUnmount(() => {
   scrollbar-gutter: stable;
   padding: var(--space-3);
 }
-/* 擦除校正：顶部说明/提交区固定，只有选框列表滚动。 */
-.mcs-panel__body.is-erase {
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-.mcs-panel__body.is-erase > :deep(.erase-panel) {
-  flex: 1;
-  min-height: 0;
-}
 /*
  * 可用内容宽度不足时（窄窗或 125%/150% 界面缩放）先收起次要的顶栏信息，
  * 保证保存栏、标题与操作仍可见且页面没有横向溢出。
@@ -3487,10 +2403,6 @@ onBeforeUnmount(() => {
     overflow: visible;
   }
   .mcs-panel__body {
-    overflow: visible;
-  }
-  .mcs-panel__body.is-erase {
-    display: block;
     overflow: visible;
   }
 }

@@ -218,8 +218,8 @@ func TestPipelineArtifactCommitFlow(t *testing.T) {
 			t.Errorf("node %s tasks = %d, want 1", key, counts[key])
 		}
 	}
-	if counts[domain.NodeKeyClone] != 4 {
-		t.Errorf("clone tasks = %d, want 4 (one per segment + full dubbing track)", counts[domain.NodeKeyClone])
+	if counts[domain.NodeKeyClone] != 3 {
+		t.Errorf("clone tasks = %d, want 3 (one per segment)", counts[domain.NodeKeyClone])
 	}
 
 	// Task.language 现在对外可见：06/07/08 为目标语言，03/05 为空。
@@ -603,7 +603,7 @@ func TestPipelineExtractRetryKeepsParams(t *testing.T) {
 			if item.InputDigest != task.InputDigest {
 				t.Fatalf("extract input digest changed across retry: %s -> %s", task.InputDigest, item.InputDigest)
 			}
-			assertExtractParams(t, item, "en", "asr_ocr", "english")
+			assertExtractParams(t, item, "en", "asr", "")
 		}
 	}
 	if extractTasks != 1 {
@@ -793,16 +793,11 @@ func TestPipelineReusesProvidedTracks(t *testing.T) {
 		t.Fatalf("GetWorkflowRun: %v", err)
 	}
 	for _, node := range current.Nodes {
-		switch node.Key {
-		case domain.NodeKeySeparate:
-			if node.Status != domain.NodeStatusReused {
-				t.Fatalf("node %s status = %s, want reused", node.Key, node.Status)
-			}
-		case domain.NodeKeyExtract:
-			// 全流程含擦除：即使复用原文轨，04 仍必须产出 OCR positions。
-			if node.Status != domain.NodeStatusDone {
-				t.Fatalf("node %s status = %s, want done", node.Key, node.Status)
-			}
+		if node.Key != domain.NodeKeySeparate && node.Key != domain.NodeKeyExtract {
+			continue
+		}
+		if node.Status != domain.NodeStatusReused {
+			t.Fatalf("node %s status = %s, want reused", node.Key, node.Status)
 		}
 	}
 	tasks, err := e.st.ListRunTasks(ctx, run.ID)
@@ -810,20 +805,13 @@ func TestPipelineReusesProvidedTracks(t *testing.T) {
 		t.Fatalf("ListRunTasks: %v", err)
 	}
 	var translate domain.Task
-	extractTasks := 0
 	for _, task := range tasks {
 		switch task.NodeKey {
-		case domain.NodeKeySeparate:
-			t.Fatalf("node %s dispatched a task although the audio track is reused", task.NodeKey)
-		case domain.NodeKeyExtract:
-			extractTasks++
-			assertExtractParams(t, task, "en", "asr_ocr", "english")
+		case domain.NodeKeySeparate, domain.NodeKeyExtract:
+			t.Fatalf("node %s dispatched a task although the track is reused", task.NodeKey)
 		case domain.NodeKeyTranslate:
 			translate = task
 		}
-	}
-	if extractTasks != 1 {
-		t.Fatalf("extract tasks = %d, want 1 for erase OCR", extractTasks)
 	}
 	if translate.ID == "" {
 		t.Fatal("translate task was not created from the reused transcription track")

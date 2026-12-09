@@ -130,9 +130,6 @@ export interface SubtitleStyle {
 }
 
 /** revision 级擦除块占位（provisional）；当前只读，不派发擦除任务。 */
-/** 选框运行态：仅本地 UI 状态，不进入 revision 契约。 */
-export type EraseBlockRunState = "idle" | "running" | "done" | "failed";
-
 export interface EraseBlock {
   id?: ID;
   segmentId?: ID;
@@ -421,7 +418,6 @@ export interface CandidateSelection {
 /** 句级重抽受理（202）：只表示已创建新 attempt，候选通过列表读回。 */
 export interface SegmentCandidateJob {
   taskId: ID;
-  taskIds?: ID[];
   segmentId: ID;
   language: string;
   attemptNo: number;
@@ -603,15 +599,6 @@ export interface Project {
 }
 
 /** 项目列表用的轻量摘要。 */
-/** 项目卡片可直接展示的最新失败摘要（只含安全错误码与消息键）。 */
-export interface ProjectFailure {
-  taskId?: ID;
-  nodeKey?: string;
-  language?: string;
-  code?: string;
-  messageKey?: string;
-}
-
 export interface ProjectSummary {
   /** 本地项目序号（创建顺序，单调递增、不复用）；旧 Core 缺省时回退短 ID。 */
   seq?: number;
@@ -629,8 +616,6 @@ export interface ProjectSummary {
   totalDurationMs?: Millis;
   /** 最近一次 Run 的当前节点任务在等待执行器/资源；UI 用“等待资源”替代“运行中”。 */
   waitingResource?: boolean;
-  /** 最近一次 Run 最新失败任务的安全错误摘要；没有失败任务或旧 Core 时省略。 */
-  latestRunFailure?: ProjectFailure;
   /** 项目内字幕轨语言（去重），供列表搜索。 */
   languages?: string[];
   /** 项目内素材文件名（去重），供列表搜索。 */

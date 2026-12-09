@@ -1,7 +1,6 @@
 package service
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -56,9 +55,4 @@ func (s *Service) cacheDir() string { return filepath.Join(s.dataDir(), "cache")
 
 func (s *Service) exportsDir() string { return filepath.Join(s.dataDir(), "exports") }
 
-func (s *Service) workDir() string {
-	if dir := strings.TrimSpace(os.Getenv("YAOMU_WORK_DIR")); dir != "" {
-		return dir
-	}
-	return filepath.Join(s.dataDir(), "work")
-}
+func (s *Service) workDir() string { return filepath.Join(s.dataDir(), "work") }

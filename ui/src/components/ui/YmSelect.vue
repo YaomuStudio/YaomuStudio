@@ -203,13 +203,13 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   gap: 8px;
   width: 100%;
-  height: var(--control-height-md);
+  height: 32px;
   padding: 0 10px 0 12px;
   border: 1px solid var(--color-border-strong);
-  border-radius: var(--control-radius);
+  border-radius: var(--radius-md);
   background: var(--color-surface);
   color: var(--color-text);
-  font-size: var(--control-font-size);
+  font-size: var(--font-size-md);
   text-align: left;
   transition: border-color var(--motion-duration-base) var(--motion-ease-out), box-shadow var(--motion-duration-base) var(--motion-ease-out);
 }
@@ -262,11 +262,11 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   gap: 8px;
   width: 100%;
-  min-height: var(--control-height-md);
+  min-height: 32px;
   padding: 0 8px 0 10px;
   border-radius: var(--radius-sm);
   color: var(--color-text-muted);
-  font-size: var(--control-font-size);
+  font-size: var(--font-size-md);
   text-align: left;
 }
 .ym-select__option.is-active {

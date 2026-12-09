@@ -629,17 +629,6 @@ type Project struct {
 	Runs          []WorkflowRun   `json:"runs"`
 }
 
-// ProjectFailure 是项目卡片可直接展示的最新失败摘要。
-//
-// 只暴露安全错误码与消息键，不携带底层异常、命令、路径或模型原始输出。
-type ProjectFailure struct {
-	TaskID     ID     `json:"task_id,omitempty"`
-	NodeKey    string `json:"node_key,omitempty"`
-	Language   string `json:"language,omitempty"`
-	Code       string `json:"code,omitempty"`
-	MessageKey string `json:"message_key,omitempty"`
-}
-
 // ProjectSummary 是项目列表用的轻量摘要。
 type ProjectSummary struct {
 	Seq             int64      `json:"seq"`
@@ -658,8 +647,6 @@ type ProjectSummary struct {
 	// WaitingResource 表示最近一次 Run 的当前节点任务在等待执行器/资源；
 	// Run 本身仍是 RUNNING，UI 需要区分“运行中”和“等待资源”。
 	WaitingResource bool `json:"waiting_resource,omitempty"`
-	// LatestRunFailure 是最近一次 Run 最新失败任务的安全错误摘要；没有失败任务时省略。
-	LatestRunFailure *ProjectFailure `json:"latest_run_failure,omitempty"`
 	// Languages 是项目内字幕轨的目标/来源语言（去重），供项目列表搜索。
 	Languages []string `json:"languages,omitempty"`
 	// MaterialNames 是项目内素材文件名（去重），供项目列表搜索。

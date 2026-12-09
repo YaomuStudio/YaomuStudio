@@ -26,19 +26,20 @@ type frozenCloneAudioPlan struct {
 	Params   map[string]any
 }
 
-// cloneAudioAssemblyRequired 报告这次运行的克隆成品必须包含一条完整配音轨。
+// cloneAudioAssemblyRequired 报告这次运行的克隆成品必须是一条完整音轨。
 //
-// 音色克隆工具、全流程和含克隆的专属链路都产出完整配音轨，供下载与抽卡采用；
-// 全流程的最终交付仍是 08 成片，完整配音轨不替代成片审核。
+// 音色克隆工具和含克隆的专属链路都是这样。全流程的成品仍是 08 成片，
+// 不另做这条音频合成。
 func cloneAudioAssemblyRequired(run domain.WorkflowRun) bool {
-	switch run.Template {
-	case templateVoiceClone, templateFullPipeline:
+	if run.Template == templateVoiceClone {
 		return true
-	case templateCustomPipeline:
-		for _, node := range run.Nodes {
-			if node.Key == domain.NodeKeyClone {
-				return true
-			}
+	}
+	if run.Template != templateCustomPipeline {
+		return false
+	}
+	for _, node := range run.Nodes {
+		if node.Key == domain.NodeKeyClone {
+			return true
 		}
 	}
 	return false

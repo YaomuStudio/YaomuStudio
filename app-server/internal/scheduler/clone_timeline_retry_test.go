@@ -18,7 +18,7 @@ func TestCloneTimelineErrorsDoNotOfferRetryAction(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.code, func(t *testing.T) {
-			info := errorInfoFor(domain.Task{}, execadapter.Result{
+			info := errorInfoFor(execadapter.Result{
 				Error: &execadapter.ExecError{Code: tc.code, Message: "clone timeline rejected", Retryable: false},
 			})
 			if info.Code != domain.ErrorCodeInvalidRequest || info.MessageKey != tc.wantKey {

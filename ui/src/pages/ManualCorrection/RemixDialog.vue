@@ -20,12 +20,14 @@ defineProps<{
   /** 旧译文没有 input_revision_id，无法确认基于哪版源文。 */
   sourceUnknown?: boolean;
   languageLabel: string;
+  canSubmit: boolean;
   statusText: string;
   errorText: string;
 }>();
 
 const emit = defineEmits<{
   (e: "update:modelValue", v: boolean): void;
+  (e: "confirm"): void;
   (e: "go-delivery"): void;
 }>();
 </script>
@@ -66,11 +68,20 @@ const emit = defineEmits<{
         {{ t("mcs.remix.goDelivery") }}
       </YmButton>
       <YmButton
-        v-else
+        v-else-if="!remixing"
         variant="secondary"
         @click="emit('update:modelValue', false)"
       >
-        {{ t("common.close") }}
+        {{ t("mcs.remix.cancel") }}
+      </YmButton>
+      <YmButton
+        v-if="!done"
+        variant="primary"
+        :loading="remixing"
+        :disabled="remixing || !canSubmit"
+        @click="emit('confirm')"
+      >
+        {{ t("mcs.remix.confirm") }}
       </YmButton>
     </template>
   </YmDialog>

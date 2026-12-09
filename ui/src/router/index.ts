@@ -19,7 +19,6 @@ import SettingsDevices from "@/pages/Settings/Devices.vue";
 import SettingsPrivacy from "@/pages/Settings/Privacy.vue";
 import SettingsLocalApi from "@/pages/Settings/LocalApi.vue";
 import SettingsNotifications from "@/pages/Settings/Notifications.vue";
-import SettingsLogs from "@/pages/Settings/Logs.vue";
 import SettingsAbout from "@/pages/Settings/About.vue";
 import Models from "@/pages/Models/Index.vue";
 import Onboarding from "@/pages/Onboarding/Index.vue";
@@ -102,7 +101,6 @@ const routes: RouteRecordRaw[] = [
       { path: "privacy", name: "settings-privacy", component: SettingsPrivacy },
       { path: "local-api", name: "settings-local-api", component: SettingsLocalApi },
       { path: "notifications", name: "settings-notifications", component: SettingsNotifications },
-      { path: "logs", name: "settings-logs", component: SettingsLogs },
       { path: "about", name: "settings-about", component: SettingsAbout },
       { path: "models", name: "settings-models", component: Models },
     ],

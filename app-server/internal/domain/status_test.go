@@ -144,7 +144,7 @@ func TestRunTransitionTable(t *testing.T) {
 		RunStatusPauseRequested: statusSet(RunStatusPaused, RunStatusSucceeded, RunStatusPartial, RunStatusFailed, RunStatusCanceled),
 		RunStatusPaused:         statusSet(RunStatusQueued, RunStatusFailed, RunStatusCanceled),
 		RunStatusWaitingReview:  statusSet(RunStatusRunning, RunStatusPauseRequested, RunStatusSucceeded, RunStatusPartial, RunStatusFailed, RunStatusCanceled),
-		RunStatusPartial:        statusSet(RunStatusRunning),
+		RunStatusPartial:        {},
 		RunStatusSucceeded:      {},
 		RunStatusFailed:         statusSet(RunStatusRunning),
 		RunStatusCanceled:       {},

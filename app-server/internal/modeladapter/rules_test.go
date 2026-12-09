@@ -95,21 +95,6 @@ func TestExampleRulesFileLoads(t *testing.T) {
 	if len(rules.Adapters) == 0 {
 		t.Fatal("expected example adapters")
 	}
-	// MelBandRoformer 只能分离「人声(含演唱)/伴奏」，请求 voice 时必须声明
-	// dialogue_only_input=true，否则网关返回 400 unsupported_separation_capability。
-	var sep *Adapter
-	for i := range rules.Adapters {
-		if rules.Adapters[i].Slot == "separation" {
-			sep = &rules.Adapters[i]
-			break
-		}
-	}
-	if sep == nil {
-		t.Fatal("missing separation adapter")
-	}
-	if v, ok := sep.Request.Parameters["dialogue_only_input"].(bool); !ok || !v {
-		t.Fatalf("separation dialogue_only_input must be true, got %#v", sep.Request.Parameters["dialogue_only_input"])
-	}
 }
 
 func TestValidateRejectsUnknownErrorTarget(t *testing.T) {

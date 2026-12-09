@@ -20,7 +20,6 @@ async function makeCoreDir() {
   const python = path.join(coreDir, "python", "bin", "python3");
   await writeFile(python, "#!/bin/sh\n");
   await chmod(python, 0o755);
-  await writeFile(path.join(coreDir, "voice-clone.py"), "# bundled clone script\n");
   return { root, coreDir };
 }
 
@@ -106,7 +105,6 @@ test("complete POSIX resources inject runner, ffmpeg and ffprobe", async () => {
     assert.equal(result.env.YAOMU_RUNNER_BIN, path.join(coreDir, "yaomu-runner"));
     assert.equal(result.env.FFMPEG_BIN, path.join(coreDir, "ffmpeg"));
     assert.equal(result.env.FFPROBE_BIN, path.join(coreDir, "ffprobe"));
-    assert.equal(result.env.YAOMU_VOICE_CLONE_SCRIPT, path.join(coreDir, "voice-clone.py"));
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -185,33 +183,6 @@ test("Linux injects flashcli and mlstools found on PATH", async () => {
     assert.equal(result.env.FLASHCLI_BIN, path.join(toolDir, "flashcli"));
     assert.equal(result.env.YAOMU_CAPABILITY_EXECUTOR, "flashcli");
     assert.equal(result.env.MLSTOOLS_BIN, path.join(toolDir, "mlstools"));
-    assert.equal(result.env.YAOMU_VOICE_CLONE_SCRIPT, path.join(coreDir, "voice-clone.py"));
-  } finally {
-    await rm(root, { recursive: true, force: true });
-    await rm(toolDir, { recursive: true, force: true });
-  }
-});
-
-test("Linux prefers bundled mlstools over PATH", async () => {
-  const { root, coreDir } = await makeCoreDir();
-  const toolDir = await makeToolDir();
-  try {
-    await mkdir(path.join(coreDir, "mlstools"), { recursive: true });
-    const bundled = path.join(coreDir, "mlstools", "mlstools");
-    await writeFile(bundled, "#!/bin/sh\n");
-    await chmod(bundled, 0o755);
-    const result = resolveHostRuntimeEnv({
-      platform: "linux",
-      packaged: true,
-      coreDir,
-      runnerValidated: true,
-      env: { PATH: toolDir },
-    });
-    assert.equal(result.reason, "ok");
-    assert.equal(result.env.MLSTOOLS_BIN, bundled);
-    assert.equal(result.env.FFMPEG_PATH, path.join(coreDir, "ffmpeg"));
-    assert.equal(result.env.FFPROBE_PATH, path.join(coreDir, "ffprobe"));
-    assert.ok(result.env.PATH.startsWith(coreDir + path.delimiter));
   } finally {
     await rm(root, { recursive: true, force: true });
     await rm(toolDir, { recursive: true, force: true });
