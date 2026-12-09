@@ -4,6 +4,10 @@ import { api } from "@/api";
 import { formatDate, formatDuration, getLocale, t, tCount } from "@/i18n";
 import { messageNotice, renderNotice, type SafeNotice } from "@/i18n/notice";
 import { projectStatusBucket, type ProjectStatusBucket } from "@/domain/projects";
+import {
+  correctionCapabilities,
+  hasCorrectionEntry,
+} from "@/domain/correction";
 import type { Tone } from "@/domain/status";
 import type {
   Asset,
@@ -313,16 +317,17 @@ const isDeleteBlocked = computed(
 );
 
 /** 克隆类不显示重试（对齐文档第六节）。 */
-const hasTranslationTrack = computed(() =>
-  (detail.value?.tracks ?? []).some((track) => track.type === "translation"),
+const correctionCaps = computed(() =>
+  correctionCapabilities(detail.value?.runs, detail.value?.tracks),
 );
 
+/** 人工校正是按项目实际能力开放的编辑入口，不要求固定存在译文轨。 */
 const showCorrect = computed(
   () =>
     props.correctionAvailable &&
     (props.project.latestRunStatus === "WAITING_REVIEW" ||
       props.project.latestRunStatus === "SUCCEEDED") &&
-    hasTranslationTrack.value,
+    hasCorrectionEntry(correctionCaps.value),
 );
 
 /** 仅失败的最新 Run 可一键重试（重开 Run，只重派失败节点）。 */

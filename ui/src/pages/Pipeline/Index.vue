@@ -34,6 +34,7 @@ import type {
   WorkflowRun,
 } from "@/domain/types";
 import { PIPELINE_NODE_KEYS } from "@/domain/capabilities";
+import { correctionCapabilities, hasCorrectionEntry } from "@/domain/correction";
 import { ASR_LANGUAGES, OCR_LANGUAGES, TARGET_LANGUAGES, displayLanguageName } from "@/domain/languages";
 import {
   nodeStatusLabelKey,
@@ -481,7 +482,9 @@ const correctionAvailable = computed(() => {
   const run = currentRun.value;
   if (!run) return false;
   if (run.status !== "WAITING_REVIEW" && run.status !== "SUCCEEDED") return false;
-  return Boolean(translationTrack.value);
+  return hasCorrectionEntry(
+    correctionCapabilities([run], project.value?.tracks),
+  );
 });
 
 const primaryLabel = computed(() => {
