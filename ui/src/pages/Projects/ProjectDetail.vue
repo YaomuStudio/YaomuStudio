@@ -918,7 +918,7 @@ function assetStatusTone(status: AssetStatus): Tone {
                 class="asset-row__name asset-row__name--action truncate"
                 @click="dubSlicesOpen = true"
               >
-                <bdi>{{ t("workbench.card.dl.dubAudioPlain") }} ({{ dubSliceAssets.length }})</bdi>
+                <bdi>{{ t("workbench.card.dl.dubSliceFolder", { count: dubSliceAssets.length }) }}</bdi>
               </button>
               <span class="muted">
                 <bdi>{{ tCount("projectDetail.assets.count", dubSliceAssets.length) }}</bdi>
@@ -1018,7 +1018,7 @@ function assetStatusTone(status: AssetStatus): Tone {
       <YmDialog
         size="lg"
         :model-value="dubSlicesOpen"
-        :title="t('workbench.card.dl.dubAudioPlain')"
+        :title="t('workbench.card.dl.dubSliceFolder', { count: dubSliceAssets.length })"
         @update:model-value="dubSlicesOpen = $event"
       >
         <ul class="row-list asset-list dub-slice-list">

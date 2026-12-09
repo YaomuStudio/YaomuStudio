@@ -349,20 +349,35 @@ test("manual correction groups dubbing slices into one download folder", async (
       },
       slice("asset-dub-slice-1", "candidate-1.wav"),
       slice("asset-dub-slice-2", "candidate-2.wav"),
+      {
+        id: "asset-full-dub",
+        projectId: "proj-demo",
+        type: "audio",
+        role: "full_dub_audio",
+        name: "full-dub.wav",
+        path: "/tmp/full-dub.wav",
+        sizeBytes: 4096,
+        status: "ready",
+        importedAt: "2026-12-09T00:00:00Z",
+        language: "en",
+      },
     ],
   });
   await page.goto("/#/manual-correction/proj-demo");
   await page.getByTestId("mcs-download-open").click();
   const menu = page.getByTestId("mcs-download-menu");
   await expect(menu).toBeVisible();
+  // 完整配音轨留在下拉主列表，文件夹只收逐句切片。
+  await expect(menu.getByText("English full dubbing", { exact: true })).toBeVisible();
   const folder = menu.getByTestId("mcs-download-dub-slice-folder");
-  await expect(folder).toContainText("Dubbing audio (2)");
-  await expect(menu.locator("button").filter({ hasText: "dubbing slice" })).toHaveCount(0);
+  await expect(folder).toContainText("Dubbing slices (2)");
+  await expect(menu.getByTestId("mcs-download-slice-asset-dub-slice-1")).toHaveCount(0);
 
   await folder.click();
-  const dialog = page.getByRole("dialog").filter({ hasText: "Dubbing audio" });
+  const dialog = page.getByRole("dialog").filter({ hasText: "Dubbing slices" });
   await expect(dialog.getByTestId("mcs-download-slice-asset-dub-slice-1")).toBeVisible();
   await expect(dialog.getByTestId("mcs-download-slice-asset-dub-slice-2")).toBeVisible();
+  await expect(dialog.getByTestId("mcs-download-slice-asset-full-dub")).toHaveCount(0);
 });
 
 test("clone projects keep content correction and dubbing candidates", async ({ page }) => {

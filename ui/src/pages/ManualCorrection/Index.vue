@@ -2835,7 +2835,7 @@ onBeforeUnmount(() => {
             <YmIcon name="folder" :size="15" />
             <span class="mcs-download-menu__main">
               <span class="mcs-download-menu__label">
-                {{ t("workbench.card.dl.dubAudioPlain") }} ({{ sliceDownloadItems.length }})
+                {{ t("workbench.card.dl.dubSliceFolder", { count: sliceDownloadItems.length }) }}
               </span>
             </span>
             <span v-if="sliceDownloadItems[0]" class="mcs-download-menu__ext mono">
@@ -3111,7 +3111,7 @@ onBeforeUnmount(() => {
 
     <YmDialog
       :model-value="sliceDialogOpen"
-      :title="t('workbench.card.dl.dubAudioPlain')"
+      :title="t('workbench.card.dl.dubSliceFolder', { count: sliceDownloadItems.length })"
       @update:model-value="sliceDialogOpen = $event"
     >
       <div class="mcs-download-menu mcs-download-menu--dialog" role="menu">

@@ -763,7 +763,7 @@ async function downloadAsset(asset: Asset, filename?: string): Promise<void> {
           <YmIcon name="folder" :size="16" />
           <span class="download-row__main">
             <span class="download-row__label">
-              {{ t("workbench.card.dl.dubAudioPlain") }} ({{ sliceDownloadItems.length }})
+              {{ t("workbench.card.dl.dubSliceFolder", { count: sliceDownloadItems.length }) }}
             </span>
           </span>
           <span v-if="sliceDownloadItems[0]" class="download-row__ext mono">
@@ -778,7 +778,7 @@ async function downloadAsset(asset: Asset, filename?: string): Promise<void> {
 
     <YmDialog
       :model-value="sliceDialogOpen"
-      :title="t('workbench.card.dl.dubAudioPlain')"
+      :title="t('workbench.card.dl.dubSliceFolder', { count: sliceDownloadItems.length })"
       @update:model-value="sliceDialogOpen = $event"
     >
       <div class="download-list">

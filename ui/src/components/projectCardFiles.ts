@@ -597,20 +597,9 @@ export function buildProjectDownloadItems(
     fileSafe(options.projectName) || t("workbench.card.dl.projectFallback");
   const simpleType = options.simpleType ?? "";
   const allowedGroups = options.allowedGroups ?? ALL_GROUPS;
-  const fullDubLanguages = new Set(
-    options.assets
-      .filter((asset) => asset.status === "ready" && asset.role === "full_dub_audio")
-      .map((asset) => asset.language ?? ""),
-  );
   const visibleAssets = options.assets
     .filter((asset) => asset.status === "ready" && DOWNLOADABLE_TYPES.has(asset.type))
     .filter((asset) => {
-      if (
-        asset.role === "dub_audio" &&
-        fullDubLanguages.has(asset.language ?? "")
-      ) {
-        return false;
-      }
       const role = asset.role;
       // 无/未知 role 保留为文件级条目，不能因其他资产有 role 而整体丢失。
       if (!isKnownRole(role)) return true;
