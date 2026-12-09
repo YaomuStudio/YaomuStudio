@@ -588,7 +588,7 @@ watch(
         ></span>
       </div>
 
-      <p v-if="hasAudio" class="stage__audio-label">
+      <p v-if="hasAudio" class="stage__audio-label" :class="{ 'is-spectrum': spectrumMode }">
         <YmIcon name="volume" :size="14" />
         <bdi>{{ auditionLabel || t("mcs.preview") }}</bdi>
       </p>
@@ -917,6 +917,13 @@ watch(
   font-size: var(--font-size-xs);
   pointer-events: none;
 }
+.stage__audio-label.is-spectrum {
+  top: 0;
+  padding-block: 10px;
+  background: color-mix(in srgb, #ffffff 82%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, #0f172a 8%, transparent);
+  color: #475569;
+}
 .stage__spectrum {
   position: absolute;
   inset: 0;
@@ -925,9 +932,10 @@ watch(
   justify-content: center;
   gap: 3px;
   padding: 32px 24px 26px;
+  /* 配音/克隆预览固定浅色底，避免纯音频项目出现整块深色画面。 */
   background:
-    radial-gradient(circle at 50% 18%, color-mix(in srgb, var(--color-primary) 18%, transparent), transparent 58%),
-    var(--color-media);
+    radial-gradient(circle at 50% 18%, color-mix(in srgb, var(--color-primary) 14%, transparent), transparent 58%),
+    linear-gradient(180deg, #f8fafc 0%, #e8eef7 100%);
   overflow: hidden;
 }
 .stage__spectrum-bar {
@@ -935,7 +943,7 @@ watch(
   max-width: 12px;
   min-width: 2px;
   border-radius: 999px 999px 2px 2px;
-  background: color-mix(in srgb, var(--color-media-text) 26%, transparent);
+  background: color-mix(in srgb, #0f172a 16%, transparent);
   transform-origin: bottom center;
   transition: background-color 120ms linear, transform 120ms linear;
 }
