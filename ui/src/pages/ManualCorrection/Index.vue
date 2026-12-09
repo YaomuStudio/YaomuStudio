@@ -2815,7 +2815,7 @@ onBeforeUnmount(() => {
       <YmIconButton
         v-if="translationTrack"
         class="mcs-top__export"
-        name="download"
+        name="gear"
         :label="t('pipeline.export.title')"
         :size="15"
         :disabled="loading || !project"

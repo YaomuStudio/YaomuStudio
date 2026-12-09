@@ -162,6 +162,10 @@ test("shows one save action and one dirty status on the manual correction page",
   await expect(page.getByText("8 sentences")).toBeVisible();
   // 三栏骨架固定三个页签：内容 / 样式 / 擦除。
   await expect(page.getByRole("tab")).toHaveCount(3);
+  // 右上角只能有一个下载图标；交付导出使用设置图标区分。
+  const top = page.locator(".mcs-top");
+  await expect(top.getByRole("button", { name: "Download", exact: true })).toHaveCount(1);
+  await expect(top.getByRole("button", { name: "Export", exact: true })).toBeVisible();
 
   const save = saveActions(page).first();
   await expect(save).toBeDisabled();
@@ -265,6 +269,9 @@ test("erase-only projects expose erase correction without translation features",
   );
   await expect(page.getByTestId("candidate-toggle")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Remix" })).toHaveCount(0);
+  const top = page.locator(".mcs-top");
+  await expect(top.getByRole("button", { name: "Download", exact: true })).toHaveCount(1);
+  await expect(top.getByRole("button", { name: "Export", exact: true })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Erase correction" })).toBeVisible();
 });
 
@@ -324,8 +331,11 @@ test("clone projects keep content correction and dubbing candidates", async ({ p
   await expect(page.getByText("产品宣传片配音")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Content correction" })).toBeVisible();
   await expect(page.getByRole("tab")).toHaveCount(1);
-  // 有配音节点才显示逐句抽卡。
+  // 有配音节点才显示逐句抽卡；下载/导出图标同样不能重复。
   await expect(page.getByTestId("candidate-toggle").first()).toBeVisible();
+  const top = page.locator(".mcs-top");
+  await expect(top.getByRole("button", { name: "Download", exact: true })).toHaveCount(1);
+  await expect(top.getByRole("button", { name: "Export", exact: true })).toBeVisible();
 });
 
 test("project detail opens correction for erase projects without a translation track", async ({
