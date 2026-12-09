@@ -35,6 +35,10 @@ test("running pipeline keeps manual correction unavailable until completion", as
   await expect(running).toBeVisible();
   await expect(running).toBeDisabled();
   await expect(page.getByRole("button", { name: "Manual correction" })).toHaveCount(0);
+  // Run 创建后左侧导入/配置冻结，不能继续改项目名、目标语言或字幕选项。
+  const locked = page.locator(".config-col__content");
+  await expect(locked).toHaveAttribute("inert", "");
+  await expect(locked).toHaveAttribute("aria-disabled", "true");
 });
 
 test("submits the selected source asset as input_revision_ids", async ({ page }) => {
