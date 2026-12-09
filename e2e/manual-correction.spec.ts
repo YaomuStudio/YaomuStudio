@@ -293,13 +293,13 @@ test("erase correction saves the latest clean video for export", async ({ page }
     ],
   });
   await page.goto("/#/manual-correction/proj-trans");
-  // 与其他人校正页面一致：保存纯净视频放在顶栏下载图标，不混在擦除操作区。
-  const saveClean = page.locator(".mcs-top").getByTestId("erase-save-clean-video");
-  await expect(saveClean).toBeVisible();
-  await expect(
-    page.locator(".erase-panel").getByTestId("erase-save-clean-video"),
-  ).toHaveCount(0);
-  await saveClean.click();
+  // 顶栏下载下拉与项目卡片同源，且多版本时只列最新纯净视频。
+  await page.locator(".mcs-top").getByTestId("mcs-download-open").click();
+  const menu = page.getByTestId("mcs-download-menu");
+  await expect(menu).toBeVisible();
+  await expect(menu.getByTestId("mcs-download-asset-clean-new")).toBeVisible();
+  await expect(menu.getByTestId("mcs-download-asset-clean-old")).toHaveCount(0);
+  await menu.getByTestId("mcs-download-asset-clean-new").click();
 
   const input = await page.evaluate(
     () =>
