@@ -258,6 +258,15 @@ const downloadNames = computed<Map<string, string>>(() => {
   return names;
 });
 
+/** 单句配音切片单独收进“配音切片”文件夹，避免详情页素材列表被几十条切片撑乱。 */
+const dubSliceAssets = computed(() =>
+  (project.value?.assets ?? []).filter((asset) => asset.role === "dub_audio"),
+);
+const primaryAssets = computed(() =>
+  (project.value?.assets ?? []).filter((asset) => asset.role !== "dub_audio"),
+);
+const dubSlicesOpen = ref(false);
+
 /** 素材页展示名与下载命名同一口径；同属性历史产物重复时补序号便于区分。 */
 const assetDisplayNames = computed<Map<string, string>>(() => {
   const names = new Map<string, string>();
@@ -829,7 +838,7 @@ function assetStatusTone(status: AssetStatus): Tone {
           :title="t('projectDetail.assets.empty')"
         />
         <ul v-else class="row-list asset-list">
-          <li v-for="asset in project.assets" :key="asset.id" class="asset-row">
+          <li v-for="asset in primaryAssets" :key="asset.id" class="asset-row">
             <span class="row-icon"><YmIcon :name="assetIcon(asset.type)" :size="18" /></span>
             <div class="asset-row__main">
               <button
@@ -893,6 +902,34 @@ function assetStatusTone(status: AssetStatus): Tone {
                 @click="downloadAsset(asset)"
               >
                 {{ t("workbench.card.download") }}
+              </YmButton>
+            </div>
+          </li>
+          <li v-if="dubSliceAssets.length" class="asset-row asset-row--folder">
+            <span class="row-icon"><YmIcon name="folder" :size="18" /></span>
+            <div class="asset-row__main">
+              <button
+                type="button"
+                class="asset-row__name asset-row__name--action truncate"
+                @click="dubSlicesOpen = true"
+              >
+                <bdi>{{ t("workbench.card.dl.dubAudioPlain") }} ({{ dubSliceAssets.length }})</bdi>
+              </button>
+              <span class="muted">
+                <bdi>{{ tCount("projectDetail.assets.count", dubSliceAssets.length) }}</bdi>
+              </span>
+            </div>
+            <span class="asset-row__status"></span>
+            <span class="asset-row__meta mono"></span>
+            <span class="asset-row__meta mono"></span>
+            <div class="asset-row__actions">
+              <YmButton
+                size="sm"
+                variant="ghost"
+                icon="folder-open"
+                @click="dubSlicesOpen = true"
+              >
+                {{ t("common.seeDetails") }}
               </YmButton>
             </div>
           </li>
@@ -968,6 +1005,69 @@ function assetStatusTone(status: AssetStatus): Tone {
           <pre v-else-if="previewAsset.type === 'subtitle'">{{ previewText || t("common.loading") }}</pre>
           <p v-if="previewErrorText" class="asset-preview__error"><bdi>{{ previewErrorText }}</bdi></p>
         </div>
+        <template #footer="{ close }">
+          <YmButton variant="secondary" @click="close">{{ t("common.close") }}</YmButton>
+        </template>
+      </YmDialog>
+
+      <YmDialog
+        size="lg"
+        :model-value="dubSlicesOpen"
+        :title="t('workbench.card.dl.dubAudioPlain')"
+        @update:model-value="dubSlicesOpen = $event"
+      >
+        <ul class="row-list asset-list dub-slice-list">
+          <li v-for="asset in dubSliceAssets" :key="asset.id" class="asset-row">
+            <span class="row-icon"><YmIcon :name="assetIcon(asset.type)" :size="18" /></span>
+            <div class="asset-row__main">
+              <button
+                v-if="canPreviewAsset(asset)"
+                type="button"
+                class="asset-row__name asset-row__name--action truncate"
+                :title="`${t('workbench.card.preview')} · ${asset.name}`"
+                @click="openAssetPreview(asset)"
+              >
+                <bdi dir="auto">{{ assetDisplayNames.get(asset.id) ?? asset.name }}</bdi>
+              </button>
+              <span v-else class="asset-row__name truncate" :title="asset.name">
+                <bdi dir="auto">{{ assetDisplayNames.get(asset.id) ?? asset.name }}</bdi>
+              </span>
+              <span class="muted">{{ assetTypeLabel(asset) }}</span>
+            </div>
+            <span class="asset-row__status">
+              <YmBadge :tone="assetStatusTone(asset.status)">
+                {{ t(`projectDetail.assetStatus.${asset.status}`) }}
+              </YmBadge>
+            </span>
+            <span class="asset-row__meta mono">
+              <bdi dir="ltr">{{ asset.meta ? formatDuration(asset.meta.durationMs) : "—" }}</bdi>
+            </span>
+            <span class="asset-row__meta mono"><bdi dir="ltr">{{ formatBytes(asset.sizeBytes) }}</bdi></span>
+            <div class="asset-row__actions">
+              <YmButton
+                v-if="canPreviewAsset(asset)"
+                size="sm"
+                variant="ghost"
+                :icon="previewIcon(asset)"
+                :title="previewTitleForAsset(asset)"
+                :data-testid="`project-detail-preview-${asset.id}`"
+                @click="openAssetPreview(asset)"
+              >
+                {{ t("workbench.card.preview") }}
+              </YmButton>
+              <YmButton
+                v-if="isDownloadableAsset(asset)"
+                size="sm"
+                variant="ghost"
+                icon="download"
+                :data-testid="`project-detail-download-${asset.id}`"
+                @click="downloadAsset(asset)"
+              >
+                {{ t("workbench.card.download") }}
+              </YmButton>
+            </div>
+          </li>
+        </ul>
         <template #footer="{ close }">
           <YmButton variant="secondary" @click="close">{{ t("common.close") }}</YmButton>
         </template>
@@ -1070,6 +1170,18 @@ function assetStatusTone(status: AssetStatus): Tone {
   display: grid;
   grid-column: 1 / -1;
   grid-template-columns: subgrid;
+}
+.asset-row--folder {
+  background: var(--color-surface-2);
+  border-radius: var(--radius-md);
+  padding-inline: var(--space-2);
+}
+.asset-row--folder .asset-row__name {
+  font-weight: 600;
+}
+.dub-slice-list {
+  max-height: 60vh;
+  overflow-y: auto;
 }
 .asset-row__status {
   justify-self: start;
