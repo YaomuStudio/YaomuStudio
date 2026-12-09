@@ -204,6 +204,8 @@ const currentRun = computed<WorkflowRun | undefined>(() => {
   const runs = project.value?.runs ?? [];
   return runs.find((run) => run.id === activeRunId.value) ?? runs.at(-1);
 });
+/** Run 创建后配置已冻结：制作中及结束态都不再允许修改左侧导入/配置。 */
+const configLocked = computed(() => Boolean(currentRun.value));
 
 const assets = computed(() => project.value?.assets ?? []);
 
@@ -2565,8 +2567,14 @@ onBeforeUnmount(() => {
         </div>
 
         <template v-else>
-          <ImportStep
-            :assets="assets"
+          <div
+            class="config-col__content"
+            :class="{ 'is-locked': configLocked }"
+            :inert="configLocked ? true : undefined"
+            :aria-disabled="configLocked || undefined"
+          >
+            <ImportStep
+              :assets="assets"
             :source-asset-id="sourceAssetId"
             :source-asset-ids="sourceAssetIds"
             :source-language="sourceLanguage"
@@ -2611,10 +2619,10 @@ onBeforeUnmount(() => {
             @update:erase-mode="setEraseMode"
             @update:validate-timestamps="setValidateTimestamps"
             @update:adjust-duration="setAdjustDuration"
-            @update:bilingual="setBilingual"
-            @update:subtitle-style="subtitleStyle = $event"
-          />
-
+              @update:bilingual="setBilingual"
+              @update:subtitle-style="subtitleStyle = $event"
+            />
+          </div>
         </template>
       </div>
     </template>
@@ -2731,6 +2739,15 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: var(--space-3);
   min-width: 0;
+}
+.config-col__content {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.config-col__content.is-locked {
+  opacity: 0.68;
 }
 .results-col {
   padding-bottom: var(--space-4);
