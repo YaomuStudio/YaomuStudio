@@ -51,11 +51,16 @@ func (s *Service) freezeMixPlan(
 	}
 
 	// 字幕样式：有原字幕按 OCR 字高、无原字幕按配置字号（全链路与专属链路同一规则）。
-	fontHeightPx, _, styleH := s.ocrSubtitleFontSummary(ctx, tx, snap)
-	if styleH <= 0 && source.Meta != nil {
-		styleH = source.Meta.Height
+	fontHeightPx, styleW, styleH := s.ocrSubtitleFontSummary(ctx, tx, snap)
+	if source.Meta != nil {
+		if styleW <= 0 {
+			styleW = source.Meta.Width
+		}
+		if styleH <= 0 {
+			styleH = source.Meta.Height
+		}
 	}
-	subtitleStyle := runnerSubtitleStyle(effectiveStyle(&revision, snap.run), fontHeightPx, styleH)
+	subtitleStyle := runnerSubtitleStyle(effectiveStyle(&revision, snap.run), fontHeightPx, styleW, styleH)
 
 	inputIDs := make([]domain.ID, 0, len(revision.Segments)+3)
 	inputSeen := map[domain.ID]struct{}{}

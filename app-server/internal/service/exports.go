@@ -225,7 +225,7 @@ func (s *Service) createExportTx(
 	if req.Kind == domain.ExportKindSubtitle {
 		// 字幕导出不走 Runner：Core 按冻结 revision 直接生成文本。
 		revision := *subtitleRevision
-		style := runnerSubtitleStyle(effectiveStyle(subtitleRevision, run), 0, 0)
+		style := assSubtitleStyle(effectiveStyle(subtitleRevision, run))
 		text, err := renderSubtitle(req.Format, revision.Segments, style)
 		if err != nil {
 			return nil, invalidRequestf("render subtitle: %v", err)
@@ -793,7 +793,11 @@ func (s *Service) resolveMediaPlan(
 		}
 		if subtitleText != "" {
 			params["subtitle"] = stagedSubtitlePlaceholder
-			params["style"] = runnerSubtitleStyle(effectiveStyle(subtitleRevision, &run), 0, 0)
+			videoWidth, videoHeight := 0, 0
+			if source.Meta != nil {
+				videoWidth, videoHeight = source.Meta.Width, source.Meta.Height
+			}
+			params["style"] = runnerSubtitleStyle(effectiveStyle(subtitleRevision, &run), 0, videoWidth, videoHeight)
 			digest := sha256.Sum256([]byte(subtitleText))
 			return mediaExportPlan{
 				Language: language, Params: params,
@@ -1174,14 +1178,40 @@ func floatValue(value any) (float64, bool) {
 }
 
 // runnerSubtitleStyle 把领域样式映射到 runner ffmpeg.py 的白名单字段。
-func runnerSubtitleStyle(style *domain.SubtitleStyle, fontHeightPx, videoHeight int) map[string]any {
+// font_size 按 docs/business-parity §5.2 从 1080p 基准/相对短边换算到 PlayResY=288。
+func runnerSubtitleStyle(style *domain.SubtitleStyle, fontHeightPx, videoWidth, videoHeight int) map[string]any {
 	configured := 0.0
 	if style != nil {
 		configured = style.FontSize
 	}
+	fontSize := subtitleFontSizeForBurn(configured, fontHeightPx, videoWidth, videoHeight)
+	return subtitleStyleFields(style, fontSize)
+}
+
+// assSubtitleStyle 返回 ASS 导出使用的样式；ASS PlayResY=1080，
+// 因此 font_size 保持 1080p 基准，不再换算到烧录用的 PlayResY=288。
+func assSubtitleStyle(style *domain.SubtitleStyle) map[string]any {
+	configured := 48.0
+	if style != nil && style.FontSize > 0 {
+		configured = style.FontSize
+	}
+	fontSize := configured
+	if fontSize <= 1 {
+		fontSize = configured * 1080
+	}
+	if fontSize < 6 {
+		fontSize = 6
+	}
+	if fontSize > 200 {
+		fontSize = 200
+	}
+	return subtitleStyleFields(style, int(fontSize+0.5))
+}
+
+func subtitleStyleFields(style *domain.SubtitleStyle, fontSize int) map[string]any {
 	out := map[string]any{
 		"font_name":      "Arial",
-		"font_size":      subtitleFontSizeForBurn(configured, fontHeightPx, videoHeight),
+		"font_size":      fontSize,
 		"primary_colour": "#FFFFFF",
 		"alignment":      2,
 		"margin_v":       36,

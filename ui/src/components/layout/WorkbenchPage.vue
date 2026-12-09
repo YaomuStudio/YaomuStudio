@@ -158,6 +158,16 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onShortcut));
 .wb-page__results :deep(.results-stack > *) {
   flex: none;
 }
+/* 显式 fill 版式（如全流程新建预览）反过来让结果栈与卡片吃满剩余高度，
+   由视频/预览区内部缩放，避免整列滚动。 */
+.wb-page__results :deep(.results-stack--fill) {
+  flex: 1 1 0;
+  min-height: 0;
+}
+.wb-page__results :deep(.results-stack--fill > *) {
+  flex: 1 1 auto;
+  min-height: 0;
+}
 .wb-page__results :deep(.results-empty) {
   display: flex;
   flex: 1;

@@ -924,6 +924,60 @@ func TestFreezeExecutionGatewaySynthesizesModelLock(t *testing.T) {
 	}
 }
 
+// TestGatewayTranslateUsesGatewayLockWithoutMlSTools 覆盖网关翻译：
+// flashserver 已提供 translate 模型时，不应因为宿主没有 mlstools 而阻断
+// 全流程预检/创建；冻结网关占位锁后派发复核也必须接受，移除网关后恢复拒绝。
+func TestGatewayTranslateUsesGatewayLockWithoutMlSTools(t *testing.T) {
+	ctx := context.Background()
+	env := newExportTestEnv(t)
+	in := CreateWorkflowRunInput{
+		Template: templateToolTranslate, SourceLanguage: "en", TargetLanguages: []string{"zh"},
+	}
+	tpl, err := pipelineTemplateForInput(in)
+	if err != nil {
+		t.Fatalf("template: %v", err)
+	}
+	env.svc.opts.Capabilities = HostMediaCapabilities{
+		Inner:        NewInstallationCapabilities(),
+		MLSToolsPath: func() string { return "" },
+	}
+	if _, err := env.svc.freezeExecutionConfig(ctx, env.store, in, tpl); !errors.Is(err, domain.ErrCapabilityUnverified) {
+		t.Fatalf("freeze without gateway/mlstools error = %v, want capability unverified", err)
+	}
+
+	env.svc.modelGateway = &modelgateway.Client{}
+	frozen, err := env.svc.freezeExecutionConfig(ctx, env.store, in, tpl)
+	if err != nil {
+		t.Fatalf("freeze with gateway: %v", err)
+	}
+	cfg, ok := frozen[domain.CapabilitySlotTranslate]
+	if !ok {
+		t.Fatal("frozen execution missing translate slot")
+	}
+	want := domain.ReleaseRef{
+		ReleaseID: "flashserver:translate", Version: "flashserver", Digest: "flashserver",
+	}
+	if cfg.ModelLock != want || cfg.DeviceID != "cpu" {
+		t.Fatalf("translate gateway lock = %+v, want %+v cpu", cfg, want)
+	}
+	run := domain.WorkflowRun{Config: domain.RunConfig{Execution: frozen}}
+	if _, err := frozenExecution(run, domain.NodeKeyTranslate); err != nil {
+		t.Fatalf("frozenExecution should accept gateway translate lock: %v", err)
+	}
+	task := frozenTask(t, run, domain.NodeKeyTranslate, domain.TaskKindNode, map[string]any{"language": "zh"})
+	if task.ModelLock == nil || *task.ModelLock != want {
+		t.Fatalf("translate task model lock = %+v, want %+v", task.ModelLock, want)
+	}
+	if err := env.svc.CheckTaskDispatchable(ctx, env.store, task); err != nil {
+		t.Fatalf("gateway translate dispatch should be admitted: %v", err)
+	}
+
+	env.svc.modelGateway = nil
+	if err := env.svc.CheckTaskDispatchable(ctx, env.store, task); !errors.Is(err, domain.ErrCapabilityUnverified) {
+		t.Fatalf("without gateway dispatch error = %v, want capability unverified", err)
+	}
+}
+
 // TestGatewayPlaceholderLockIsDispatchable 覆盖创建与派发准入一致：
 // flashserver 网关占位锁在派发复核时不再被当成“缺本地安装记录”，
 // 且网关存在时能力目录未就绪也不转为无限等待。

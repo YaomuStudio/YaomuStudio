@@ -39,6 +39,35 @@ test("video source dropzone keeps its upload styling", async ({ page }) => {
   expect(style.height).toBeGreaterThanOrEqual(100);
 });
 
+test("preview video fits one screen without scrolling the results column", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto("/#/pipeline/new");
+  await page.locator(".ym-dropzone__input").setInputFiles(SAMPLE_MEDIA);
+  await expect(page.locator(".preview__video")).toBeVisible();
+
+  const metrics = await page.evaluate(() => {
+    const column = document.querySelector(".wb-page__results") as HTMLElement | null;
+    const preview = document.querySelector(".preview") as HTMLElement | null;
+    const video = document.querySelector(".preview__video") as HTMLElement | null;
+    if (!column || !preview || !video) return null;
+    return {
+      viewport: window.innerHeight,
+      columnClient: column.clientHeight,
+      columnScroll: column.scrollHeight,
+      columnOverflow: getComputedStyle(column).overflowY,
+      previewBottom: preview.getBoundingClientRect().bottom,
+      videoHeight: video.getBoundingClientRect().height,
+      documentScroll: document.documentElement.scrollHeight,
+    };
+  });
+  expect(metrics).not.toBeNull();
+  expect(metrics!.columnOverflow).toBe("hidden");
+  expect(metrics!.columnScroll).toBeLessThanOrEqual(metrics!.columnClient + 1);
+  expect(metrics!.previewBottom).toBeLessThanOrEqual(metrics!.viewport + 1);
+  expect(metrics!.videoHeight).toBeGreaterThan(100);
+  expect(metrics!.documentScroll).toBeLessThanOrEqual(metrics!.viewport + 1);
+});
+
 test("creates a project from the new page and enters the project pipeline", async ({ page }) => {
   await page.goto("/#/pipeline/new");
   await expect(

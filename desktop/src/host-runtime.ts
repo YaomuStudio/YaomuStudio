@@ -51,6 +51,17 @@ function isExecutableInside(file: string, rootDir: string): boolean {
   }
 }
 
+function isFileInside(file: string, rootDir: string): boolean {
+  try {
+    const realRoot = fs.realpathSync(rootDir);
+    const realFile = fs.realpathSync(file);
+    if (realFile !== realRoot && !realFile.startsWith(realRoot + path.sep)) return false;
+    return fs.statSync(realFile).isFile();
+  } catch {
+    return false;
+  }
+}
+
 function existingEnv(env: NodeJS.ProcessEnv, key: string): string | undefined {
   const value = env[key]?.trim();
   return value ? value : undefined;
@@ -106,6 +117,12 @@ export function resolveHostRuntimeEnv(input: HostRuntimeInput): HostRuntimeResul
   if (!existingEnv(env, "YAOMU_RUNNER_BIN")) injected.YAOMU_RUNNER_BIN = launcher;
   if (!existingEnv(env, "FFMPEG_BIN")) injected.FFMPEG_BIN = ffmpeg;
   if (!existingEnv(env, "FFPROBE_BIN")) injected.FFPROBE_BIN = ffprobe;
+  // POSIX 宿主 Runner 的整轨克隆仍调用随包 voice-clone.py；不注入时 Runner 会
+  // 回退到 Windows 开发路径 /mnt/d/... 并立即失败。Windows 走 WSL argv 注入。
+  const voiceClone = path.join(input.coreDir, "voice-clone.py");
+  if (!existingEnv(env, "YAOMU_VOICE_CLONE_SCRIPT") && isFileInside(voiceClone, input.coreDir)) {
+    injected.YAOMU_VOICE_CLONE_SCRIPT = voiceClone;
+  }
 
   // Linux 模型执行 best-effort：显式路径优先，其次 PATH；不下载、不猜参数。
   if (input.platform === "linux") {

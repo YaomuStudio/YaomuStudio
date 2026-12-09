@@ -136,7 +136,7 @@ func TestMixPlanPrefersRevisionStyle(t *testing.T) {
 	if !ok {
 		t.Fatalf("plan style = %T", built.Params["style"])
 	}
-	if style["font_size"] != 64 || style["alignment"] != 3 {
+	if style["font_size"] != 17 || style["alignment"] != 3 {
 		t.Fatalf("revision style not applied: %+v", style)
 	}
 
@@ -145,7 +145,7 @@ func TestMixPlanPrefersRevisionStyle(t *testing.T) {
 		t.Fatalf("freezeMixPlan(run style): %v", err)
 	}
 	style, _ = built.Params["style"].(map[string]any)
-	if style["font_size"] != 40 || style["alignment"] != 1 {
+	if style["font_size"] != 11 || style["alignment"] != 1 {
 		t.Fatalf("run style fallback not applied: %+v", style)
 	}
 }
@@ -273,7 +273,7 @@ func TestRunDerivedVideoExportUsesRevisionStyle(t *testing.T) {
 	if !ok {
 		t.Fatalf("plan style = %T", plan["style"])
 	}
-	if got, ok := intValue(style["font_size"]); !ok || got != 64 {
+	if got, ok := intValue(style["font_size"]); !ok || got != 17 {
 		t.Fatalf("revision style not applied to video plan: %+v", style)
 	}
 }
@@ -313,7 +313,7 @@ func TestRunParamsEchoesSubtitleStyle(t *testing.T) {
 // 否则升级后重新推进同一 Run 会得到不同的 Task.InputDigest，重复创建 08 任务。
 func TestMixPlanDigestKeepsLegacyValueWithoutStyleAndErase(t *testing.T) {
 	snap := &pipelineSnapshot{run: &domain.WorkflowRun{ID: "run-1"}}
-	params := map[string]any{"op": "burn_subtitles", "style": runnerSubtitleStyle(nil, 0, 0)}
+	params := map[string]any{"op": "burn_subtitles", "style": runnerSubtitleStyle(nil, 0, 0, 0)}
 	inputs := []domain.ID{"srev-1"}
 	createdAt := time.Date(2026, 11, 10, 0, 0, 0, 0, time.UTC)
 	revision := domain.SubtitleRevision{
