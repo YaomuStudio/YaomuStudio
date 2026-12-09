@@ -11,7 +11,10 @@ import { onBeforeRouteLeave, useRoute, useRouter } from "vue-router";
 import { getLocale, t, formatDuration, formatTimestamp } from "@/i18n";
 import { messageNotice, errorNotice, renderNotice, type SafeNotice } from "@/i18n/notice";
 import { api, apiMode, ApiError } from "@/api";
-import { buildProjectDownloadItems } from "@/components/projectCardFiles";
+import {
+  buildProjectCardDownloadItems,
+  type ProjectDownloadItem,
+} from "@/components/projectCardFiles";
 import type {
   Asset,
   AssetRole,
@@ -42,6 +45,7 @@ import YmBackButton from "@/components/ui/YmBackButton.vue";
 import YmButton from "@/components/ui/YmButton.vue";
 import YmDialog from "@/components/ui/YmDialog.vue";
 import YmEmpty from "@/components/ui/YmEmpty.vue";
+import YmIcon from "@/components/ui/YmIcon.vue";
 import YmIconButton from "@/components/ui/YmIconButton.vue";
 import YmNotice from "@/components/ui/YmNotice.vue";
 import YmSpinner from "@/components/ui/YmSpinner.vue";
@@ -467,28 +471,52 @@ const finalAsset = computed<Asset | undefined>(() => {
   return undefined;
 });
 const finalAssetId = computed(() => finalAsset.value?.id ?? "");
-/** 二次擦除完成后 Core 会登记新的 clean_video；导出/预览始终取最新一份。 */
-const latestCleanVideo = computed<Asset | undefined>(() =>
-  (project.value?.assets ?? [])
-    .filter((asset) => asset.status === "ready" && asset.role === "clean_video")
-    .sort((a, b) => Date.parse(b.importedAt) - Date.parse(a.importedAt))
-    .at(0),
-);
-const cleanVideoSaving = ref(false);
-const cleanVideoDownloadName = computed(() => {
-  const asset = latestCleanVideo.value;
-  if (!asset) return "";
-  const extractModeByRunId = Object.fromEntries(
+const extractModeByRunId = computed<Record<string, string>>(() =>
+  Object.fromEntries(
     (project.value?.runs ?? []).map((run) => [run.id, run.params?.extractMode ?? ""]),
-  );
-  const items = buildProjectDownloadItems({
+  ),
+);
+/** 与项目卡片同源：同一构造保证条目数量一致，且每组只保留最新版本。 */
+const downloadItems = computed(() =>
+  buildProjectCardDownloadItems({
     projectName: project.value?.name ?? "",
     assets: project.value?.assets ?? [],
-    simpleType: "erase",
-    extractModeByRunId,
-  });
-  return items.find((item) => item.asset.id === asset.id)?.filename ?? asset.name;
-});
+    runs: project.value?.runs ?? [],
+    modeType: project.value?.runs.at(-1)?.modeType,
+    extractModeByRunId: extractModeByRunId.value,
+  }),
+);
+const downloadMenuOpen = ref(false);
+const downloadMenuRoot = ref<HTMLElement | null>(null);
+
+function toggleDownloadMenu(): void {
+  downloadMenuOpen.value = !downloadMenuOpen.value;
+}
+
+function closeDownloadMenu(event: MouseEvent): void {
+  if (downloadMenuRoot.value && !downloadMenuRoot.value.contains(event.target as Node)) {
+    downloadMenuOpen.value = false;
+  }
+}
+
+async function downloadProjectItem(item: ProjectDownloadItem): Promise<void> {
+  downloadMenuOpen.value = false;
+  if (apiMode === "unavailable") {
+    notice.value = messageNotice("workbench.card.downloadDesktop");
+    return;
+  }
+  try {
+    const saved = await api.saveAsset({
+      assetId: item.asset.id,
+      suggestedName: item.filename,
+    });
+    if (saved) {
+      notice.value = messageNotice("workbench.card.downloaded", { name: item.filename });
+    }
+  } catch {
+    notice.value = messageNotice("workbench.card.downloadFailed");
+  }
+}
 /** 只有纯净版画面才叠加实时译文字幕；已烧录成片/译文视频不重复叠字。 */
 const stageSubtitleOverlay = computed(() => finalAsset.value?.role === "clean_video");
 
@@ -2401,31 +2429,6 @@ async function runEraseTasks(
   return true;
 }
 
-/** 把最新的二次擦除纯净视频另存到用户选择的位置；项目素材/下载/预览共用同一资产。 */
-async function saveLatestCleanVideo(): Promise<void> {
-  const asset = latestCleanVideo.value;
-  if (!asset || cleanVideoSaving.value) return;
-  if (apiMode === "unavailable") {
-    notice.value = messageNotice("workbench.card.downloadDesktop");
-    return;
-  }
-  cleanVideoSaving.value = true;
-  try {
-    const saved = await api.saveAsset({
-      assetId: asset.id,
-      suggestedName: cleanVideoDownloadName.value || asset.name,
-      title: t("tools.erase.save.dialogTitle"),
-    });
-    if (saved) {
-      notice.value = messageNotice("tools.erase.save.saved", { path: saved.path });
-    }
-  } catch {
-    notice.value = messageNotice("tools.erase.save.failed");
-  } finally {
-    cleanVideoSaving.value = false;
-  }
-}
-
 async function submitEraseBlocks(): Promise<void> {
   if (eraseBusy.value) return;
   if (eraseBlocks.value.length === 0) {
@@ -2683,6 +2686,7 @@ watch(
 
 onMounted(() => {
   document.addEventListener("keydown", onPageKeydown);
+  document.addEventListener("mousedown", closeDownloadMenu);
   window.addEventListener("beforeunload", onBeforeUnload);
   void loadProjectSeq();
   void load();
@@ -2690,6 +2694,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   document.removeEventListener("keydown", onPageKeydown);
+  document.removeEventListener("mousedown", closeDownloadMenu);
   window.removeEventListener("beforeunload", onBeforeUnload);
   clearSaveTimer();
   stopRemixPolling();
@@ -2761,6 +2766,52 @@ onBeforeUnmount(() => {
           {{ t("mcs.save") }}
         </YmButton>
       </div>
+      <div ref="downloadMenuRoot" class="mcs-top__download">
+        <YmIconButton
+          v-if="downloadItems.length"
+          name="download"
+          :label="t('workbench.card.download')"
+          :size="15"
+          :disabled="loading || !project"
+          :aria-expanded="downloadMenuOpen"
+          data-testid="mcs-download-open"
+          @click="toggleDownloadMenu"
+        />
+        <div
+          v-if="downloadMenuOpen && downloadItems.length"
+          class="mcs-download-menu"
+          role="menu"
+          data-testid="mcs-download-menu"
+        >
+          <button
+            v-for="item in downloadItems"
+            :key="item.asset.id"
+            type="button"
+            role="menuitem"
+            class="mcs-download-menu__item"
+            :data-testid="`mcs-download-${item.asset.id}`"
+            @click="downloadProjectItem(item)"
+          >
+            <YmIcon
+              :name="
+                item.group === 'video'
+                  ? 'film'
+                  : item.group === 'audio'
+                    ? 'volume'
+                    : 'subtitles'
+              "
+              :size="15"
+            />
+            <span class="mcs-download-menu__main">
+              <span class="mcs-download-menu__label"><bdi dir="auto">{{ item.label }}</bdi></span>
+              <span class="mcs-download-menu__name" :title="item.filename">
+                <bdi dir="auto">{{ item.filename }}</bdi>
+              </span>
+            </span>
+            <span class="mcs-download-menu__ext mono"><bdi dir="ltr">{{ item.extension }}</bdi></span>
+          </button>
+        </div>
+      </div>
       <YmIconButton
         v-if="translationTrack"
         class="mcs-top__export"
@@ -2770,16 +2821,6 @@ onBeforeUnmount(() => {
         :disabled="loading || !project"
         data-testid="mcs-export-open"
         @click="openExport"
-      />
-      <YmIconButton
-        v-else-if="latestCleanVideo"
-        class="mcs-top__export"
-        name="download"
-        :label="t('tools.erase.save.dialogTitle')"
-        :size="15"
-        :disabled="loading || cleanVideoSaving"
-        data-testid="erase-save-clean-video"
-        @click="saveLatestCleanVideo"
       />
       <YmButton
         v-if="translationTrack"
@@ -3137,6 +3178,64 @@ onBeforeUnmount(() => {
 }
 .mcs-top__export {
   flex: none;
+}
+.mcs-top__download {
+  position: relative;
+  flex: none;
+}
+.mcs-download-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: min(360px, calc(100vw - 24px));
+  max-height: min(420px, calc(100vh - 96px));
+  padding: 6px;
+  overflow-y: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-lg);
+}
+.mcs-download-menu__item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border-radius: var(--radius-md);
+  color: var(--color-text);
+  text-align: start;
+}
+.mcs-download-menu__item:hover {
+  background: var(--color-surface-2);
+}
+.mcs-download-menu__main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.mcs-download-menu__label {
+  min-width: 0;
+  font-size: var(--font-size-sm);
+  overflow-wrap: anywhere;
+}
+.mcs-download-menu__name {
+  overflow: hidden;
+  color: var(--color-text-faint);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mcs-download-menu__ext {
+  flex: none;
+  color: var(--color-text-faint);
+  font-size: 10px;
 }
 .mcs-status {
   display: inline-flex;

@@ -20,8 +20,8 @@ import { displayLanguageName } from "@/domain/languages";
 import { runOptionValueText } from "@/domain/runOptions";
 import { projectTypeKeyFromMode } from "@/domain/projects";
 import {
+  buildProjectCardDownloadItems,
   buildProjectDownloadItems,
-  type CardSimpleType,
   type DownloadGroup,
   type ProjectDownloadItem,
 } from "./projectCardFiles";
@@ -333,44 +333,6 @@ const showCorrect = computed(
 /** 仅失败的最新 Run 可一键重试（重开 Run，只重派失败节点）。 */
 const showRetry = computed(() => statusValue.value === "FAILED");
 
-/** 单点能力判定（用于下载门控，对齐文档第五节）。capErase 复用上方 modeType 增强版。 */
-const capSep = computed(() => hasCap("03_separate"));
-const capMix = computed(() => hasCap("08_mix"));
-const hasAnyCap = computed(() => allNodeKeys.value.size > 0);
-const capIsFullPipeline = computed(
-  () => hasCap("06_translate") && hasCap("07_clone") && hasCap("08_mix"),
-);
-const pureTranslate = computed(
-  () => capTranslate.value && !capErase.value && !capSep.value && !capMix.value && !capClone.value,
-);
-const pureClone = computed(
-  () => capClone.value && !capErase.value && !capSep.value && !capTranslate.value && !capMix.value,
-);
-const pureExtract = computed(
-  () =>
-    hasCap("04_extract") &&
-    !capTranslate.value &&
-    !capClone.value &&
-    !capErase.value &&
-    !capSep.value &&
-    !capMix.value,
-);
-/** 原片：字幕翻译/克隆配音不提供（文档：克隆无原片入口；翻译仅字幕）。 */
-const allowVideoDownload = computed(() => !pureTranslate.value && !pureClone.value);
-/** 分离音频：音分/克隆/全链路提供。 */
-const allowAudioDownload = computed(
-  () => !hasAnyCap.value || capSep.value || capClone.value || capIsFullPipeline.value,
-);
-
-/** 下载/预览的能力分组门控；条目身份与文件名统一由 projectCardFiles 构造。 */
-const allowedDownloadGroups = computed<DownloadGroup[]>(() => {
-  if (!hasAnyCap.value) return ["video", "audio", "subtitle"];
-  const groups: DownloadGroup[] = ["subtitle"];
-  if (allowVideoDownload.value) groups.push("video");
-  if (allowAudioDownload.value) groups.push("audio");
-  return groups;
-});
-
 /** 编号优先用本地项目序号（1、2、3…）；旧 Core 无序号时回退尾 4 位短 ID。 */
 const displayId = computed(() => {
   if (props.project.seq) return String(props.project.seq);
@@ -488,21 +450,13 @@ function assetContentUrl(id: string): string {
   return `yaomu-asset://asset/${encodeURIComponent(id)}`;
 }
 
-/** 单点工具按清单限制可见产物。 */
-const simpleType = computed<CardSimpleType>(() => {
-  const key = primaryTypeKey.value;
-  return (["erase", "separation", "translate", "clone", "extract"].includes(key)
-    ? key
-    : "") as CardSimpleType;
-});
-
-/** 下载与预览共用同一批条目身份；文件名由纯 helper 统一去重。 */
+/** 下载菜单与人工校正页共用同一构造，且每组只显示最新版本。 */
 const downloadItems = computed(() =>
-  buildProjectDownloadItems({
+  buildProjectCardDownloadItems({
     projectName: props.project.name,
     assets: detail.value?.assets ?? [],
-    simpleType: simpleType.value,
-    allowedGroups: allowedDownloadGroups.value,
+    runs: detail.value?.runs ?? [],
+    modeType: props.project.modeType,
     extractModeByRunId: extractModeByRunId.value,
   }),
 );
