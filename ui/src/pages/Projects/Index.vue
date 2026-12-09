@@ -375,7 +375,7 @@ async function createProject(): Promise<void> {
 }
 
 function correctProject(id: string): void {
-  void router.push(`/manual-correction/${id}`);
+  void router.push({ path: `/manual-correction/${id}`, query: { from: "projects" } });
 }
 
 async function retryProject(project: ProjectSummary): Promise<void> {

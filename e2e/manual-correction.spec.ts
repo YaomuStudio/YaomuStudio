@@ -4,6 +4,7 @@ import {
   readApproveInputs,
   readExportCalls,
   readExportInputs,
+  seedAssetFixtures,
   seedExportFailure,
   seedMockControl,
   seedOnboardedSettings,
@@ -179,6 +180,35 @@ test("shows one save action and one dirty status on the manual correction page",
   await expect(firstRow.getByTestId("segment-translation")).toHaveValue("Edited translation");
 });
 
+test("returns to the page that opened manual correction", async ({ page }) => {
+  // 项目页卡片 → 返回项目页。
+  await page.goto("/#/projects");
+  const projectsCard = page
+    .locator(".project-grid article.recent-card")
+    .filter({ hasText: "星际译制 · 试播集" });
+  await projectsCard.getByRole("button", { name: "Manual correction" }).click();
+  await expect(page).toHaveURL(/#\/manual-correction\/proj-demo\?from=projects$/);
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await expect(page).toHaveURL(/#\/projects$/);
+
+  // 工作台卡片 → 返回工作台。
+  await page.goto("/#/");
+  const workbenchCard = page
+    .locator(".recent-grid article.recent-card")
+    .filter({ hasText: "星际译制 · 试播集" });
+  await workbenchCard.getByRole("button", { name: "Manual correction" }).click();
+  await expect(page).toHaveURL(/#\/manual-correction\/proj-demo\?from=workbench$/);
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await expect(page).toHaveURL(/#\/$/);
+
+  // 项目详情 → 返回项目详情。
+  await page.goto("/#/projects/proj-demo");
+  await page.getByTestId("project-detail-correction").click();
+  await expect(page).toHaveURL(/#\/manual-correction\/proj-demo$/);
+  await page.getByRole("button", { name: "Back to project", exact: true }).click();
+  await expect(page).toHaveURL(/#\/projects\/proj-demo$/);
+});
+
 test("extract-only projects get source content correction without dubbing candidates", async ({
   page,
 }) => {
@@ -236,6 +266,48 @@ test("erase-only projects expose erase correction without translation features",
   await expect(page.getByTestId("candidate-toggle")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Remix" })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Erase correction" })).toBeVisible();
+});
+
+test("erase correction saves the latest clean video for export", async ({ page }) => {
+  const cleanAsset = (id: string, importedAt: string) => ({
+    id,
+    projectId: "proj-trans",
+    type: "video",
+    role: "clean_video",
+    name: "clean.mp4",
+    path: `/tmp/${id}.mp4`,
+    sizeBytes: 1024,
+    status: "ready",
+    importedAt,
+    runId: "run-proj-trans-capability",
+  });
+  await seedProjectCorrectionFixtures(page, {
+    "proj-trans": {
+      runs: [capabilityRun("proj-trans", ["01_import", "04_extract", "05_erase"])],
+    },
+  });
+  await seedAssetFixtures(page, {
+    "proj-trans": [
+      cleanAsset("asset-clean-old", "2026-12-09T00:00:00Z"),
+      cleanAsset("asset-clean-new", "2026-12-09T01:00:00Z"),
+    ],
+  });
+  await page.goto("/#/manual-correction/proj-trans");
+  const saveClean = page.getByTestId("erase-save-clean-video");
+  await expect(saveClean).toBeVisible();
+  await saveClean.click();
+
+  const input = await page.evaluate(
+    () =>
+      (
+        window as Window & {
+          __yaomuMock?: { lastSaveAssetInput?: { assetId?: string; suggestedName?: string } };
+        }
+      ).__yaomuMock?.lastSaveAssetInput,
+  );
+  // 始终导出最新一次二次擦除产物，而不是历史纯净版。
+  expect(input?.assetId).toBe("asset-clean-new");
+  expect(input?.suggestedName).toMatch(/\.mp4$/);
 });
 
 test("clone projects keep content correction and dubbing candidates", async ({ page }) => {
