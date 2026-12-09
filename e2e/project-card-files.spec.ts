@@ -97,6 +97,48 @@ test("project preview hides per-sentence dubbing slices", async ({ page }) => {
   await expect(tabs.filter({ hasText: "final" })).toBeVisible();
 });
 
+test("project detail groups per-sentence dubbing slices into a folder", async ({ page }) => {
+  await seedAssetFixtures(page, {
+    "proj-demo": [
+      asset({
+        projectId: "proj-demo",
+        id: "asset-final-video",
+        name: "final.mp4",
+        type: "video",
+        role: "final_video",
+      }),
+      asset({
+        projectId: "proj-demo",
+        id: "asset-dub-slice-1",
+        name: "candidate-1.wav",
+        type: "audio",
+        role: "dub_audio",
+        language: "en",
+      }),
+      asset({
+        projectId: "proj-demo",
+        id: "asset-dub-slice-2",
+        name: "candidate-2.wav",
+        type: "audio",
+        role: "dub_audio",
+        language: "en",
+      }),
+    ],
+  });
+
+  await page.goto("/#/projects/proj-demo");
+  const folder = page.locator(".asset-row--folder");
+  await expect(folder).toContainText("Dubbing audio (2)");
+  await expect(
+    page.locator(".asset-list .asset-row").filter({ hasText: "dubbing slice" }),
+  ).toHaveCount(0);
+
+  await folder.getByRole("button", { name: /Dubbing audio/ }).click();
+  const dialog = page.getByRole("dialog").filter({ hasText: "Dubbing audio" });
+  await expect(dialog.locator(".dub-slice-list .asset-row")).toHaveCount(2);
+  await expect(dialog.locator(".dub-slice-list")).toContainText("dubbing slice");
+});
+
 test("imported WAV and MP4 keep their real type in the card download list", async ({ page }) => {
   const projectId = await createProject(page, "E2E card import");
   await openPipelineForProject(page, projectId);
