@@ -156,11 +156,13 @@ func (s *Service) freezeExecutionConfig(
 			continue
 		}
 		installation, ok := active[slot]
-		if slot == domain.CapabilitySlotTranslate && (!ok || !installationAdmissible(installation)) {
-			// Translate may be a model installation (future local model) or the
-			// mlstools tool. With no admissible installation, tool readiness is
-			// the admission fact; the frozen lock stays empty and offline gate
-			// marks translate as non-offline production.
+		if slot == domain.CapabilitySlotTranslate && s.modelGateway == nil && (!ok || !installationAdmissible(installation)) {
+			// Without the model gateway, translate may be a model installation
+			// (future local model) or the mlstools tool. With no admissible
+			// installation, tool readiness is the admission fact; the frozen lock
+			// stays empty and offline gate marks translate as non-offline production.
+			// With the gateway attached, fall through to the gateway lock below so a
+			// preloaded translate model is not blocked by a missing local mlstools.
 			if !s.translateToolReady() {
 				return nil, executionUnverified()
 			}

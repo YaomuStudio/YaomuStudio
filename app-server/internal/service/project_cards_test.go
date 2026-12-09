@@ -50,7 +50,8 @@ func TestProjectCardsCoreFields(t *testing.T) {
 	if run.ModeType != "full_pipeline" {
 		t.Fatalf("mode_type = %q, want full_pipeline", run.ModeType)
 	}
-	if run.Params == nil || run.Params.ExtractMode != domain.ExtractModeASR || run.Params.ASRLanguage != "zh" {
+	if run.Params == nil || run.Params.ExtractMode != domain.ExtractModeASROCR ||
+		run.Params.OCRLanguage != domain.OCRLanguageChinese || run.Params.ASRLanguage != "zh" {
 		t.Fatalf("params = %+v", run.Params)
 	}
 
@@ -65,10 +66,11 @@ func TestProjectCardsCoreFields(t *testing.T) {
 
 func TestAssetRoleForTask(t *testing.T) {
 	cases := []struct {
-		name string
-		task domain.Task
-		meta *domain.MediaMeta
-		role domain.AssetRole
+		name      string
+		task      domain.Task
+		meta      *domain.MediaMeta
+		assetType domain.AssetType
+		role      domain.AssetRole
 	}{
 		{name: "segment", task: domain.Task{Kind: domain.TaskKindSegment}, role: domain.AssetRoleDubAudio},
 		{
@@ -90,8 +92,10 @@ func TestAssetRoleForTask(t *testing.T) {
 			role: domain.AssetRoleFullDubAudio,
 		},
 		{name: "erase", task: domain.Task{Kind: domain.TaskKindNode, NodeKey: domain.NodeKeyErase}, role: domain.AssetRoleCleanVideo},
-		{name: "extract", task: domain.Task{Kind: domain.TaskKindNode, NodeKey: domain.NodeKeyExtract}, role: domain.AssetRoleSourceSubtitle},
-		{name: "translate", task: domain.Task{Kind: domain.TaskKindNode, NodeKey: domain.NodeKeyTranslate}, role: domain.AssetRoleTranslatedSubtitle},
+		{name: "extract", task: domain.Task{Kind: domain.TaskKindNode, NodeKey: domain.NodeKeyExtract}, assetType: domain.AssetTypeSubtitle, role: domain.AssetRoleSourceSubtitle},
+		{name: "extract positions json", task: domain.Task{Kind: domain.TaskKindNode, NodeKey: domain.NodeKeyExtract}, assetType: domain.AssetTypeOther, role: ""},
+		{name: "translate", task: domain.Task{Kind: domain.TaskKindNode, NodeKey: domain.NodeKeyTranslate}, assetType: domain.AssetTypeSubtitle, role: domain.AssetRoleTranslatedSubtitle},
+		{name: "translate aux json", task: domain.Task{Kind: domain.TaskKindNode, NodeKey: domain.NodeKeyTranslate}, assetType: domain.AssetTypeOther, role: ""},
 		{name: "mix", task: domain.Task{Kind: domain.TaskKindNode, NodeKey: domain.NodeKeyMix}, role: domain.AssetRoleFinalVideo},
 		{
 			name: "separate vocals",
@@ -108,7 +112,7 @@ func TestAssetRoleForTask(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if role := assetRoleForTask(tc.task, tc.meta); role != tc.role {
+			if role := assetRoleForTask(tc.task, tc.meta, tc.assetType); role != tc.role {
 				t.Fatalf("role = %q, want %q", role, tc.role)
 			}
 		})

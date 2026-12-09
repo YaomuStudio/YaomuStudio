@@ -14,19 +14,22 @@ import {
   type ProjectStatusBucket,
 } from "@/domain/projects";
 import { runnerWaitingMessageKey, type Tone } from "@/domain/status";
-import { ASR_LANGUAGES, TARGET_LANGUAGES, UI_LANGUAGES, targetLanguageLabel } from "@/domain/languages";
+import { artifactLanguageName, displayLanguageName } from "@/domain/languages";
 import { evaluateAccess } from "@/domain/capabilityAccess";
 import type {
   Asset,
   AssetStatus,
   AssetType,
   ExportRecord,
-  Language,
   SubtitleTrack,
   Task,
   WorkflowRun,
 } from "@/domain/types";
-import { buildProjectDownloadItems, fileSafe } from "@/components/projectCardFiles";
+import {
+  artifactDisplayName,
+  buildProjectDownloadItems,
+  fileSafe,
+} from "@/components/projectCardFiles";
 import PageHeader from "@/components/layout/PageHeader.vue";
 import YmBadge from "@/components/ui/YmBadge.vue";
 import YmButton from "@/components/ui/YmButton.vue";
@@ -55,8 +58,6 @@ const notice = ref<SafeNotice | null>(null);
 const errorText = computed(() => renderNotice(error.value));
 const noticeText = computed(() => renderNotice(notice.value));
 let noticeTimer: number | undefined;
-
-const LANGUAGES: Language[] = [...ASR_LANGUAGES, ...TARGET_LANGUAGES, ...UI_LANGUAGES];
 
 const projectId = computed<string>(() => String(route.params.id ?? ""));
 const exports = ref<ExportRecord[]>([]);
@@ -187,6 +188,50 @@ const projectStats = computed<StatItem[]>(() => {
   return items;
 });
 
+/** run_id → 04 提取方式；原文字幕展示名与下载名都按来源区分。 */
+const extractModeByRunId = computed<Record<string, string>>(() =>
+  Object.fromEntries(
+    (project.value?.runs ?? []).map((run) => [run.id, run.params?.extractMode ?? ""]),
+  ),
+);
+
+/** 素材页命名用的任务/句段索引；配音切片能显示“第 N 句”。 */
+const projectTasks = ref<Task[]>([]);
+const assetTaskMap = computed<Map<string, Task>>(() => {
+  const map = new Map<string, Task>();
+  for (const task of projectTasks.value) {
+    for (const assetId of task.artifactIds) map.set(assetId, task);
+  }
+  return map;
+});
+const segmentIndexMap = computed<Map<string, number>>(() => {
+  const map = new Map<string, number>();
+  for (const track of project.value?.tracks ?? []) {
+    for (const revision of track.revisions) {
+      revision.segments.forEach((segment, index) => {
+        if (!map.has(segment.id)) map.set(segment.id, index + 1);
+      });
+    }
+  }
+  return map;
+});
+
+async function loadProjectTasks(projectId: string): Promise<void> {
+  try {
+    const all: Task[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < 5; page += 1) {
+      const result = await api.listTasks({ projectId, cursor, limit: 200 });
+      all.push(...result.items);
+      if (!result.nextCursor) break;
+      cursor = result.nextCursor;
+    }
+    if (project.value?.id === projectId) projectTasks.value = all;
+  } catch {
+    if (project.value?.id === projectId) projectTasks.value = [];
+  }
+}
+
 /** 复用卡片下载的命名/去重逻辑，详情页不另写建议文件名规则。 */
 const downloadNames = computed<Map<string, string>>(() => {
   const current = project.value;
@@ -195,11 +240,32 @@ const downloadNames = computed<Map<string, string>>(() => {
     buildProjectDownloadItems({
       projectName: current.name,
       assets: current.assets,
+      extractModeByRunId: extractModeByRunId.value,
+      assetTaskMap: assetTaskMap.value,
+      segmentIndexMap: segmentIndexMap.value,
     }).map((item) => [item.asset.id, item.filename]),
   );
   // 详情页展示全部资产：卡片下载规则未覆盖的 ready 资产也允许另存。
   for (const asset of current.assets) {
     if (asset.status === "ready" && !names.has(asset.id)) names.set(asset.id, asset.name);
+  }
+  return names;
+});
+
+/** 素材页展示名与下载命名同一口径；同属性历史产物重复时补序号便于区分。 */
+const assetDisplayNames = computed<Map<string, string>>(() => {
+  const names = new Map<string, string>();
+  const seen = new Map<string, number>();
+  for (const asset of project.value?.assets ?? []) {
+    const label = artifactDisplayName(asset, project.value?.assets ?? [], {
+      extractModeByRunId: extractModeByRunId.value,
+      assetTaskMap: assetTaskMap.value,
+      segmentIndexMap: segmentIndexMap.value,
+    });
+    const key = label.toLowerCase();
+    const count = (seen.get(key) ?? 0) + 1;
+    seen.set(key, count);
+    names.set(asset.id, count > 1 ? `${label} (${count})` : label);
   }
   return names;
 });
@@ -238,6 +304,7 @@ async function loadProject(id: string, force = false): Promise<void> {
   if (!force && projects.current?.id === id) return;
   try {
     await projects.open(id);
+    void loadProjectTasks(id);
     await loadExports(id);
   } catch (value) {
     error.value = fallbackErrorNotice(value, "projectDetail.loadError");
@@ -495,9 +562,13 @@ async function downloadTrack(track: SubtitleTrack): Promise<void> {
     /\.(mp4|mov|mkv|m4v|webm|wav|mp3|aac|flac|m4a|ogg)$/i,
     "",
   );
-  const base = fileSafe(
-    `${projectName}_${langName(track.language)}_${t(`projectDetail.trackType.${track.type}`)}`,
-  );
+  const artifactLang = artifactLanguageName(track.language, getLocale());
+  // 原文字幕不带语言；译文字幕带上目标语种（中文/英文…）避免歧义。
+  const label =
+    track.type === "transcription"
+      ? t("workbench.card.dl.originalSub")
+      : t("workbench.card.dl.langSubtitle", { language: artifactLang });
+  const base = fileSafe(`${projectName}_${label}`);
   const filename = `${base || "subtitles"}.srt`;
   // 客户端必须走系统保存对话框；浏览器预览才回退到浏览器下载。
   if (desktopApi?.saveTextFile) {
@@ -559,8 +630,8 @@ function runTypeKey(run?: WorkflowRun): string {
 }
 
 function langName(code: string): string {
-  const language = LANGUAGES.find((item) => item.code === code);
-  return language ? targetLanguageLabel(language, getLocale()) : code;
+  // 跟随界面语言并解析历史别名：zh / chinese → 简体中文，不回退成裸码。
+  return displayLanguageName(code, getLocale());
 }
 
 function segmentCount(track: SubtitleTrack): number {
@@ -585,6 +656,25 @@ function assetIcon(type: AssetType): string {
     default:
       return "box";
   }
+}
+
+/** 素材副标题：audio_track 必须按 role 细分，不能把背景音轨显示成“人声音轨”。 */
+function assetTypeLabel(asset: Asset): string {
+  if (asset.type === "audio_track") {
+    switch (asset.role) {
+      case "voice":
+        return t("projectDetail.assetType.voice_track");
+      case "ambience":
+        return t("projectDetail.assetType.ambience_track");
+      case "dub_audio":
+        return t("projectDetail.assetType.dub_audio");
+      case "full_dub_audio":
+        return t("projectDetail.assetType.full_dub_audio");
+      default:
+        break;
+    }
+  }
+  return t(`projectDetail.assetType.${asset.type}`);
 }
 
 function assetStatusTone(status: AssetStatus): Tone {
@@ -732,7 +822,7 @@ function assetStatusTone(status: AssetStatus): Tone {
           icon="film"
           :title="t('projectDetail.assets.empty')"
         />
-        <ul v-else class="row-list">
+        <ul v-else class="row-list asset-list">
           <li v-for="asset in project.assets" :key="asset.id" class="asset-row">
             <span class="row-icon"><YmIcon :name="assetIcon(asset.type)" :size="18" /></span>
             <div class="asset-row__main">
@@ -740,13 +830,15 @@ function assetStatusTone(status: AssetStatus): Tone {
                 v-if="canPreviewAsset(asset)"
                 type="button"
                 class="asset-row__name asset-row__name--action truncate"
-                :title="t('workbench.card.preview')"
+                :title="`${t('workbench.card.preview')} · ${asset.name}`"
                 @click="openAssetPreview(asset)"
               >
-                <bdi dir="auto">{{ asset.name }}</bdi>
+                <bdi dir="auto">{{ assetDisplayNames.get(asset.id) ?? asset.name }}</bdi>
               </button>
-              <span v-else class="asset-row__name truncate"><bdi dir="auto">{{ asset.name }}</bdi></span>
-              <span class="muted">{{ t(`projectDetail.assetType.${asset.type}`) }}</span>
+              <span v-else class="asset-row__name truncate" :title="asset.name">
+                <bdi dir="auto">{{ assetDisplayNames.get(asset.id) ?? asset.name }}</bdi>
+              </span>
+              <span class="muted">{{ assetTypeLabel(asset) }}</span>
               <span v-if="asset.status === 'missing' && runActive" class="asset-row__hint">
                 {{ t("projectDetail.assetStatus.relocateAfterRun") }}
               </span>
@@ -754,45 +846,49 @@ function assetStatusTone(status: AssetStatus): Tone {
                 {{ t("projectDetail.assetStatus.reimportCorrupt") }}
               </span>
             </div>
-            <YmBadge :tone="assetStatusTone(asset.status)">
-              {{ t(`projectDetail.assetStatus.${asset.status}`) }}
-            </YmBadge>
+            <span class="asset-row__status">
+              <YmBadge :tone="assetStatusTone(asset.status)">
+                {{ t(`projectDetail.assetStatus.${asset.status}`) }}
+              </YmBadge>
+            </span>
             <span class="asset-row__meta mono">
               <bdi dir="ltr">{{ asset.meta ? formatDuration(asset.meta.durationMs) : "—" }}</bdi>
             </span>
             <span class="asset-row__meta mono"><bdi dir="ltr">{{ formatBytes(asset.sizeBytes) }}</bdi></span>
-            <YmButton
-              v-if="asset.status === 'missing' && !runActive"
-              size="sm"
-              variant="ghost"
-              icon="folder-open"
-              :title="t('pipeline.import.relocateHint')"
-              :data-testid="`project-detail-relocate-${asset.id}`"
-              @click="relocateAsset(asset)"
-            >
-              {{ t("pipeline.import.relocate") }}
-            </YmButton>
-            <YmButton
-              v-if="canPreviewAsset(asset)"
-              size="sm"
-              variant="ghost"
-              :icon="previewIcon(asset)"
-              :title="previewTitleForAsset(asset)"
-              :data-testid="`project-detail-preview-${asset.id}`"
-              @click="openAssetPreview(asset)"
-            >
-              {{ t("workbench.card.preview") }}
-            </YmButton>
-            <YmButton
-              v-if="isDownloadableAsset(asset)"
-              size="sm"
-              variant="ghost"
-              icon="download"
-              :data-testid="`project-detail-download-${asset.id}`"
-              @click="downloadAsset(asset)"
-            >
-              {{ t("workbench.card.download") }}
-            </YmButton>
+            <div class="asset-row__actions">
+              <YmButton
+                v-if="asset.status === 'missing' && !runActive"
+                size="sm"
+                variant="ghost"
+                icon="folder-open"
+                :title="t('pipeline.import.relocateHint')"
+                :data-testid="`project-detail-relocate-${asset.id}`"
+                @click="relocateAsset(asset)"
+              >
+                {{ t("pipeline.import.relocate") }}
+              </YmButton>
+              <YmButton
+                v-if="canPreviewAsset(asset)"
+                size="sm"
+                variant="ghost"
+                :icon="previewIcon(asset)"
+                :title="previewTitleForAsset(asset)"
+                :data-testid="`project-detail-preview-${asset.id}`"
+                @click="openAssetPreview(asset)"
+              >
+                {{ t("workbench.card.preview") }}
+              </YmButton>
+              <YmButton
+                v-if="isDownloadableAsset(asset)"
+                size="sm"
+                variant="ghost"
+                icon="download"
+                :data-testid="`project-detail-download-${asset.id}`"
+                @click="downloadAsset(asset)"
+              >
+                {{ t("workbench.card.download") }}
+              </YmButton>
+            </div>
           </li>
         </ul>
       </YmCard>
@@ -863,9 +959,7 @@ function assetStatusTone(status: AssetStatus): Tone {
             alt=""
             @error="previewFailed"
           />
-          <pre v-else-if="previewAsset.type === 'subtitle'">
-            {{ previewText || t("common.loading") }}
-          </pre>
+          <pre v-else-if="previewAsset.type === 'subtitle'">{{ previewText || t("common.loading") }}</pre>
           <p v-if="previewErrorText" class="asset-preview__error"><bdi>{{ previewErrorText }}</bdi></p>
         </div>
         <template #footer="{ close }">
@@ -960,6 +1054,20 @@ function assetStatusTone(status: AssetStatus): Tone {
   padding: var(--space-2) 0;
   border-bottom: 1px solid var(--color-border);
 }
+/* 素材列表用父级网格 + 子网格：状态、时长、大小、操作列跨行严格对齐。 */
+.asset-list {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) max-content 72px 80px max-content;
+  column-gap: var(--space-3);
+}
+.asset-row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+}
+.asset-row__status {
+  justify-self: start;
+}
 .asset-row:last-child,
 .track-row:last-child,
 .task-row:last-child {
@@ -1039,6 +1147,18 @@ function assetStatusTone(status: AssetStatus): Tone {
   font-size: var(--font-size-sm);
   text-align: end;
 }
+.asset-list .asset-row__meta {
+  min-width: 0;
+  justify-self: end;
+  white-space: nowrap;
+}
+.asset-row__actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  white-space: nowrap;
+}
 .task-row__bar {
   flex: 0 1 120px;
 }
@@ -1063,10 +1183,17 @@ function assetStatusTone(status: AssetStatus): Tone {
   font-size: var(--font-size-sm);
 }
 @media (max-width: 640px) {
+  .asset-list {
+    display: flex;
+    flex-direction: column;
+  }
   .asset-row,
   .track-row,
   .task-row {
     flex-wrap: wrap;
+  }
+  .asset-row {
+    display: flex;
   }
   .asset-row__main,
   .track-row__main,
@@ -1076,6 +1203,9 @@ function assetStatusTone(status: AssetStatus): Tone {
   .asset-row__meta {
     min-width: 0;
     text-align: start;
+  }
+  .asset-row__actions {
+    margin-left: auto;
   }
 }
 </style>

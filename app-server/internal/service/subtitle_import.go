@@ -142,6 +142,13 @@ func (s *Service) ImportSubtitleTrack(
 		if err := tx.CreateSubtitleTrack(ctx, track); err != nil {
 			return nil, err
 		}
+		assetRole := domain.AssetRoleSourceSubtitle
+		if trackType == domain.TrackTypeTranslation {
+			assetRole = domain.AssetRoleTranslatedSubtitle
+		}
+		if err := tx.SetAssetClassification(ctx, asset.ID, assetRole, language); err != nil {
+			return nil, err
+		}
 		stored, err := tx.GetSubtitleTrack(ctx, trackID)
 		if err != nil {
 			return nil, err

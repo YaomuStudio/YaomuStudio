@@ -31,7 +31,6 @@ import YmFileRow from "@/components/ui/YmFileRow.vue";
 import YmField from "@/components/ui/YmField.vue";
 import YmIcon from "@/components/ui/YmIcon.vue";
 import YmIconButton from "@/components/ui/YmIconButton.vue";
-import OcrQualityPicker from "@/components/ui/OcrQualityPicker.vue";
 import YmPanel from "@/components/ui/YmPanel.vue";
 import YmRadioGroup from "@/components/ui/YmRadioGroup.vue";
 import YmTextInput from "@/components/ui/YmTextInput.vue";
@@ -108,9 +107,9 @@ const {
   reset: resetRun,
 } = useToolRun();
 
+// 艺术字擦除等待模型能力落地，先只保留对白字幕擦除。
 const scopeOptions = computed(() => [
   { value: "dialog_only", label: t("tools.erase.scope.dialog") },
-  { value: "dialog_and_art", label: t("tools.erase.scope.art") },
 ]);
 
 const footerStatus = computed(() => {
@@ -327,7 +326,6 @@ onMounted(() => {
                 @files="onVideo($event[0])"
               />
               <p class="ocr-hint">{{ t("tools.erase.ocr.hint") }}</p>
-              <OcrQualityPicker v-model="ocrQuality" />
               <p v-if="mediaPathError" class="flow-error">{{ mediaPathError }}</p>
             </YmField>
           </div>

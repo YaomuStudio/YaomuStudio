@@ -130,6 +130,9 @@ export interface SubtitleStyle {
 }
 
 /** revision 级擦除块占位（provisional）；当前只读，不派发擦除任务。 */
+/** 选框运行态：仅本地 UI 状态，不进入 revision 契约。 */
+export type EraseBlockRunState = "idle" | "running" | "done" | "failed";
+
 export interface EraseBlock {
   id?: ID;
   segmentId?: ID;
@@ -418,6 +421,7 @@ export interface CandidateSelection {
 /** 句级重抽受理（202）：只表示已创建新 attempt，候选通过列表读回。 */
 export interface SegmentCandidateJob {
   taskId: ID;
+  taskIds?: ID[];
   segmentId: ID;
   language: string;
   attemptNo: number;

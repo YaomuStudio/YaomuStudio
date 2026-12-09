@@ -2,16 +2,17 @@
 
 受管入口（硬约束 #5，只使用已确认参数）：
 
-- ``flashcli serve aodianyun/MiniMax-Remover:1.0.5``（回环，``build_serve_argv``）；
+- 模型推理走本机 flashserver 网关（``FLASHCLI_OPENAI_BASE_URL``，默认
+  ``http://127.0.0.1:8790``）的 ``POST /v1/video/erase?model=...``；
+  Adapter 不自行拉起 ``flashcli serve``；
 - 随包 ``subtitle_remover``（``resources/subtitle_remover``，见 VENDORED.md）
   以子进程跑 ``video_subtitle_remover.py``，接口为
-  ``--frames-dir/--positions-file/--output-dir/--server-url``，必要时附带
+  ``--frames-dir/--positions-file/--output-dir/--server-url/--model``，必要时附带
   已确认的 ``--crop-fixed-expansion-px``；
 - 抽帧与回封装由宿主注入的 ``FFMPEG_BIN``/``FFPROBE_BIN`` 完成。
 
-产品侧 serve 只允许 host/port，以及已准入的 max_pixels 托管上限（按本机
-显存档位经 ``build_serve_argv`` 显式传入，与 MiniMax bundle auto 表一致）。
-不附加 checkpoint / api-key / max-graphs / output-root 等未准入开关。
+模型选择器由 Core 的擦除槽位解析后经 ``erase_model`` 传入；未注入时回退
+``zibojia/minimax-remover``。不附加 checkpoint / api-key / max-graphs 等未准入开关。
 """
 
 from __future__ import annotations
@@ -42,13 +43,7 @@ from .capability_common import (
     resolve_output_path,
 )
 from .ffmpeg import resolve_execution_tools
-from .flashcli_runtime import (
-    ERASE_MODEL_REF,
-    ManagedFlashCliProcess,
-    build_serve_argv,
-    resolve_flashcli_bin,
-)
-from .omnivoice_serve import pick_free_port
+from .flashcli_runtime import ManagedFlashCliProcess
 
 LOGGER = logging.getLogger("yaomustudio_runner.subtitle_erase")
 
@@ -56,6 +51,12 @@ DEFAULT_OUTPUT_NAME = "clean.mp4"
 DEFAULT_TIMEOUT_S = 3600
 MAX_TIMEOUT_S = 24 * 3600
 DEFAULT_SERVE_READY_TIMEOUT_S = 900.0
+DEFAULT_GATEWAY_URL = "http://127.0.0.1:8790"
+DEFAULT_GATEWAY_MODEL = "zibojia/minimax-remover"
+ENV_GATEWAY_URL = "FLASHCLI_OPENAI_BASE_URL"
+ENV_GATEWAY_MODEL = "FLASHCLI_ERASE_MODEL"
+# 网关冷启动可能返回 503 model_starting/model_preparing；客户端按退避重试。
+GATEWAY_MAX_RETRIES = 60
 _WORK_DIR_NAME = "_subtitle_erase"
 _CLIENT_SCRIPT = "video_subtitle_remover.py"
 _PACKAGE_NAME = "subtitle_remover"
@@ -63,11 +64,13 @@ _PACKAGE_NAME = "subtitle_remover"
 _PARAM_KEYS = frozenset(
     {
         "input",
+        "base",
         "positions",
         "subtitle_positions",
         "erase_mode",
         "device",
         "timeout_s",
+        "erase_model",
     }
 )
 
@@ -154,9 +157,10 @@ def build_subtitle_remover_argv(
     positions_file: str,
     output_dir: str,
     server_url: str,
+    model: str = "",
     crop_fixed_expansion_px: int | None = None,
 ) -> list[str]:
-    """随包擦除客户端 argv；固定四个业务参数，必要时附带裁剪扩展收敛值。"""
+    """随包擦除客户端 argv；固定四个业务参数，必要时附带网关模型/裁剪扩展值。"""
 
     if not frames_dir or not positions_file or not output_dir or not server_url:
         raise CapabilityFailed("subtitle_remover 需要帧目录、positions、输出目录与 server")
@@ -172,6 +176,8 @@ def build_subtitle_remover_argv(
         "--server-url",
         server_url,
     ]
+    if model:
+        argv.extend(["--model", model])
     if crop_fixed_expansion_px is not None:
         argv.extend(["--crop-fixed-expansion-px", str(int(crop_fixed_expansion_px))])
     return argv
@@ -337,46 +343,52 @@ def wait_erase_serve_ready(
     timeout_s: float = DEFAULT_SERVE_READY_TIMEOUT_S,
     opener: Callable[..., Any] | None = None,
     is_alive: Callable[[], bool] | None = None,
-) -> None:
-    """等待 MiniMax-Remover serve 就绪。
+    model: str = "",
+) -> Mapping[str, Any]:
+    """等待擦除网关就绪并返回 ``/v1/video/erase/info``。
 
     ``/health`` 接受 ``ok``/``healthy``；``/v1/video/erase/info`` 有 ``model``
-    或 ``limits`` 即视为能力说明可用。
+    或 ``limits`` 即视为能力说明可用。走 flashserver 网关时 ``model`` 非空，
+    会给自定义路径追加 ``?model=`` 选择器。
 
-    ``is_alive`` 为托管 serve 的存活探针：serve 一退出（例如模型 ref 无效
-    导致 404）立即失败，而不是空等满 ``timeout_s``（默认 900s）。
+    ``is_alive`` 仅用于直连受管 serve 的存活探针；网关模式不传。
     """
 
     import urllib.error
+    import urllib.parse
     import urllib.request
 
     deadline = time.monotonic() + timeout_s
     open_fn = opener or urllib.request.urlopen
+    info_path = "/v1/video/erase/info"
+    if model:
+        info_path += "?model=" + urllib.parse.quote(model, safe="")
     while True:
         if cancel_event.is_set():
-            raise CapabilityCanceled("等待 FlashCLI 擦除 serve 时已取消")
+            raise CapabilityCanceled("等待擦除网关就绪时已取消")
         if is_alive is not None and not is_alive():
-            raise CapabilityFailed("FlashCLI 擦除 serve 启动后提前退出（进程已结束）")
-        for path, check in (
-            (
-                "/health",
-                lambda p: isinstance(p, Mapping) and p.get("status") in ("ok", "healthy"),
-            ),
-            (
-                "/v1/video/erase/info",
-                lambda p: isinstance(p, Mapping)
-                and (bool(p.get("model")) or isinstance(p.get("limits"), Mapping)),
-            ),
-        ):
-            try:
-                with open_fn(f"{base_url.rstrip('/')}{path}", timeout=2.0) as resp:
-                    raw = resp.read(65536)
-                if check(json.loads(raw.decode("utf-8"))):
-                    return
-            except (urllib.error.URLError, TimeoutError, OSError, ValueError):
-                pass
+            raise CapabilityFailed("擦除 serve 启动后提前退出（进程已结束）")
+        healthy = False
+        info_payload: Mapping[str, Any] | None = None
+        try:
+            with open_fn(f"{base_url.rstrip('/')}/health", timeout=5.0) as resp:
+                payload = json.loads(resp.read(65536).decode("utf-8"))
+            healthy = isinstance(payload, Mapping) and payload.get("status") in ("ok", "healthy")
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+            healthy = False
+        try:
+            with open_fn(f"{base_url.rstrip('/')}{info_path}", timeout=5.0) as resp:
+                payload = json.loads(resp.read(65536).decode("utf-8"))
+            if isinstance(payload, Mapping) and (
+                bool(payload.get("model")) or isinstance(payload.get("limits"), Mapping)
+            ):
+                info_payload = payload
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+            info_payload = None
+        if healthy and info_payload is not None:
+            return info_payload
         if time.monotonic() >= deadline:
-            raise CapabilityFailed("FlashCLI 擦除 serve 就绪检查超时")
+            raise CapabilityFailed("擦除网关就绪检查超时")
         time.sleep(0.5)
 
 
@@ -514,6 +526,89 @@ def _has_audio_stream(ffprobe_bin: str | None, video_path: str) -> bool:
     return completed.returncode == 0 and bool(completed.stdout.strip())
 
 
+def _composite_erased_patch(
+    *,
+    ffmpeg_bin: str,
+    base_video: str,
+    erased_video: str,
+    positions_path: str,
+    fps: float,
+    output_path: str,
+    timeout_s: float,
+) -> None:
+    """把原片局部重擦结果按选框时间/bbox 补回纯净版。
+
+    base_video 是用户看到的纯净版；erased_video 是 original 经 05 重擦后的
+    整片。只把每个选框的 bbox 在对应帧区间覆盖回 base，其余画面保持纯净版。
+    """
+    try:
+        positions = json.loads(Path(positions_path).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise CapabilityFailed(f"读取擦除定位失败: {exc}") from exc
+    if not isinstance(positions, list):
+        raise CapabilityFailed("擦除定位文件格式错误，应为数组")
+    filters: list[str] = []
+    current = "0:v"
+    index = 0
+    for item in positions:
+        start_frame = int(item.get("start_frame", 0))
+        end_frame = int(item.get("end_frame", -1))
+        if end_frame < start_frame:
+            continue
+        start = max(0.0, start_frame / fps)
+        end = max(start, (end_frame + 1) / fps)
+        boxes = item.get("boxes") or ([item["bbox"]] if "bbox" in item else [])
+        for box in boxes:
+            if not isinstance(box, (list, tuple)) or len(box) != 4:
+                continue
+            x1, y1, x2, y2 = (int(round(float(value))) for value in box)
+            width, height = x2 - x1, y2 - y1
+            if width <= 0 or height <= 0:
+                continue
+            patch = f"patch{index}"
+            overlay = f"overlay{index}"
+            filters.append(
+                f"[1:v]crop={width}:{height}:{x1}:{y1},setpts=PTS-STARTPTS[{patch}]"
+            )
+            filters.append(
+                f"[{current}][{patch}]overlay={x1}:{y1}:"
+                f"enable='between(t,{start:.6f},{end:.6f})':eof_action=pass[{overlay}]"
+            )
+            current = overlay
+            index += 1
+    if not filters:
+        shutil.copyfile(base_video, output_path)
+        return
+    argv = [
+        ffmpeg_bin,
+        "-y",
+        "-i",
+        base_video,
+        "-i",
+        erased_video,
+        "-filter_complex",
+        ";".join(filters),
+        "-map",
+        f"[{current}]",
+        "-map",
+        "0:a?",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "veryfast",
+        "-crf",
+        "18",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "copy",
+        "-movflags",
+        "+faststart",
+        output_path,
+    ]
+    _run_checked(argv, label="擦除补丁合成", timeout_s=timeout_s)
+
+
 def _remux_clean_video(
     *,
     ffmpeg_bin: str,
@@ -555,6 +650,23 @@ def _remux_clean_video(
         raise CapabilityFailed("擦除回封装未生成有效视频")
 
 
+def resolve_gateway_url(environ: Mapping[str, str] | None = None) -> str:
+    env = os.environ if environ is None else environ
+    value = str(env.get(ENV_GATEWAY_URL, DEFAULT_GATEWAY_URL)).strip()
+    return value or DEFAULT_GATEWAY_URL
+
+
+def resolve_gateway_model(
+    explicit: str | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> str:
+    if isinstance(explicit, str) and explicit.strip():
+        return explicit.strip()
+    env = os.environ if environ is None else environ
+    value = str(env.get(ENV_GATEWAY_MODEL, DEFAULT_GATEWAY_MODEL)).strip()
+    return value or DEFAULT_GATEWAY_MODEL
+
+
 class SubtitleEraseAdapter:
     adapter_id = "subtitle_erase"
 
@@ -562,22 +674,18 @@ class SubtitleEraseAdapter:
         self,
         *,
         python_bin: str | None = None,
-        serve_factory: Callable[..., ManagedFlashCliProcess] | None = None,
         health_waiter: Callable[..., None] | None = None,
-        pick_port: Callable[[], int] | None = None,
         client_factory: Callable[..., ManagedFlashCliProcess] | None = None,
     ) -> None:
         self._lock = threading.Lock()
         self._cancel_event = threading.Event()
         self._python_bin = python_bin
-        self._serve_factory = serve_factory
         self._client_factory = client_factory
         self._health_waiter = health_waiter
-        self._pick_port = pick_port
 
     def describe(self) -> Mapping[str, Any]:
+        model_ref = resolve_gateway_model()
         try:
-            resolve_flashcli_bin()
             _require_bundled_package()
             resolve_execution_tools()
         except CapabilityError as exc:
@@ -585,31 +693,30 @@ class SubtitleEraseAdapter:
                 "id": self.adapter_id,
                 "ready": False,
                 "reason": exc.code,
-                "model_ref": ERASE_MODEL_REF,
+                "model_ref": model_ref,
             }
         except Exception as exc:
             return {
                 "id": self.adapter_id,
                 "ready": False,
                 "reason": getattr(exc, "code", "MEDIA_TOOL_UNAVAILABLE"),
-                "model_ref": ERASE_MODEL_REF,
+                "model_ref": model_ref,
             }
         return {
             "id": self.adapter_id,
             "ready": True,
-            "executor": "flashcli",
-            "model_ref": ERASE_MODEL_REF,
+            "executor": "flashserver",
+            "model_ref": model_ref,
         }
 
     def probe(self, params: Mapping[str, Any] | None = None) -> Mapping[str, Any]:
         del params
-        resolve_flashcli_bin()
         _require_bundled_package()
         resolve_execution_tools()
         return {
             "ok": True,
-            "executor": "flashcli",
-            "model_ref": ERASE_MODEL_REF,
+            "executor": "flashserver",
+            "model_ref": resolve_gateway_model(),
             "probe": "skipped",
         }
 
@@ -624,6 +731,11 @@ class SubtitleEraseAdapter:
         reject_unknown(params, _PARAM_KEYS, label="subtitle_erase params")
 
         input_path = require_existing_input_path(params.get("input"), field="input")
+        base_path = params.get("base")
+        if isinstance(base_path, str) and base_path.strip():
+            base_path = require_existing_input_path(base_path, field="base")
+        else:
+            base_path = None
         positions_path = require_existing_input_path(
             params.get("positions"), field="positions"
         )
@@ -643,12 +755,13 @@ class SubtitleEraseAdapter:
         if timeout_s < 1 or timeout_s > MAX_TIMEOUT_S:
             raise CapabilityInvalidParams("timeout_s 超出范围")
 
-        flashcli_bin = resolve_flashcli_bin()
         package_root = _require_bundled_package()
         script_path = str(package_root / _CLIENT_SCRIPT)
         python_bin = resolve_subtitle_erase_python(self._python_bin)
         env = _subprocess_environ(device_environ(params))
         tools = resolve_execution_tools(env)
+        base_url = resolve_gateway_url(env)
+        model = resolve_gateway_model(params.get("erase_model"), env)
 
         with self._lock:
             self._cancel_event = cancel_event or threading.Event()
@@ -657,9 +770,9 @@ class SubtitleEraseAdapter:
         os.makedirs(request.output_dir, exist_ok=True)
         work_dir = Path(resolve_output_path(request.output_dir, _WORK_DIR_NAME))
         clean_abs = resolve_output_path(request.output_dir, DEFAULT_OUTPUT_NAME)
+        erased_abs = clean_abs if base_path is None else str(work_dir / "erased_source.mp4")
         heartbeat_stop = threading.Event()
         heartbeat = _start_heartbeat(log, heartbeat_stop)
-        serve: ManagedFlashCliProcess | None = None
         client: ManagedFlashCliProcess | None = None
         try:
             if work_dir.exists():
@@ -687,42 +800,35 @@ class SubtitleEraseAdapter:
             if log is not None:
                 log("runner", "擦除抽帧完成")
 
-            serve_port = (self._pick_port or pick_free_port)()
+            gateway_info: Mapping[str, Any] | None = None
+            if self._health_waiter is not None:
+                # 测试注入的替身不接管网关探针。
+                self._health_waiter(base_url, cancel_event=active_cancel)
+            else:
+                gateway_info = wait_erase_serve_ready(
+                    base_url,
+                    cancel_event=active_cancel,
+                    model=model,
+                )
+            if log is not None:
+                log("runner", "擦除网关就绪")
+
+            # 裁剪上限以网关实际 limits 为准，避免按本机显存放大后被网关拒绝。
             max_pixels = resolve_erase_max_pixels(environ=env)
+            if isinstance(gateway_info, Mapping):
+                limits = gateway_info.get("limits")
+                if isinstance(limits, Mapping):
+                    try:
+                        gateway_limit = int(limits.get("max_pixels") or 0)
+                    except (TypeError, ValueError):
+                        gateway_limit = 0
+                    if gateway_limit > 0:
+                        max_pixels = gateway_limit
             crop_expansion = _crop_expansion_for(
                 positions_path=positions_path,
                 subtitle_positions_path=subtitle_positions,
                 max_pixels=max_pixels,
             )
-            serve_argv = build_serve_argv(
-                flashcli_bin,
-                model_ref=ERASE_MODEL_REF,
-                port=serve_port,
-                max_pixels=max_pixels,
-            )
-            serve = (
-                self._serve_factory(serve_argv, env=env)
-                if self._serve_factory is not None
-                else ManagedFlashCliProcess(serve_argv, env=env, on_log=log)
-            )
-            serve.start()
-            if log is not None:
-                log("runner", "启动受管 FlashCLI 擦除 serve")
-            base_url = f"http://127.0.0.1:{serve_port}"
-            if self._health_waiter is not None:
-                # 测试注入的替身不接管进程探针。
-                self._health_waiter(base_url, cancel_event=active_cancel)
-            else:
-                # 托管 serve：process 一退出立即失败，避免空等 900s。
-                wait_erase_serve_ready(
-                    base_url,
-                    cancel_event=active_cancel,
-                    is_alive=lambda: serve.poll() is None,
-                )
-            if serve.poll() is not None:
-                raise CapabilityFailed("FlashCLI 擦除 serve 在健康检查后提前退出")
-            if log is not None:
-                log("runner", "FlashCLI 擦除 serve 健康检查通过")
 
             erased_dir.mkdir(parents=True, exist_ok=True)
             client_argv = build_subtitle_remover_argv(
@@ -732,6 +838,7 @@ class SubtitleEraseAdapter:
                 positions_file=positions_path,
                 output_dir=str(erased_dir),
                 server_url=base_url,
+                model=model,
                 crop_fixed_expansion_px=crop_expansion,
             )
             client = (
@@ -760,17 +867,29 @@ class SubtitleEraseAdapter:
                 ffprobe_bin=tools.ffprobe,
                 frames_dir=erased_dir,
                 source_video=input_path,
-                output_path=clean_abs,
+                output_path=erased_abs,
                 fps=fps,
                 timeout_s=float(timeout_s),
             )
+            if base_path is not None:
+                if log is not None:
+                    log("runner", "擦除补丁回填纯净版")
+                _composite_erased_patch(
+                    ffmpeg_bin=tools.ffmpeg,
+                    base_video=base_path,
+                    erased_video=erased_abs,
+                    positions_path=positions_path,
+                    fps=fps,
+                    output_path=clean_abs,
+                    timeout_s=float(timeout_s),
+                )
             if log is not None:
                 log("runner", "擦除完成，干净视频已生成")
 
             return {
                 "outputs": [artifact_entry(DEFAULT_OUTPUT_NAME, clean_abs)],
-                "executor": "flashcli",
-                "model_ref": ERASE_MODEL_REF,
+                "executor": "flashserver",
+                "model_ref": model,
                 "device": {
                     "cuda_visible_devices": env.get("CUDA_VISIBLE_DEVICES"),
                 },
@@ -781,8 +900,6 @@ class SubtitleEraseAdapter:
                 heartbeat.join(timeout=1.0)
             if client is not None:
                 client.terminate()
-            if serve is not None:
-                serve.terminate()
             shutil.rmtree(work_dir, ignore_errors=True)
 
     def cancel(self, *, term_grace_s: float = 1.0, kill_grace_s: float = 5.0) -> bool:

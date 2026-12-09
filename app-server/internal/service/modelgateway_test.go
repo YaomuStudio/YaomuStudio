@@ -92,10 +92,10 @@ func TestApplyModelGatewayPreloadEvidenceMarksReady(t *testing.T) {
 		},
 	}
 	caps := []domain.Capability{
-		{Slot: "ocr", State: domain.SlotStateNeedsSetup},
-		{Slot: "subtitle-erase", State: domain.SlotStateNeedsSetup},
-		{Slot: "asr", State: domain.SlotStateNeedsSetup},
-		{Slot: "voice-clone", State: domain.SlotStateNeedsSetup},
+		{Slot: "ocr", State: domain.SlotStateNeedsSetup, ReasonCode: "CAPABILITY_UNVERIFIED", ActionIDs: []domain.ID{"open_model_setup"}},
+		{Slot: "subtitle-erase", State: domain.SlotStateNeedsSetup, ReasonCode: "MODEL_NOT_INSTALLED", ActionIDs: []domain.ID{"open_model_setup"}},
+		{Slot: "asr", State: domain.SlotStateNeedsSetup, ReasonCode: "MODEL_NOT_INSTALLED", ActionIDs: []domain.ID{"open_model_setup"}},
+		{Slot: "voice-clone", State: domain.SlotStateNeedsSetup, ReasonCode: "MODEL_NOT_INSTALLED", ActionIDs: []domain.ID{"open_model_setup"}},
 	}
 	svc.applyModelGatewayPreloadEvidence(context.Background(), caps)
 
@@ -108,6 +108,9 @@ func TestApplyModelGatewayPreloadEvidenceMarksReady(t *testing.T) {
 	for _, c := range caps {
 		if c.State != want[c.Slot] {
 			t.Fatalf("%s state=%s want %s", c.Slot, c.State, want[c.Slot])
+		}
+		if c.State == domain.SlotStateReady && (c.ReasonCode != "" || len(c.ActionIDs) != 0) {
+			t.Fatalf("%s READY must clear stale reason/actions, got reason=%q actions=%v", c.Slot, c.ReasonCode, c.ActionIDs)
 		}
 	}
 }
