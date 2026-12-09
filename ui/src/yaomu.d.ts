@@ -192,6 +192,7 @@ interface YaomuBridgeApi {
 
   // 字幕 / 候选 / 审核
   saveSubtitle(trackId: string, input: unknown): Promise<YaomuBridgeResult<unknown>>;
+  executeEraseBlocks(projectId: string, input: unknown): Promise<YaomuBridgeResult<unknown>>;
   importSubtitleTrack(input: unknown): Promise<YaomuBridgeResult<unknown>>;
   listCustomPipelineTemplates(): Promise<YaomuBridgeResult<unknown>>;
   saveCustomPipelineTemplates(input: unknown): Promise<YaomuBridgeResult<unknown>>;

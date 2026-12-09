@@ -187,6 +187,9 @@ if [ "$target_os" = "win32" ]; then
 fi
 bundle_python="${BUNDLE_PYTHON:-1}"
 bundle_ffmpeg="${BUNDLE_FFMPEG:-1}"
+# 随包 Python 默认安装字幕擦除客户端的依赖（numpy/Pillow/opencv-headless 等）；
+# 需要精简包时可用 BUNDLE_ERASE_PY_DEPS=0 关闭。
+bundle_erase_py_deps="${BUNDLE_ERASE_PY_DEPS:-1}"
 explicit_media=0
 if [ -n "${FFMPEG_BIN:-}" ] || [ -n "${FFPROBE_BIN:-}" ]; then
   explicit_media=1
@@ -213,6 +216,22 @@ else
     bash "$root/scripts/fetch-python-standalone.sh" --target "$target_os-$arch" --out "$out/python"
   else
     rm -rf "$out/python"
+  fi
+fi
+
+# 随包 Python 安装擦除客户端依赖（POSIX 打包；Windows 的 Runner 在 WSL 执行）。
+if [ "$is_windows" != "1" ] && [ "$bundle_python" = "1" ] && [ "$bundle_erase_py_deps" = "1" ] && [ -x "$out/python/bin/python3" ]; then
+  req="$root/runner/src/yaomustudio_runner/resources/subtitle_remover/requirements.txt"
+  if [ -f "$req" ]; then
+    echo "[build-core] install subtitle_remover Python deps -> $out/python"
+    # 依赖安装失败不致命：离线/索引不可达时仍应产出 $target_os 安装包；
+    # 仅意味着该平台随包 Python 不含擦除客户端依赖（擦除执行环境需预装）。
+    if ! "$out/python/bin/python3" -m pip install --no-cache-dir --disable-pip-version-check --prefer-binary -r "$req"; then
+      echo "[build-core] WARN: subtitle_remover 依赖安装失败（离线/索引不可达？）；$target_os 随包不含擦除客户端依赖，擦除需在执行环境预装" >&2
+    fi
+    # scenedetect 可能拉入需要 libGL 的 opencv-python；统一回退到 headless。
+    "$out/python/bin/python3" -m pip uninstall -y opencv-python >/dev/null 2>&1 || true
+    "$out/python/bin/python3" -m pip install --no-cache-dir --disable-pip-version-check --no-deps --force-reinstall "opencv-python-headless>=4.8" >/dev/null 2>&1 || true
   fi
 fi
 

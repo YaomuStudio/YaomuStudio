@@ -152,6 +152,18 @@ func (q *querier) SetAssetStatus(ctx context.Context, id domain.ID, status domai
 	return affectedOne(res, domain.ErrNotFound)
 }
 
+// SetAssetClassification 记录字幕资产被哪条轨道引用：原文/译文角色与语种。
+// 导入 SRT 时资产本身没有业务语义，创建轨道后补写，素材页才能按语种命名。
+func (q *querier) SetAssetClassification(ctx context.Context, id domain.ID, role domain.AssetRole, language string) error {
+	res, err := q.db.ExecContext(ctx, `
+		UPDATE assets SET role = ?, language = ? WHERE id = ?`,
+		nullString(string(role)), nullString(language), id)
+	if err != nil {
+		return fmt.Errorf("update asset classification: %w", err)
+	}
+	return affectedOne(res, domain.ErrNotFound)
+}
+
 // SetAssetMeta 更新探测得到的媒体元数据与文件大小（重定位后刷新）。
 func (q *querier) SetAssetMeta(ctx context.Context, id domain.ID, meta *domain.MediaMeta, size int64) error {
 	var encoded any

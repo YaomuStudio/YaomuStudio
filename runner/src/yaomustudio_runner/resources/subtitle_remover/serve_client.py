@@ -25,7 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import quote, urlsplit, urlunsplit
 
 import numpy as np
 import requests
@@ -108,6 +108,8 @@ class ServeConfig:
 
     base_url: str
     api_key: str = ""
+    # flashserver 网关用 ?model= 选择模型；直连 flashcli serve 时留空。
+    model: str = ""
     request_timeout: float = 300.0
     job_timeout: float = 3600.0
     poll_interval: float = 0.5
@@ -259,7 +261,11 @@ class ServeClient:
     def _url(self, path: str) -> str:
         if path.startswith(("http://", "https://")):
             return path
-        return self.config.base_url + ("" if path.startswith("/") else "/") + path
+        url = self.config.base_url + ("" if path.startswith("/") else "/") + path
+        # flashserver 网关的自定义路径用 ?model= 选择模型；直连 serve 时 model 为空。
+        if self.config.model and path.startswith("/v1/") and "?" not in url:
+            url += "?model=" + quote(self.config.model, safe="")
+        return url
 
     def _log(self, message: str) -> None:
         try:
@@ -417,13 +423,42 @@ class ServeClient:
                 f"restart serve with a larger --max-frames",
                 code="frames_limit_exceeded")
         max_pixels = self.max_pixels
+        out_height, out_width = height, width
         if max_pixels is not None and width * height > max_pixels:
-            raise ServeError(
-                f"this crop is {width}x{height} ({width * height} pixels) but "
-                f"the server's --max-pixels is {max_pixels}; lower "
-                f"--crop-fixed-expansion-px/--segment-frames or restart serve "
-                f"with a larger --max-pixels",
-                code="pixels_limit_exceeded")
+            # 服务端 max-pixels 是显存硬上限。字幕框略大时不再直接失败，
+            # 先把裁剪窗口等比缩到上限内推理，再把擦除结果放回原尺寸。
+            import math
+
+            scale = math.sqrt(max_pixels / float(width * height)) * 0.98
+            resize_w = max(16, int(width * scale) // 16 * 16)
+            resize_h = max(16, int(height * scale) // 16 * 16)
+            while resize_w * resize_h > max_pixels and (resize_w > 16 or resize_h > 16):
+                if resize_w >= resize_h and resize_w > 16:
+                    resize_w -= 16
+                elif resize_h > 16:
+                    resize_h -= 16
+                else:
+                    break
+            if resize_w * resize_h > max_pixels:
+                raise ServeError(
+                    f"this crop is {width}x{height} ({width * height} pixels) but "
+                    f"the server's --max-pixels is {max_pixels}; lower "
+                    f"--crop-fixed-expansion-px/--segment-frames or restart serve "
+                    f"with a larger --max-pixels",
+                    code="pixels_limit_exceeded")
+            self._log(
+                f"[serve] crop {width}x{height} exceeds max_pixels={max_pixels}; "
+                f"downscale to {resize_w}x{resize_h} for inference"
+            )
+            frames = np.stack([
+                np.asarray(Image.fromarray(frame).resize((resize_w, resize_h), Image.Resampling.BILINEAR))
+                for frame in frames
+            ])
+            masks = np.stack([
+                np.asarray(Image.fromarray(mask, mode="L").resize((resize_w, resize_h), Image.Resampling.NEAREST))
+                for mask in masks
+            ])
+            width, height = resize_w, resize_h
 
         started = time.perf_counter()
         self._log(f"[serve] upload {count} frames {width}x{height}"
@@ -492,6 +527,12 @@ class ServeClient:
         zip_bytes = self._download(zip_url)
         frames_out = _decode_frames_zip(
             zip_bytes, expected=count, expected_size=(width, height))
+        if (width, height) != (out_width, out_height):
+            frames_out = np.stack([
+                np.asarray(Image.fromarray(frame).resize((out_width, out_height), Image.Resampling.BILINEAR))
+                for frame in frames_out
+            ])
+            self._log(f"[serve] upscale result back to {out_width}x{out_height}")
 
         elapsed_ms = round((time.perf_counter() - started) * 1000.0, 3)
         if job_id and not self.config.keep_jobs:

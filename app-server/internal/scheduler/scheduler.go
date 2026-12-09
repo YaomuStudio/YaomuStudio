@@ -74,22 +74,26 @@ type Options struct {
 	Now     func() time.Time
 	// TickInterval 是暂停收敛与恢复扫描的兜底间隔。
 	TickInterval time.Duration
+	// ModelResolver 返回槽位当前选中的网关模型；Runner 路径用它把擦除
+	// 模型的 ?model= 选择器投影给 flashserver。为空时 Runner 用规则默认值。
+	ModelResolver func(slot string) string
 }
 
 // Scheduler 是内存唤醒 + 数据库事实的调度器。
 type Scheduler struct {
-	store       *store.Store
-	bus         *events.Bus
-	log         *logging.Logger
-	executor    Executor
-	hooks       Hooks
-	preDispatch func(ctx context.Context, tx *store.Tx, task domain.Task) error
-	epoch       int64
-	workspace   string
-	workDir     string
-	dataDir     string
-	now         func() time.Time
-	tick        time.Duration
+	store         *store.Store
+	bus           *events.Bus
+	log           *logging.Logger
+	executor      Executor
+	hooks         Hooks
+	preDispatch   func(ctx context.Context, tx *store.Tx, task domain.Task) error
+	epoch         int64
+	workspace     string
+	workDir       string
+	dataDir       string
+	now           func() time.Time
+	tick          time.Duration
+	modelResolver func(slot string) string
 
 	slots chan struct{}
 	// exportSlots 是导出任务的执行器级互斥：Runner 单执行，同一时刻只派发
@@ -125,22 +129,23 @@ func New(opts Options) *Scheduler {
 		opts.TickInterval = time.Second
 	}
 	return &Scheduler{
-		store:       opts.Store,
-		bus:         opts.Bus,
-		log:         opts.Log,
-		executor:    opts.Executor,
-		hooks:       opts.Hooks,
-		preDispatch: opts.PreDispatch,
-		epoch:       opts.Epoch,
-		workspace:   opts.WorkspaceID,
-		workDir:     opts.WorkDir,
-		dataDir:     opts.DataDir,
-		now:         opts.Now,
-		tick:        opts.TickInterval,
-		slots:       make(chan struct{}, opts.Slots),
-		exportSlots: make(chan struct{}, 1),
-		wake:        make(chan struct{}, 1),
-		running:     make(map[domain.ID]context.CancelFunc),
+		store:         opts.Store,
+		bus:           opts.Bus,
+		log:           opts.Log,
+		executor:      opts.Executor,
+		hooks:         opts.Hooks,
+		preDispatch:   opts.PreDispatch,
+		epoch:         opts.Epoch,
+		workspace:     opts.WorkspaceID,
+		workDir:       opts.WorkDir,
+		dataDir:       opts.DataDir,
+		now:           opts.Now,
+		tick:          opts.TickInterval,
+		modelResolver: opts.ModelResolver,
+		slots:         make(chan struct{}, opts.Slots),
+		exportSlots:   make(chan struct{}, 1),
+		wake:          make(chan struct{}, 1),
+		running:       make(map[domain.ID]context.CancelFunc),
 	}
 }
 
@@ -750,6 +755,8 @@ func (s *Scheduler) execute(parent context.Context, cl *claim) bool {
 			s.executionPreparationFailed(cl, err)
 			return true
 		}
+		// 本地 Linux 验证：系统 flashserver 以独立用户运行，进程写入 work 输出目录需要 other 写权限。
+		_ = os.Chmod(outputDir, 0o777)
 	}
 	adapter, runtime, model := adapterForTask(cl.task)
 	params := cl.task.Params
@@ -772,7 +779,12 @@ func (s *Scheduler) execute(parent context.Context, cl *claim) bool {
 		}
 	}
 	// separate / voice_clone mock 需要绝对路径 input；从冻结输入资产投影，不猜 FlashCLI argv。
-	params = projectFileInputParam(parent, s.store, cl.task, adapter.ID, params)
+	// 05 走 flashserver 网关：把槽位当前选中的模型投影为 ?model= 选择器。
+	eraseModel := ""
+	if adapter.ID == subtitleEraseAdapterID && s.modelResolver != nil {
+		eraseModel = s.modelResolver(string(domain.CapabilitySlotSubtitleErase))
+	}
+	params = projectFileInputParam(parent, s.store, cl.task, adapter.ID, params, eraseModel)
 	req := execadapter.Request{
 		Workspace:   s.workspace,
 		ServerEpoch: s.epoch,
@@ -1021,6 +1033,7 @@ func projectFileInputParam(
 	task domain.Task,
 	adapterID string,
 	params map[string]any,
+	eraseModel string,
 ) map[string]any {
 	switch adapterID {
 	case separateAdapterID, voiceCloneAdapterID, asrAdapterID, ocrAdapterID, subtitleEraseAdapterID:
@@ -1056,10 +1069,19 @@ func projectFileInputParam(
 			case "subtitle_positions.json":
 				out["subtitle_positions"] = asset.Path
 			default:
-				if _, exists := out["input"]; !exists && asset.Type == domain.AssetTypeVideo {
+				if asset.Type != domain.AssetTypeVideo {
+					continue
+				}
+				// 05 补擦：第一个视频是重擦来源（原片），第二个视频是补丁回填基底（纯净版）。
+				if raw, exists := out["input"].(string); !exists || raw == "" {
 					out["input"] = asset.Path
+				} else if raw, exists := out["base"].(string); !exists || raw == "" {
+					out["base"] = asset.Path
 				}
 			}
+		}
+		if eraseModel != "" {
+			out["erase_model"] = eraseModel
 		}
 		if raw, ok := out["input"].(string); ok && strings.TrimSpace(raw) != "" {
 			return out

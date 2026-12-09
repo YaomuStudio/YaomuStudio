@@ -3,14 +3,23 @@ package service
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/domain"
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/store"
 )
 
+// maxCandidateDrawCount 限制单次抽卡数量；已有候选不受限，可继续追加。
+const maxCandidateDrawCount = 9
+
 // CreateCandidatesRequest 是句级重抽输入。
 type CreateCandidatesRequest struct {
 	Language string `json:"language"`
+	// ReferenceSegmentID 可选：用同项目、同语种另一句的原文音频/文本做参考；
+	// 空表示沿用当前句自己的参考原文。
+	ReferenceSegmentID string `json:"reference_segment_id,omitempty"`
+	// CandidateCount 可选：本次追加的候选数量（1..9，缺省 1）。
+	CandidateCount int `json:"candidate_count,omitempty"`
 }
 
 // SelectCandidateRequest 是选用配音输入。
@@ -19,12 +28,13 @@ type SelectCandidateRequest struct {
 	CandidateID string `json:"candidate_id"`
 }
 
-// SegmentCandidateJob 是重抽受理结果。
+// SegmentCandidateJob 是重抽受理结果；一次多张时 TaskID 为首个任务。
 type SegmentCandidateJob struct {
-	TaskID    domain.ID `json:"task_id"`
-	SegmentID domain.ID `json:"segment_id"`
-	Language  string    `json:"language"`
-	AttemptNo int       `json:"attempt_no"`
+	TaskID    domain.ID   `json:"task_id"`
+	TaskIDs   []domain.ID `json:"task_ids,omitempty"`
+	SegmentID domain.ID   `json:"segment_id"`
+	Language  string      `json:"language"`
+	AttemptNo int         `json:"attempt_no"`
 }
 
 // ListCandidates 返回句段某语言已有候选；只返回该句该语言。
@@ -58,6 +68,17 @@ func (s *Service) GenerateCandidates(ctx context.Context, idem Idem, segmentID s
 	}
 	if req.Language == "" {
 		return Response{}, invalidRequestf("language required")
+	}
+	count := req.CandidateCount
+	if count == 0 {
+		count = 1
+	}
+	if count < 1 || count > maxCandidateDrawCount {
+		return Response{}, invalidRequestf("candidate_count must be between 1 and %d", maxCandidateDrawCount)
+	}
+	referenceSegmentID := strings.TrimSpace(req.ReferenceSegmentID)
+	if referenceSegmentID == segmentID {
+		referenceSegmentID = ""
 	}
 	var events []domain.DomainEvent
 	resp, err := s.write(ctx, "segments.candidates", idem, 202, func(ctx context.Context, tx *store.Tx) (any, error) {
@@ -103,82 +124,123 @@ func (s *Service) GenerateCandidates(ctx context.Context, idem Idem, segmentID s
 		if err != nil {
 			return nil, err
 		}
-		params, modelLock, err := freezeTaskParams(run, domain.NodeKeyClone, item.Params)
-		if err != nil {
-			return nil, err
+		var referenceParams map[string]any
+		if referenceSegmentID != "" {
+			reference, err := tx.GetSegmentContext(ctx, referenceSegmentID)
+			if err != nil {
+				return nil, err
+			}
+			if reference.ProjectID != segment.ProjectID ||
+				reference.Language != req.Language ||
+				reference.TrackType != domain.TrackTypeTranslation {
+				return nil, invalidRequestf("reference segment must be a translation segment of the same language")
+			}
+			if reference.RevisionID != revision.ID {
+				return nil, invalidRequestf("reference segment is not part of this run's translation revision")
+			}
+			referenceWork, err := requireSegmentWork(work, referenceSegmentID)
+			if err != nil {
+				return nil, err
+			}
+			referenceParams = referenceWork.Params
 		}
 		status := domain.TaskStatusQueued
 		if !domain.RunAllowsDispatch(run.Status) && run.Status != domain.RunStatusSucceeded {
 			status = domain.TaskStatusPaused
 		}
 		inputIDs := []domain.ID{segment.RevisionID, item.SourceID}
-		digest, err := taskInputDigest(CreateTaskRequest{
-			RunID: run.ID, Kind: domain.TaskKindSegment, NodeKey: domain.NodeKeyClone,
-			SegmentID: segmentID, Language: req.Language,
-			InputRevisionIDs: inputIDs, Params: params, ModelLock: modelLock,
-		})
-		if err != nil {
-			return nil, err
-		}
-		now := s.Now()
 		stepID := stepIDForTask(domain.TaskKindSegment, domain.NodeKeyClone)
-		task := domain.Task{
-			ID:               store.NewID("task"),
-			ProjectID:        segment.ProjectID,
-			RunID:            run.ID,
-			Kind:             domain.TaskKindSegment,
-			NodeKey:          domain.NodeKeyClone,
-			SegmentID:        segmentID,
-			Language:         req.Language,
-			Status:           status,
-			ArtifactIDs:      []domain.ID{},
-			InputRevisionIDs: inputIDs,
-			InputDigest:      digest,
-			Params:           params,
-			ModelLock:        modelLock,
-			CreatedAt:        now,
-			UpdatedAt:        now,
+		taskIDs := make([]domain.ID, 0, count)
+		var first SegmentCandidateJob
+		for draw := 0; draw < count; draw++ {
+			// 参考句只覆盖参考音频窗口/参考文本；目标文本仍是当前句。
+			taskParams := make(map[string]any, len(item.Params))
+			for key, value := range item.Params {
+				taskParams[key] = value
+			}
+			if referenceParams != nil {
+				for _, key := range []string{"start_ms", "end_ms", "original_text"} {
+					if value, ok := referenceParams[key]; ok {
+						taskParams[key] = value
+					}
+				}
+			}
+			params, modelLock, err := freezeTaskParams(run, domain.NodeKeyClone, taskParams)
+			if err != nil {
+				return nil, err
+			}
+			digest, err := taskInputDigest(CreateTaskRequest{
+				RunID: run.ID, Kind: domain.TaskKindSegment, NodeKey: domain.NodeKeyClone,
+				SegmentID: segmentID, Language: req.Language,
+				InputRevisionIDs: inputIDs, Params: params, ModelLock: modelLock,
+			})
+			if err != nil {
+				return nil, err
+			}
+			now := s.Now()
+			task := domain.Task{
+				ID:               store.NewID("task"),
+				ProjectID:        segment.ProjectID,
+				RunID:            run.ID,
+				Kind:             domain.TaskKindSegment,
+				NodeKey:          domain.NodeKeyClone,
+				SegmentID:        segmentID,
+				Language:         req.Language,
+				Status:           status,
+				ArtifactIDs:      []domain.ID{},
+				InputRevisionIDs: inputIDs,
+				InputDigest:      digest,
+				Params:           params,
+				ModelLock:        modelLock,
+				CreatedAt:        now,
+				UpdatedAt:        now,
+			}
+			task.Steps = []domain.TaskStep{{
+				StepID:    stepID,
+				Status:    domain.StepStatusPending,
+				AttemptNo: 1,
+				Epoch:     s.opts.ServerEpoch,
+			}}
+			if err := tx.CreateTask(ctx, task); err != nil {
+				return nil, err
+			}
+			if err := tx.CreateAttempt(ctx, domain.Attempt{
+				ID:        store.NewID("attempt"),
+				TaskID:    task.ID,
+				StepID:    stepID,
+				AttemptNo: 1,
+				Epoch:     s.opts.ServerEpoch,
+				Status:    domain.StepStatusPending,
+			}); err != nil {
+				return nil, err
+			}
+			if err := s.stageEvent(ctx, tx, &events, domain.DomainEvent{
+				Type:         "task.created",
+				ProjectID:    task.ProjectID,
+				TaskID:       task.ID,
+				StateVersion: task.StateVersion,
+				Data: map[string]any{
+					"kind":       task.Kind,
+					"node_key":   task.NodeKey,
+					"segment_id": task.SegmentID,
+					"language":   task.Language,
+					"status":     task.Status,
+				},
+			}); err != nil {
+				return nil, err
+			}
+			taskIDs = append(taskIDs, task.ID)
+			if draw == 0 {
+				first = SegmentCandidateJob{
+					TaskID:    task.ID,
+					SegmentID: segmentID,
+					Language:  req.Language,
+					AttemptNo: 1,
+				}
+			}
 		}
-		task.Steps = []domain.TaskStep{{
-			StepID:    stepID,
-			Status:    domain.StepStatusPending,
-			AttemptNo: 1,
-			Epoch:     s.opts.ServerEpoch,
-		}}
-		if err := tx.CreateTask(ctx, task); err != nil {
-			return nil, err
-		}
-		if err := tx.CreateAttempt(ctx, domain.Attempt{
-			ID:        store.NewID("attempt"),
-			TaskID:    task.ID,
-			StepID:    stepID,
-			AttemptNo: 1,
-			Epoch:     s.opts.ServerEpoch,
-			Status:    domain.StepStatusPending,
-		}); err != nil {
-			return nil, err
-		}
-		if err := s.stageEvent(ctx, tx, &events, domain.DomainEvent{
-			Type:         "task.created",
-			ProjectID:    task.ProjectID,
-			TaskID:       task.ID,
-			StateVersion: task.StateVersion,
-			Data: map[string]any{
-				"kind":       task.Kind,
-				"node_key":   task.NodeKey,
-				"segment_id": task.SegmentID,
-				"language":   task.Language,
-				"status":     task.Status,
-			},
-		}); err != nil {
-			return nil, err
-		}
-		return SegmentCandidateJob{
-			TaskID:    task.ID,
-			SegmentID: segmentID,
-			Language:  req.Language,
-			AttemptNo: 1,
-		}, nil
+		first.TaskIDs = taskIDs
+		return first, nil
 	})
 	if err != nil {
 		return Response{}, err

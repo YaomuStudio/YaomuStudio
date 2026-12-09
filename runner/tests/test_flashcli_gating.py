@@ -109,16 +109,10 @@ _ADMITTED_MLSTOOLS_FLAGS = frozenset({"--tool", "--input"})
 # 它不是 FlashCLI 模型参数，不能将 FlashCLI 整套白名单扩展到这个文件。
 _ADMITTED_CLONE_SCRIPT_FLAGS = frozenset({"--input"})
 
-# subtitle_erase.py 调用随包 video_subtitle_remover.py；这些是该脚本
-# argparse 中已存在的业务参数，不是 FlashCLI 模型参数。
-_ADMITTED_SUBTITLE_ERASE_SCRIPT_FLAGS = frozenset(
-    {
-        "--frames-dir",
-        "--positions-file",
-        "--output-dir",
-        "--server-url",
-        "--crop-fixed-expansion-px",
-    }
+# subtitle_erase.py 启动随包 subtitle_remover 客户端（非 FlashCLI 模型参数）；
+# 走 flashserver 网关时用 --model 传 ?model= 选择器。
+_ADMITTED_ERASE_CLIENT_FLAGS = frozenset(
+    {"--model", "--frames-dir", "--positions-file", "--output-dir", "--server-url", "--crop-fixed-expansion-px"}
 )
 
 
@@ -147,7 +141,7 @@ class NoGuessedFlagsAcrossRunnerTests(unittest.TestCase):
                     offenders[path.name] = unknown
                 continue
             if path.name == "subtitle_erase.py":
-                unknown = sorted(set(matches) - _ADMITTED_SUBTITLE_ERASE_SCRIPT_FLAGS)
+                unknown = sorted(set(matches) - _ADMITTED_ERASE_CLIENT_FLAGS)
                 if unknown:
                     offenders[path.name] = unknown
                 continue

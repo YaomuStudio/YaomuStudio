@@ -3,7 +3,7 @@
 //
 // 本组件只做展示与事件转发：编辑、合并/拆分、键盘 roving、候选生成/选择/试听
 // 全部由页面委托给既有 Core handlers；不保存本地候选、不模拟生成或播放。
-import { computed, nextTick, ref } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { t, tCount } from "@/i18n";
 import type { AudioCandidate } from "@/domain/types";
 import type { EditorRow, SegmentActionState, TimeDraft } from "@/pages/Pipeline/types";
@@ -42,6 +42,10 @@ const props = defineProps<{
   /** 任务已结束/Run 不含克隆节点：禁止发起新候选生成的派发。 */
   candidateDisabled?: boolean;
   candidateDisabledReason?: string;
+  /** 单句重抽：参考句选项（含当前句默认项）与本次追加数量。 */
+  referenceOptions: { value: string; label: string }[];
+  referenceSegmentId: string;
+  candidateCount: number;
   selectedCandidateId?: string;
   playingCandidateId?: string;
 }>();
@@ -57,12 +61,15 @@ const emit = defineEmits<{
   (e: "toggleCandidates", id: string): void;
   (e: "selectLanguage", language: string): void;
   (e: "generateCandidates"): void;
+  (e: "update:referenceSegmentId", value: string): void;
+  (e: "update:candidateCount", value: number): void;
   (e: "choose", candidateId: string): void;
   (e: "auditionCandidate", candidateId: string): void;
 }>();
 
 const query = ref("");
 const listEl = ref<HTMLElement | null>(null);
+const candidateListEl = ref<HTMLElement | null>(null);
 
 const filteredRows = computed(() => {
   const keyword = query.value.trim().toLowerCase();
@@ -76,6 +83,23 @@ const hasSelectedRow = computed(() =>
   filteredRows.value.some((row) => row.translation.id === props.selectedId),
 );
 const hasCandidates = computed(() => props.candidates.length > 0);
+
+// 展开或抽卡追加后，把第一条（默认）候选带回可见区域。
+watch(
+  () => [props.expandedId, props.candidates.length] as const,
+  () => {
+    void nextTick(() => {
+      const first = candidateListEl.value?.querySelector<HTMLElement>(".cand");
+      first?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    });
+  },
+  { immediate: true },
+);
+/** 单次抽卡数量：1..8；抽取只追加，不覆盖已有候选。 */
+const countOptions = Array.from({ length: 8 }, (_, index) => ({
+  value: String(index + 1),
+  label: String(index + 1),
+}));
 
 /**
  * 行内静态文案跟随当前语言与语言包；对象作为 v-memo 的单一语言依赖：
@@ -93,6 +117,8 @@ const rowLabels = computed(() => ({
   candidates: t("pipeline.candidates.title"),
   generate: t("pipeline.candidates.generate"),
   regenerate: t("pipeline.candidates.regenerate"),
+  reference: t("pipeline.candidates.reference"),
+  count: t("pipeline.candidates.countLabel"),
   loading: t("mcs.candidates.loading"),
   empty: t("pipeline.candidates.emptyDesc"),
   recommended: t("pipeline.candidates.recommended"),
@@ -209,10 +235,17 @@ function rowMemo(row: EditorRow, index: number): unknown[] {
     rowLabels.value,
   ];
   if (props.expandedId === id) {
+    // 行内候选面板的所有可见输入都必须进入 memo 依赖；少一项就会出现
+    // “下拉已选中但界面还停在旧值”的假无响应。
     deps.push(
       props.candidates,
       props.candidateLoading,
       props.candidateError,
+      props.candidateDisabled,
+      props.candidateDisabledReason,
+      props.referenceOptions,
+      props.referenceSegmentId,
+      props.candidateCount,
       props.selectedCandidateId,
       props.playingCandidateId,
       props.languageLabel,
@@ -408,11 +441,34 @@ function rowMemo(row: EditorRow, index: number): unknown[] {
             </YmButton>
           </div>
 
-          <div v-if="candidateLoading" class="sub__dub-state">
+          <div class="sub__dub-config">
+            <label class="sub__dub-field">
+              <span>{{ rowLabels.reference }}</span>
+              <YmSelect
+                :model-value="referenceSegmentId"
+                :options="referenceOptions"
+                :disabled="candidateDisabled || candidateLoading"
+                :aria-label="rowLabels.reference"
+                @update:model-value="emit('update:referenceSegmentId', $event)"
+              />
+            </label>
+            <label class="sub__dub-field sub__dub-field--count">
+              <span>{{ rowLabels.count }}</span>
+              <YmSelect
+                :model-value="String(candidateCount)"
+                :options="countOptions"
+                :disabled="candidateDisabled || candidateLoading"
+                :aria-label="rowLabels.count"
+                @update:model-value="emit('update:candidateCount', Number($event))"
+              />
+            </label>
+          </div>
+
+          <div v-if="candidateLoading && !hasCandidates" class="sub__dub-state">
             <YmSpinner :size="16" />
             <span>{{ rowLabels.loading }}</span>
           </div>
-          <p v-else-if="candidateError" class="sub__dub-error" role="alert">
+          <p v-else-if="candidateError && !hasCandidates" class="sub__dub-error" role="alert">
             <bdi>{{ candidateError }}</bdi>
           </p>
           <p v-else-if="candidateDisabled && !hasCandidates" class="sub__dub-state">
@@ -422,7 +478,7 @@ function rowMemo(row: EditorRow, index: number): unknown[] {
             {{ rowLabels.empty }}
           </p>
 
-          <ul v-else class="candidate-list">
+          <ul v-if="hasCandidates" ref="candidateListEl" class="candidate-list">
             <li
               v-for="(candidate, candidateIndex) in candidates"
               :key="candidate.id"
@@ -440,9 +496,6 @@ function rowMemo(row: EditorRow, index: number): unknown[] {
               </span>
               <YmBadge v-if="candidate.isRecommended" tone="accent">
                 {{ rowLabels.recommended }}
-              </YmBadge>
-              <YmBadge v-if="selectedCandidateId === candidate.id" tone="success">
-                {{ rowLabels.selected }}
               </YmBadge>
               <span class="cand__ops">
                 <YmIconButton
@@ -466,6 +519,14 @@ function rowMemo(row: EditorRow, index: number): unknown[] {
               </span>
             </li>
           </ul>
+          <!-- 续抽只追加：加载提示放在既有候选下面，不能把已产出的候选整列隐藏。 -->
+          <div v-if="candidateLoading && hasCandidates" class="sub__dub-state sub__dub-state--inline">
+            <YmSpinner :size="14" />
+            <span>{{ rowLabels.loading }}</span>
+          </div>
+          <p v-if="candidateError && hasCandidates" class="sub__dub-error" role="alert">
+            <bdi>{{ candidateError }}</bdi>
+          </p>
         </div>
       </article>
     </div>
@@ -517,10 +578,10 @@ function rowMemo(row: EditorRow, index: number): unknown[] {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 30px;
+  height: var(--control-height-md);
   padding: 0 10px;
   border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-sm);
+  border-radius: var(--control-radius);
   color: var(--color-text-faint);
 }
 .subpanel__search:focus-within {
@@ -534,7 +595,7 @@ function rowMemo(row: EditorRow, index: number): unknown[] {
   outline: none;
   background: transparent;
   color: var(--color-text);
-  font-size: var(--font-size-sm);
+  font-size: var(--control-font-size);
 }
 .subpanel__search input:focus-visible {
   /* 焦点由外层边框统一表达，避免内层再叠一层焦点环。 */
@@ -705,6 +766,30 @@ function rowMemo(row: EditorRow, index: number): unknown[] {
 .sub__dub-head :deep(.ym-btn) {
   margin-inline-start: auto;
 }
+.sub__dub-config {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+.sub__dub-field {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+}
+.sub__dub-field > span {
+  flex: none;
+  white-space: nowrap;
+}
+.sub__dub-field :deep(.ym-select) {
+  min-width: 140px;
+}
+.sub__dub-field--count :deep(.ym-select) {
+  min-width: 64px;
+}
 .sub__dub-state {
   display: flex;
   align-items: center;
@@ -712,6 +797,11 @@ function rowMemo(row: EditorRow, index: number): unknown[] {
   margin: 0;
   color: var(--color-text-muted);
   font-size: var(--font-size-xs);
+}
+.sub__dub-state--inline {
+  margin-top: var(--space-1);
+  padding-top: var(--space-1);
+  border-top: 1px dashed var(--color-border);
 }
 .sub__dub-error {
   margin: 0;
@@ -737,18 +827,21 @@ function rowMemo(row: EditorRow, index: number): unknown[] {
   background: var(--color-surface);
 }
 .cand.is-selected {
-  border-color: var(--color-success-strong);
-  background: var(--color-success-soft);
+  border-color: var(--color-primary);
+  background: var(--color-primary-soft);
 }
 .cand__index {
   color: var(--color-text-faint);
   font-size: var(--font-size-xs);
 }
 .cand__version {
-  flex: 1;
-  min-width: 120px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
   color: var(--color-text-muted);
   font-size: var(--font-size-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .cand__ops {
   display: inline-flex;

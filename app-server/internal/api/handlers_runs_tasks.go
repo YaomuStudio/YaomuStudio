@@ -107,6 +107,23 @@ func (s *Server) handleCreateTask(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) handleExecuteEraseBlocks(w http.ResponseWriter, r *http.Request) {
+	projectID, err := pathID(r, "id")
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	var req service.ExecuteEraseBlocksRequest
+	body, err := decodeJSON(r, &req)
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	s.writeCall(w, r, body, true, func(idem serviceIdem) (serviceResponse, error) {
+		return s.svc.ExecuteEraseBlocks(r.Context(), idem, projectID, req)
+	})
+}
+
 func (s *Server) handleGetTask(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r, "id")
 	if err != nil {

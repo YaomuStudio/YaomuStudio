@@ -76,7 +76,7 @@ func TestProjectFileInputParamProjectsASRInput(t *testing.T) {
 			"extract":  map[string]any{"mode": "asr"},
 		},
 	}
-	params := projectFileInputParam(context.Background(), e.st, task, asrAdapterID, task.Params)
+	params := projectFileInputParam(context.Background(), e.st, task, asrAdapterID, task.Params, "")
 	input, _ := params["input"].(string)
 	if input == "" {
 		t.Fatalf("asr input not projected: %+v", params)
@@ -107,7 +107,7 @@ func TestProjectFileInputParamProjectsOCRInput(t *testing.T) {
 			"extract":  map[string]any{"mode": "ocr", "ocr_language": "english"},
 		},
 	}
-	params := projectFileInputParam(context.Background(), e.st, task, ocrAdapterID, task.Params)
+	params := projectFileInputParam(context.Background(), e.st, task, ocrAdapterID, task.Params, "")
 	input, _ := params["input"].(string)
 	if input == "" || filepath.Base(input) != filepath.Base(asset.Path) {
 		t.Fatalf("ocr input = %q, want basename %q", input, filepath.Base(asset.Path))

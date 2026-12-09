@@ -9,6 +9,7 @@ import YmButton from "@/components/ui/YmButton.vue";
 import YmEmpty from "@/components/ui/YmEmpty.vue";
 import YmDropzone from "@/components/ui/YmDropzone.vue";
 import YmField from "@/components/ui/YmField.vue";
+import YmFileRow from "@/components/ui/YmFileRow.vue";
 import YmIcon from "@/components/ui/YmIcon.vue";
 import YmPanel from "@/components/ui/YmPanel.vue";
 import YmSegmented from "@/components/ui/YmSegmented.vue";
@@ -97,6 +98,14 @@ function isSourceCandidate(asset: Asset): boolean {
 }
 
 const sourceCandidates = computed(() => props.assets.filter(isSourceCandidate));
+const selectedSource = computed(
+  () =>
+    sourceCandidates.value.find((asset) => asset.id === props.sourceAssetId) ??
+    sourceCandidates.value[0],
+);
+const sourceSelectOptions = computed<SelectOption[]>(() =>
+  sourceCandidates.value.map((asset) => ({ value: asset.id, label: asset.name })),
+);
 
 function selectSource(asset: Asset): void {
   if (isSourceCandidate(asset)) emit("selectSource", asset.id);
@@ -157,7 +166,7 @@ function onCopy(v: boolean): void {
 <template>
   <div class="import-step">
     <YmPanel :title="t('pipeline.import.title')">
-      <div class="import-step__body">
+      <div v-if="assets.length === 0" class="import-step__body">
         <YmDropzone
           :manual="useShellPicker"
           multiple
@@ -195,9 +204,37 @@ function onCopy(v: boolean): void {
           @update:model-value="onCopy"
         />
       </div>
+      <div v-else class="import-step__compact">
+        <YmFileRow
+          v-if="selectedSource"
+          :name="selectedSource.name"
+          :size="assetSubline(selectedSource)"
+          :icon="assetIcon(selectedSource.type)"
+        >
+          <template #actions>
+            <YmButton
+              size="sm"
+              variant="secondary"
+              icon="refresh"
+              :disabled="importing"
+              @click="pickFiles"
+            >
+              {{ t("pipeline.new.replace") }}
+            </YmButton>
+          </template>
+        </YmFileRow>
+        <YmSelect
+          v-if="sourceCandidates.length > 1"
+          :model-value="selectedSource?.id ?? ''"
+          :options="sourceSelectOptions"
+          :aria-label="t('pipeline.import.title')"
+          @update:model-value="emit('selectSource', $event)"
+        />
+        <p class="source-hint">{{ sourceHint }}</p>
+      </div>
     </YmPanel>
 
-    <YmPanel :title="t('pipeline.import.assets')">
+    <YmPanel v-if="assets.length === 0" :title="t('pipeline.import.assets')">
       <div v-if="assets.length === 0" class="import-step__empty">
         <YmEmpty
           icon="film"
@@ -295,6 +332,11 @@ function onCopy(v: boolean): void {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
+}
+.import-step__compact {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
 }
 .import-step__body {
   display: flex;

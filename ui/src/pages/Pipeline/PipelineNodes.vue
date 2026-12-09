@@ -2,15 +2,8 @@
 import { computed } from "vue";
 import { t, formatPercent } from "@/i18n";
 import type { NodeStatus, PipelineNodeKey, PipelineNodeState, WorkflowRun } from "@/domain/types";
-import {
-  nodeStatusLabelKey,
-  nodeStatusTone,
-  runStatusLabelKey,
-  runStatusTone,
-  type Tone,
-} from "@/domain/status";
+import { nodeStatusLabelKey, nodeStatusTone, runStatusLabelKey, runStatusTone } from "@/domain/status";
 import YmBadge from "@/components/ui/YmBadge.vue";
-import YmIcon from "@/components/ui/YmIcon.vue";
 import YmProgress from "@/components/ui/YmProgress.vue";
 
 const props = defineProps<{
@@ -32,43 +25,16 @@ const NODE_LABEL_KEYS: Record<PipelineNodeKey, string> = {
   "08_mix": "pipeline.node.08_mix",
 };
 
-const DONE_STATUSES = new Set<NodeStatus>(["done", "reused", "skipped"]);
-
-// 节点 06 翻译、07 配音、08 交付在右侧有可回看的产出。
-const QUICK_LINKS: { key: PipelineNodeKey; labelKey: string; icon: string }[] = [
-  { key: "06_translate", labelKey: "pipeline.node.06_translate", icon: "globe" },
-  { key: "07_clone", labelKey: "pipeline.node.07_clone", icon: "mic" },
-  { key: "08_mix", labelKey: "pipeline.node.08_mix", icon: "download" },
-];
-
 const runLabel = computed(() => (props.run ? t(runStatusLabelKey(props.run.status)) : ""));
-const runTone = computed<Tone>(() => (props.run ? runStatusTone(props.run.status) : "neutral"));
-
-/** 总进度 = 各节点进度均值；节点未开始时 progress 为 0，不额外伪造。 */
+const runTone = computed(() => (props.run ? runStatusTone(props.run.status) : "neutral"));
 const overallPct = computed(() =>
   props.nodes.length
     ? Math.round(props.nodes.reduce((sum, node) => sum + node.progress, 0) / props.nodes.length)
     : 0,
 );
 
-const currentNode = computed(() =>
-  props.currentKey ? props.nodes.find((node) => node.key === props.currentKey) : undefined,
-);
-
-/** 当前阶段文案：优先“阶段 · 状态”，无运行节点时退回 Run 状态。 */
-const phaseText = computed(() => {
-  if (!props.run) return t("pipeline.noRun");
-  if (currentNode.value) {
-    return `${t(NODE_LABEL_KEYS[currentNode.value.key])} · ${t(
-      nodeStatusLabelKey(currentNode.value.status),
-    )}`;
-  }
-  return runLabel.value;
-});
-
-function quickDone(key: PipelineNodeKey): boolean {
-  const node = props.nodes.find((item) => item.key === key);
-  return !!node && DONE_STATUSES.has(node.status);
+function statusLabel(status: NodeStatus): string {
+  return t(nodeStatusLabelKey(status));
 }
 
 function select(key: PipelineNodeKey): void {
@@ -77,48 +43,39 @@ function select(key: PipelineNodeKey): void {
 </script>
 
 <template>
-  <section class="pipeline-phase" data-testid="pipeline-phase">
-    <div class="pipeline-phase__main">
-      <div class="pipeline-phase__titles">
-        <h2 class="pipeline-phase__title">{{ t("pipeline.pipelineTitle") }}</h2>
-        <p class="pipeline-phase__hint">{{ t("pipeline.pipelineHint") }}</p>
+  <section class="pipeline-run" data-testid="pipeline-phase">
+    <header class="pipeline-run__head">
+      <div class="pipeline-run__title">
+        <span class="pipeline-run__name truncate">
+          {{ run?.name || t("pipeline.noRun") }}
+        </span>
+        <span class="pipeline-run__pct mono" dir="ltr">{{ formatPercent(overallPct) }}</span>
       </div>
-      <div class="pipeline-phase__status">
-        <YmBadge :tone="runTone">{{ runLabel || t("pipeline.noRun") }}</YmBadge>
-        <span v-if="phaseText" class="pipeline-phase__current">{{ phaseText }}</span>
-      </div>
-    </div>
+      <YmBadge :tone="runTone">{{ runLabel || t("pipeline.noRun") }}</YmBadge>
+    </header>
 
-    <div class="pipeline-phase__bar">
-      <YmProgress
-        :value="overallPct"
-        :tone="runTone"
-        :aria-label="t('pipeline.pipelineTitle')"
-      />
-      <span class="pipeline-phase__pct mono">
-        <bdi dir="ltr">{{ formatPercent(overallPct) }}</bdi>
-      </span>
-    </div>
+    <YmProgress :value="overallPct" :tone="runTone" :aria-label="t('pipeline.pipelineTitle')" />
 
-    <nav v-if="run" class="pipeline-phase__links" :aria-label="t('pipeline.pipelineTitle')">
-      <button
-        v-for="link in QUICK_LINKS"
-        :key="link.key"
-        type="button"
-        class="pipeline-phase__link"
-        :class="{ 'is-done': quickDone(link.key) }"
-        @click="select(link.key)"
-      >
-        <YmIcon :name="link.icon" :size="14" />
-        <span>{{ t(link.labelKey) }}</span>
-        <YmIcon v-if="quickDone(link.key)" name="check" :size="12" class="pipeline-phase__check" />
-      </button>
-    </nav>
+    <ul v-if="nodes.length" class="pipeline-run__nodes">
+      <li v-for="node in nodes" :key="node.key">
+        <button
+          type="button"
+          class="pipeline-run__row"
+          :class="{ 'is-current': currentKey === node.key }"
+          @click="select(node.key)"
+        >
+          <span class="pipeline-run__node-name">{{ t(NODE_LABEL_KEYS[node.key]) }}</span>
+          <YmBadge :tone="nodeStatusTone(node.status)">{{ statusLabel(node.status) }}</YmBadge>
+          <span class="pipeline-run__node-pct mono" dir="ltr">{{ node.progress }}%</span>
+        </button>
+      </li>
+    </ul>
+    <p v-else class="pipeline-run__empty">{{ t("pipeline.noRun") }}</p>
   </section>
 </template>
 
 <style scoped>
-.pipeline-phase {
+.pipeline-run {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
@@ -127,89 +84,78 @@ function select(key: PipelineNodeKey): void {
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
 }
-.pipeline-phase__main {
+.pipeline-run__head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: var(--space-3);
+  gap: var(--space-2);
 }
-.pipeline-phase__titles {
+.pipeline-run__title {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  align-items: baseline;
+  gap: var(--space-2);
   min-width: 0;
 }
-.pipeline-phase__title {
-  margin: 0;
+.pipeline-run__name {
+  min-width: 0;
   font-size: var(--font-size-md);
   font-weight: 600;
   color: var(--color-text);
 }
-.pipeline-phase__hint {
-  margin: 0;
-  font-size: var(--font-size-sm);
-  color: var(--color-text-muted);
-}
-.pipeline-phase__status {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex-shrink: 0;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-}
-.pipeline-phase__current {
-  font-size: var(--font-size-sm);
-  color: var(--color-text-muted);
-}
-.pipeline-phase__bar {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-.pipeline-phase__bar .ym-progress {
-  flex: 1;
-}
-.pipeline-phase__pct {
-  font-size: var(--font-size-sm);
-  color: var(--color-text-muted);
-  min-width: 42px;
-  text-align: right;
+.pipeline-run__pct {
   flex: none;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
 }
-.pipeline-phase__links {
+.pipeline-run__nodes {
   display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pipeline-run__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 48px;
   align-items: center;
   gap: var(--space-2);
-  flex-wrap: wrap;
-}
-.pipeline-phase__link {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border: 1px solid var(--color-border);
-  border-radius: 999px;
-  background: var(--color-surface-2);
-  color: var(--color-text-muted);
-  font-size: var(--font-size-sm);
-  cursor: pointer;
-  transition:
-    color var(--motion-duration-snap) var(--motion-ease-snap),
-    border-color var(--motion-duration-snap) var(--motion-ease-snap);
-}
-.pipeline-phase__link:hover {
+  width: 100%;
+  padding: 7px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
   color: var(--color-text);
-  border-color: var(--color-border-strong);
+  text-align: start;
+  cursor: pointer;
 }
-.pipeline-phase__link:focus-visible {
+.pipeline-run__row:hover {
+  background: var(--color-surface-2);
+}
+.pipeline-run__row.is-current {
+  border-color: var(--color-primary);
+  background: color-mix(in srgb, var(--color-primary) 5%, var(--color-surface));
+}
+.pipeline-run__row:focus-visible {
   box-shadow: var(--focus-ring);
 }
-.pipeline-phase__link.is-done {
-  color: var(--color-primary-ink);
-  border-color: var(--color-primary-soft);
+.pipeline-run__node-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-sm);
 }
-.pipeline-phase__check {
-  color: var(--color-success);
+.pipeline-run__node-pct {
+  color: var(--color-text-faint);
+  font-size: var(--font-size-xs);
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+.pipeline-run__empty {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
 }
 </style>
