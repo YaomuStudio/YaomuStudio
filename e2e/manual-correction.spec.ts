@@ -321,6 +321,50 @@ test("erase correction saves the latest clean video for export", async ({ page }
   expect(input?.suggestedName).toMatch(/\.mp4$/);
 });
 
+test("manual correction groups dubbing slices into one download folder", async ({ page }) => {
+  const slice = (id: string, name: string) => ({
+    id,
+    projectId: "proj-demo",
+    type: "audio",
+    role: "dub_audio",
+    name,
+    path: `/tmp/${id}.wav`,
+    sizeBytes: 1024,
+    status: "ready",
+    importedAt: "2026-12-09T00:00:00Z",
+    language: "en",
+  });
+  await seedAssetFixtures(page, {
+    "proj-demo": [
+      {
+        id: "asset-final-video",
+        projectId: "proj-demo",
+        type: "video",
+        role: "final_video",
+        name: "final.mp4",
+        path: "/tmp/final.mp4",
+        sizeBytes: 2048,
+        status: "ready",
+        importedAt: "2026-12-09T00:00:00Z",
+      },
+      slice("asset-dub-slice-1", "candidate-1.wav"),
+      slice("asset-dub-slice-2", "candidate-2.wav"),
+    ],
+  });
+  await page.goto("/#/manual-correction/proj-demo");
+  await page.getByTestId("mcs-download-open").click();
+  const menu = page.getByTestId("mcs-download-menu");
+  await expect(menu).toBeVisible();
+  const folder = menu.getByTestId("mcs-download-dub-slice-folder");
+  await expect(folder).toContainText("Dubbing audio (2)");
+  await expect(menu.locator("button").filter({ hasText: "dubbing slice" })).toHaveCount(0);
+
+  await folder.click();
+  const dialog = page.getByRole("dialog").filter({ hasText: "Dubbing audio" });
+  await expect(dialog.getByTestId("mcs-download-slice-asset-dub-slice-1")).toBeVisible();
+  await expect(dialog.getByTestId("mcs-download-slice-asset-dub-slice-2")).toBeVisible();
+});
+
 test("clone projects keep content correction and dubbing candidates", async ({ page }) => {
   await seedProjectCorrectionFixtures(page, {
     "proj-clone": {

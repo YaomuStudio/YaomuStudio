@@ -488,9 +488,22 @@ const downloadItems = computed(() =>
 );
 const downloadMenuOpen = ref(false);
 const downloadMenuRoot = ref<HTMLElement | null>(null);
+const sliceDialogOpen = ref(false);
+/** 配音切片统一收进一个下载文件夹，避免下拉菜单被几十条切片撑乱。 */
+const sliceDownloadItems = computed(() =>
+  downloadItems.value.filter((item) => item.asset.role === "dub_audio"),
+);
+const regularDownloadItems = computed(() =>
+  downloadItems.value.filter((item) => item.asset.role !== "dub_audio"),
+);
 
 function toggleDownloadMenu(): void {
   downloadMenuOpen.value = !downloadMenuOpen.value;
+}
+
+function openSliceDialog(): void {
+  downloadMenuOpen.value = false;
+  sliceDialogOpen.value = true;
 }
 
 function closeDownloadMenu(event: MouseEvent): void {
@@ -501,6 +514,7 @@ function closeDownloadMenu(event: MouseEvent): void {
 
 async function downloadProjectItem(item: ProjectDownloadItem): Promise<void> {
   downloadMenuOpen.value = false;
+  sliceDialogOpen.value = false;
   if (apiMode === "unavailable") {
     notice.value = messageNotice("workbench.card.downloadDesktop");
     return;
@@ -2784,7 +2798,7 @@ onBeforeUnmount(() => {
           data-testid="mcs-download-menu"
         >
           <button
-            v-for="item in downloadItems"
+            v-for="item in regularDownloadItems"
             :key="item.asset.id"
             type="button"
             role="menuitem"
@@ -2809,6 +2823,24 @@ onBeforeUnmount(() => {
               </span>
             </span>
             <span class="mcs-download-menu__ext mono"><bdi dir="ltr">{{ item.extension }}</bdi></span>
+          </button>
+          <button
+            v-if="sliceDownloadItems.length"
+            type="button"
+            role="menuitem"
+            class="mcs-download-menu__item mcs-download-menu__item--folder"
+            data-testid="mcs-download-dub-slice-folder"
+            @click="openSliceDialog"
+          >
+            <YmIcon name="folder" :size="15" />
+            <span class="mcs-download-menu__main">
+              <span class="mcs-download-menu__label">
+                {{ t("workbench.card.dl.dubAudioPlain") }} ({{ sliceDownloadItems.length }})
+              </span>
+            </span>
+            <span v-if="sliceDownloadItems[0]" class="mcs-download-menu__ext mono">
+              <bdi dir="ltr">{{ sliceDownloadItems[0].extension }}</bdi>
+            </span>
           </button>
         </div>
       </div>
@@ -3077,6 +3109,36 @@ onBeforeUnmount(() => {
       </template>
     </YmDialog>
 
+    <YmDialog
+      :model-value="sliceDialogOpen"
+      :title="t('workbench.card.dl.dubAudioPlain')"
+      @update:model-value="sliceDialogOpen = $event"
+    >
+      <div class="mcs-download-menu mcs-download-menu--dialog" role="menu">
+        <button
+          v-for="item in sliceDownloadItems"
+          :key="item.asset.id"
+          type="button"
+          role="menuitem"
+          class="mcs-download-menu__item"
+          :data-testid="`mcs-download-slice-${item.asset.id}`"
+          @click="downloadProjectItem(item)"
+        >
+          <YmIcon name="volume" :size="15" />
+          <span class="mcs-download-menu__main">
+            <span class="mcs-download-menu__label"><bdi dir="auto">{{ item.label }}</bdi></span>
+            <span class="mcs-download-menu__name" :title="item.filename">
+              <bdi dir="auto">{{ item.filename }}</bdi>
+            </span>
+          </span>
+          <span class="mcs-download-menu__ext mono"><bdi dir="ltr">{{ item.extension }}</bdi></span>
+        </button>
+      </div>
+      <template #footer="{ close }">
+        <YmButton variant="secondary" @click="close">{{ t("common.close") }}</YmButton>
+      </template>
+    </YmDialog>
+
     <RemixDialog
       :model-value="remixOpen"
       :remixing="remixBusy"
@@ -3212,6 +3274,21 @@ onBeforeUnmount(() => {
 }
 .mcs-download-menu__item:hover {
   background: var(--color-surface-2);
+}
+.mcs-download-menu__item--folder {
+  background: var(--color-surface-2);
+}
+.mcs-download-menu__item--folder .mcs-download-menu__label {
+  font-weight: 600;
+}
+.mcs-download-menu--dialog {
+  position: static;
+  width: 100%;
+  max-height: 52vh;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
 }
 .mcs-download-menu__main {
   display: flex;
