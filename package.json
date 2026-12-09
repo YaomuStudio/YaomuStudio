@@ -1,6 +1,6 @@
 {
   "name": "yaomustudio",
-  "version": "0.1.0-beta.16",
+  "version": "0.1.0-beta.18",
   "private": true,
   "description": "曜幕（YaoMu Studio）—— 本地优先的媒体翻译/配音桌面客户端",
   "license": "Apache-2.0",
@@ -12,6 +12,7 @@
     "dev:ui": "npm run dev -w ui",
     "build:ui": "npm run build -w ui",
     "relaunch": "node scripts/relaunch.mjs",
+    "test:relaunch": "node --test scripts/relaunch.test.mjs",
     "typecheck": "npm run typecheck -w ui && npm run typecheck -w desktop",
     "test:macos": "bash scripts/test-macos.sh",
     "test:media": "bash scripts/test-media.sh",
