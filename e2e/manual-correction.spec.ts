@@ -293,8 +293,12 @@ test("erase correction saves the latest clean video for export", async ({ page }
     ],
   });
   await page.goto("/#/manual-correction/proj-trans");
-  const saveClean = page.getByTestId("erase-save-clean-video");
+  // 与其他人校正页面一致：保存纯净视频放在顶栏下载图标，不混在擦除操作区。
+  const saveClean = page.locator(".mcs-top").getByTestId("erase-save-clean-video");
   await expect(saveClean).toBeVisible();
+  await expect(
+    page.locator(".erase-panel").getByTestId("erase-save-clean-video"),
+  ).toHaveCount(0);
   await saveClean.click();
 
   const input = await page.evaluate(

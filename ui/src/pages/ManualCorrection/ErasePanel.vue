@@ -30,9 +30,6 @@ const props = withDefaults(
     runStates?: Record<string, EraseBlockRunState>;
     /** 正在单独重跑的选框。 */
     blockBusy?: Record<string, boolean>;
-    /** 已经有二次擦除产物时可另存最新纯净视频。 */
-    cleanVideoAvailable?: boolean;
-    cleanVideoBusy?: boolean;
   }>(),
   {
     editable: false,
@@ -47,8 +44,6 @@ const props = withDefaults(
     canSubmit: false,
     runStates: () => ({}),
     blockBusy: () => ({}),
-    cleanVideoAvailable: false,
-    cleanVideoBusy: false,
   },
 );
 
@@ -61,7 +56,6 @@ const emit = defineEmits<{
   (e: "add"): void;
   (e: "rerun", id: string): void;
   (e: "submit"): void;
-  (e: "saveCleanVideo"): void;
 }>();
 
 const effectiveFps = computed(() => (props.fps > 0 ? props.fps : 30));
@@ -193,39 +187,25 @@ function stepFrame(block: EraseBlock, field: "start" | "end", delta: number): vo
       </div>
     </header>
 
-    <div v-if="editable || cleanVideoAvailable" class="erase-panel__action-bar">
-      <template v-if="editable">
-        <YmButton
-          variant="secondary"
-          size="md"
-          icon="plus"
-          data-testid="erase-add"
-          @click="emit('add')"
-        >
-          {{ t("mcs.erase.addRegion") }}
-        </YmButton>
-        <YmButton
-          variant="primary"
-          size="md"
-          :loading="busy"
-          :disabled="!canSubmit || busy"
-          data-testid="erase-submit"
-          @click="emit('submit')"
-        >
-          {{ t("mcs.erase.submit") }}
-        </YmButton>
-      </template>
+    <div v-if="editable" class="erase-panel__action-bar">
       <YmButton
-        v-if="cleanVideoAvailable"
         variant="secondary"
         size="md"
-        icon="download"
-        :loading="cleanVideoBusy"
-        :disabled="cleanVideoBusy"
-        data-testid="erase-save-clean-video"
-        @click="emit('saveCleanVideo')"
+        icon="plus"
+        data-testid="erase-add"
+        @click="emit('add')"
       >
-        {{ t("tools.erase.save.dialogTitle") }}
+        {{ t("mcs.erase.addRegion") }}
+      </YmButton>
+      <YmButton
+        variant="primary"
+        size="md"
+        :loading="busy"
+        :disabled="!canSubmit || busy"
+        data-testid="erase-submit"
+        @click="emit('submit')"
+      >
+        {{ t("mcs.erase.submit") }}
       </YmButton>
     </div>
 

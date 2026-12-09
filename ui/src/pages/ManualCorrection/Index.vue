@@ -2771,6 +2771,16 @@ onBeforeUnmount(() => {
         data-testid="mcs-export-open"
         @click="openExport"
       />
+      <YmIconButton
+        v-else-if="latestCleanVideo"
+        class="mcs-top__export"
+        name="download"
+        :label="t('tools.erase.save.dialogTitle')"
+        :size="15"
+        :disabled="loading || cleanVideoSaving"
+        data-testid="erase-save-clean-video"
+        @click="saveLatestCleanVideo"
+      />
       <YmButton
         v-if="translationTrack"
         class="mcs-top__remix"
@@ -2955,9 +2965,6 @@ onBeforeUnmount(() => {
             :can-submit="eraseSubmittable"
             :run-states="eraseBlockRunState"
             :block-busy="eraseBlockBusy"
-            :clean-video-available="Boolean(latestCleanVideo)"
-            :clean-video-busy="cleanVideoSaving"
-            @save-clean-video="saveLatestCleanVideo"
             @select="selectEraseBlock"
             @add="addDefaultEraseBlock"
             @remove="removeEraseBlock"
