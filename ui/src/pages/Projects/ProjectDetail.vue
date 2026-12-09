@@ -13,6 +13,10 @@ import {
   projectStatusBucket,
   type ProjectStatusBucket,
 } from "@/domain/projects";
+import {
+  correctionCapabilities,
+  hasCorrectionEntry,
+} from "@/domain/correction";
 import { runnerWaitingMessageKey, type Tone } from "@/domain/status";
 import { artifactLanguageName, displayLanguageName } from "@/domain/languages";
 import { evaluateAccess } from "@/domain/capabilityAccess";
@@ -67,8 +71,8 @@ const project = computed(() =>
 const totalDuration = computed<number>(() =>
   (project.value?.assets ?? []).reduce((sum, asset) => sum + (asset.meta?.durationMs ?? 0), 0),
 );
-const hasTranslation = computed(() =>
-  (project.value?.tracks ?? []).some((track) => track.type === "translation"),
+const correctionCaps = computed(() =>
+  correctionCapabilities(project.value?.runs, project.value?.tracks),
 );
 
 /** 详情页只按 updatedAt 取最新 Run，不在前端另建业务状态。 */
@@ -82,11 +86,12 @@ const latestRun = computed<WorkflowRun | undefined>(() => {
 const projectTypeKey = computed(() => runTypeKey(latestRun.value));
 const projectTypeLabel = computed(() => t(`workbench.type.${projectTypeKey.value}`));
 
-/** 人工校正入口只对已完成（含待审核，显示为已完成）且有译文轨的项目开放。 */
+/** 人工校正入口只对已完成（含待审核，显示为已完成）且有对应能力的项目开放。 */
 const correctionAvailable = computed(() => {
   const status = latestRun.value?.status;
   return (
-    (status === "WAITING_REVIEW" || status === "SUCCEEDED") && hasTranslation.value
+    (status === "WAITING_REVIEW" || status === "SUCCEEDED") &&
+    hasCorrectionEntry(correctionCaps.value)
   );
 });
 

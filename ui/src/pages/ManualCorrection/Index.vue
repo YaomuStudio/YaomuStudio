@@ -25,6 +25,7 @@ import type {
   WorkflowRun,
 } from "@/domain/types";
 import { displayLanguageName } from "@/domain/languages";
+import { correctionCapabilities } from "@/domain/correction";
 import type { EditorRow, SegmentActionState } from "@/pages/Pipeline/types";
 import { translationReviewView } from "@/pages/Pipeline/reviewBinding";
 import type { PlayerSource } from "@/components/media/types";
@@ -52,7 +53,6 @@ const runtime = useRuntimeStore();
 const projectReads = createReadVersion();
 
 type McsTab = "subtitle" | "style" | "erase";
-const TAB_ORDER: readonly McsTab[] = ["subtitle", "style", "erase"];
 
 const project = ref<Project | null>(null);
 /** 项目列表摘要中的本地序号；用于顶栏显示与项目卡一致的 ID:121。 */
@@ -113,7 +113,7 @@ const eraseBlockRunState = ref<Record<string, EraseBlockRunState>>({});
 const eraseBlockBusy = ref<Record<string, boolean>>({});
 const ERASE_STATE_STORAGE_PREFIX = "yaomu.mcs.eraseState.";
 function eraseStateStorageKey(): string {
-  return `${ERASE_STATE_STORAGE_PREFIX}${projectId.value}:${translationRevision.value?.id ?? ""}`;
+  return `${ERASE_STATE_STORAGE_PREFIX}${projectId.value}:${editRevision.value?.id ?? ""}`;
 }
 /** 选框运行态只在前端保存；刷新后恢复“已擦除/失败”，避免成功后又显示未擦除。 */
 function readStoredEraseStates(): Record<string, EraseBlockRunState> {
@@ -133,7 +133,7 @@ function readStoredEraseStates(): Record<string, EraseBlockRunState> {
 }
 function persistEraseRunStates(): void {
   try {
-    if (!projectId.value || !translationRevision.value?.id) return;
+    if (!projectId.value || !editRevision.value?.id) return;
     sessionStorage.setItem(eraseStateStorageKey(), JSON.stringify(eraseBlockRunState.value));
   } catch {
     // sessionStorage 不可用不影响擦除执行。
@@ -338,7 +338,7 @@ const DEFAULT_SUBTITLE_STYLE: SubtitleStyle = {
 
 /** revision → RunConfig → 默认值逐层回退；与 Core effectiveStyle 同口径并补全可编辑基线。 */
 const effectiveStyle = computed<SubtitleStyle>(() => {
-  const revisionStyle = translationRevision.value?.style;
+  const revisionStyle = editRevision.value?.style;
   const run = runForLanguage.value ?? latestRunForLanguage.value;
   return {
     ...DEFAULT_SUBTITLE_STYLE,
@@ -356,11 +356,45 @@ const sourceTrack = computed<SubtitleTrack | undefined>(() => {
     ) ?? tracks.find((track) => track.type === "transcription")
   );
 });
+/** 项目实际包含的节点（跨 Run 取并集）；skipped 节点不算包含该能力。 */
+const correctionCaps = computed(() =>
+  correctionCapabilities(project.value?.runs, project.value?.tracks),
+);
+/** 内容校正优先编辑译文；只有字幕提取/擦除项目时退回编辑源字幕。 */
+const contentMode = computed<"translation" | "source" | null>(() => {
+  if (translationTracks.value.length > 0) return "translation";
+  if (sourceTrack.value) return "source";
+  return null;
+});
+const sourceOnly = computed(() => contentMode.value === "source");
+const hasClone = computed(() => correctionCaps.value.gacha);
+const showSubtitleTab = computed(
+  () => correctionCaps.value.content && contentMode.value !== null,
+);
+const showStyleTab = computed(() => correctionCaps.value.style);
+const showEraseTab = computed(() => correctionCaps.value.erase);
+const availableTabs = computed<McsTab[]>(() => [
+  ...(showSubtitleTab.value ? (["subtitle"] as const) : []),
+  ...(showStyleTab.value ? (["style"] as const) : []),
+  ...(showEraseTab.value ? (["erase"] as const) : []),
+]);
+watch(
+  availableTabs,
+  (tabs) => {
+    if (tabs.length > 0 && !tabs.includes(activeTab.value)) activeTab.value = tabs[0];
+  },
+  { immediate: true },
+);
+
 const sourceRevision = computed<SubtitleRevision | undefined>(() => {
   const track = sourceTrack.value;
   if (!track) return undefined;
   return track.revisions.find((item) => item.id === track.currentRevisionId) ?? track.revisions.at(-1);
 });
+/** 当前编辑 revision：译文模式是译文轨，源字幕模式退回源轨。 */
+const editRevision = computed<SubtitleRevision | undefined>(
+  () => translationRevision.value ?? (sourceOnly.value ? sourceRevision.value : undefined),
+);
 
 function assetKind(assetId: string): "audio" | "video" {
   const asset = project.value?.assets.find((item) => item.id === assetId);
@@ -444,14 +478,29 @@ const languageOptions = computed(() =>
     label: displayLanguageName(track.language, getLocale()),
   })),
 );
-const languageLabel = computed(() =>
-  translationTrack.value
-    ? displayLanguageName(translationTrack.value.language, getLocale())
-    : selectedLanguage.value,
+const languageLabel = computed(() => {
+  if (translationTrack.value) {
+    return displayLanguageName(translationTrack.value.language, getLocale());
+  }
+  if (sourceOnly.value && sourceTrackLanguage.value) {
+    return displayLanguageName(sourceTrackLanguage.value, getLocale());
+  }
+  return selectedLanguage.value;
+});
+/** 源字幕模式展示源语言；优先源轨自身语言，回退 Run 源语言。 */
+const sourceTrackLanguage = computed(
+  () => sourceTrack.value?.language ?? sourceLanguage.value,
 );
 
 /** 译文句段按 lineage 配对原文；缺失时按相同起止、最大重叠回退。 */
 const editorRows = computed<EditorRow[]>(() => {
+  // 源字幕模式没有译文轨：主编辑列就是源句本身，面板只渲染一列。
+  if (sourceOnly.value) {
+    return translationSegments.value.map((segment) => ({
+      translation: segment,
+      original: segment,
+    }));
+  }
   const originals = sourceSegments.value;
   const byId = new Map(originals.map((segment) => [segment.id, segment]));
   return translationSegments.value.map((translation) => {
@@ -574,19 +623,21 @@ function eraseBlockKey(blocks: EraseBlock[]): string {
 const eraseDirty = computed(
   () =>
     eraseBlockKey(eraseBlocks.value) !==
-    eraseBlockKey(translationRevision.value?.eraseBlocks ?? []),
+    eraseBlockKey(editRevision.value?.eraseBlocks ?? []),
 );
 const dirty = computed(
   () => segmentsDirty.value || styleDirty.value || sourceDirty.value || eraseDirty.value,
 );
 /** 译文 revision 记录的源 revision 与当前源轨不一致：可能仍基于旧原文。 */
 const sourceStale = computed(() => {
+  if (!translationTrack.value) return false;
   const currentSourceId = sourceRevision.value?.id ?? "";
   const inputRevisionId = translationRevision.value?.inputRevisionId ?? "";
   return Boolean(currentSourceId && inputRevisionId && inputRevisionId !== currentSourceId);
 });
 /** 旧 revision 没有 input_revision_id：无法确认，不宣称最新。 */
 const sourceUnknown = computed(() => {
+  if (!translationTrack.value) return false;
   const currentSourceId = sourceRevision.value?.id ?? "";
   return Boolean(currentSourceId && !translationRevision.value?.inputRevisionId);
 });
@@ -628,7 +679,7 @@ const saveStatusText = computed(() => {
 /** 顶栏保存按钮与 Ctrl/Cmd+S 共用的可保存条件（同一保存入口）。 */
 const canSave = computed(
   () =>
-    Boolean(translationTrack.value) &&
+    Boolean(translationTrack.value || sourceOnly.value) &&
     dirty.value &&
     !saving.value &&
     !hasErrors.value &&
@@ -688,7 +739,7 @@ function removeEditorRow(id: string): void {
 }
 
 const segmentActions = computed<Record<string, SegmentActionState>>(() => {
-  const hasTrack = Boolean(translationTrack.value);
+  const hasTrack = contentMode.value !== null;
   const result: Record<string, SegmentActionState> = {};
   translationSegments.value.forEach((segment, index) => {
     const next = translationSegments.value[index + 1];
@@ -740,7 +791,7 @@ function onSegmentTime(id: string, field: "start" | "end", value: string): void 
 }
 
 function onMergeSegment(id: string): void {
-  if (!translationTrack.value) return;
+  if (!contentMode.value) return;
   const index = translationSegments.value.findIndex((segment) => segment.id === id);
   const current = translationSegments.value[index];
   const next = translationSegments.value[index + 1];
@@ -757,7 +808,12 @@ function onMergeSegment(id: string): void {
   const rows = editorRows.value;
   const currentOriginal = rows.find((row) => row.translation.id === current.id)?.original;
   const nextOriginal = rows.find((row) => row.translation.id === next.id)?.original;
-  if (currentOriginal && nextOriginal && currentOriginal.id !== nextOriginal.id) {
+  if (
+    translationTrack.value &&
+    currentOriginal &&
+    nextOriginal &&
+    currentOriginal.id !== nextOriginal.id
+  ) {
     const currentSourceIndex = sourceSegments.value.findIndex(
       (segment) => segment.id === currentOriginal.id,
     );
@@ -824,7 +880,7 @@ function splitTextByRatio(text: string, ratio: number): [string, string] {
 }
 
 function onSplitSegment(id: string): void {
-  if (!translationTrack.value) return;
+  if (!contentMode.value) return;
   const index = translationSegments.value.findIndex((segment) => segment.id === id);
   const segment = translationSegments.value[index];
   if (!segment) return;
@@ -840,7 +896,7 @@ function onSplitSegment(id: string): void {
   // 此时不强行拆单句原文，避免把合并展示误写成一句来源。
   const row = editorRows.value.find((item) => item.translation.id === id);
   const original = row && !row.originalMerged ? row.original : undefined;
-  if (original && !original.text.includes("\n")) {
+  if (translationTrack.value && original && !original.text.includes("\n")) {
     const sourceIndex = sourceSegments.value.findIndex((item) => item.id === original.id);
     const sourceMid = Math.min(
       Math.max(mid, original.startMs + 1),
@@ -1073,7 +1129,7 @@ function redo(): void {
 function hydrateEditor(): void {
   hydrating = true;
   try {
-    const revision = translationRevision.value;
+    const revision = editRevision.value;
     translationSegments.value = revision ? revision.segments.map((segment) => ({ ...segment })) : [];
     for (const key of Object.keys(drafts)) delete drafts[key];
     const nextBaseline: Record<string, string> = {};
@@ -1220,7 +1276,11 @@ async function load(
     project.value = next;
     loadError.value = null;
     const translations = next.tracks.filter((track) => track.type === "translation");
-    if (!translations.length) {
+    const caps = correctionCapabilities(next.runs, next.tracks);
+    const hasSourceTrack = next.tracks.some((track) => track.type === "transcription");
+    // 没有译文轨时，只要项目有源字幕/样式/擦除能力仍可进入对应页签；
+    // 真正没有任何可校正内容时才按“无译文轨”拒绝。
+    if (!translations.length && !hasSourceTrack && !caps.style && !caps.erase) {
       loadError.value = messageNotice("mcs.noTranslation");
       return "failed";
     }
@@ -1321,16 +1381,17 @@ async function persistCorrections(
   options: { notify?: boolean } = {},
 ): Promise<PersistOutcome | null> {
   const track = translationTrack.value;
-  if (!track || saving.value || hasErrors.value) return null;
-  const sourceNeedsSave = sourceDirty.value && Boolean(sourceTrack.value);
-  const translationNeedsSave = segmentsDirty.value || styleDirty.value || eraseDirty.value;
-  if (!sourceNeedsSave && !translationNeedsSave) return null;
+  const source = sourceTrack.value;
+  if ((!track && !sourceOnly.value) || saving.value || hasErrors.value) return null;
+  const sourceNeedsSave = !sourceOnly.value && sourceDirty.value && Boolean(source);
+  const primaryNeedsSave = segmentsDirty.value || styleDirty.value || eraseDirty.value;
+  if (!sourceNeedsSave && !primaryNeedsSave) return null;
   saving.value = true;
   notice.value = null;
   let savedTranslation: SubtitleRevision | undefined;
+  let savedPrimary: SubtitleRevision | undefined;
   try {
-    if (sourceNeedsSave && sourceTrack.value) {
-      const source = sourceTrack.value;
+    if (sourceNeedsSave && source) {
       const sourceRev = sourceRevision.value;
       const savedSource = await api.saveSubtitle({
         trackId: source.id,
@@ -1349,20 +1410,36 @@ async function persistCorrections(
         savedSource.segments.map((segment) => [segment.id, segmentKey(segment)]),
       );
     }
-    if (translationNeedsSave) {
-      const revision = translationRevision.value;
-      savedTranslation = await api.saveSubtitle({
-        trackId: track.id,
-        baseRevisionId: revision?.id ?? track.currentRevisionId,
-        segments: buildTrackSegments(translationSegments.value, baseline.value),
-        // 整轨替换：仅用户实际改动样式时提交；擦除块始终回传已读块。
-        style: styleDirty.value ? plainStyle(styleForm.value) : undefined,
-        eraseBlocks: eraseBlocksForSave(
-          eraseBlocks.value,
-          translationSegments.value,
-          baseline.value,
-        ),
-      });
+    if (primaryNeedsSave) {
+      if (track) {
+        const revision = translationRevision.value;
+        savedTranslation = await api.saveSubtitle({
+          trackId: track.id,
+          baseRevisionId: revision?.id ?? track.currentRevisionId,
+          segments: buildTrackSegments(translationSegments.value, baseline.value),
+          // 整轨替换：仅用户实际改动样式时提交；擦除块始终回传已读块。
+          style: styleDirty.value ? plainStyle(styleForm.value) : undefined,
+          eraseBlocks: eraseBlocksForSave(
+            eraseBlocks.value,
+            translationSegments.value,
+            baseline.value,
+          ),
+        });
+      } else if (source) {
+        // 源字幕/擦除工具没有译文轨：主编辑区直接保存到源轨。
+        const sourceRev = sourceRevision.value;
+        savedPrimary = await api.saveSubtitle({
+          trackId: source.id,
+          baseRevisionId: sourceRev?.id ?? source.currentRevisionId,
+          segments: buildTrackSegments(translationSegments.value, baseline.value),
+          style: sourceRev?.style ? plainStyle(sourceRev.style) : undefined,
+          eraseBlocks: eraseBlocksForSave(
+            eraseBlocks.value,
+            translationSegments.value,
+            baseline.value,
+          ),
+        });
+      }
     }
     // 全部成功后才做权威重读；force 只绕过 dirty 检查，不绕过代次校验。
     const outcome = await load({ force: true });
@@ -1377,7 +1454,7 @@ async function persistCorrections(
       saveRefreshPending.value = true;
       saveState.value = "refresh-pending";
     }
-    const savedRevision = translationRevision.value ?? savedTranslation;
+    const savedRevision = translationRevision.value ?? savedTranslation ?? savedPrimary;
     if (!savedRevision) return null;
     return { saved: savedRevision, applied: outcome === "applied" };
   } catch (err) {
@@ -1412,7 +1489,7 @@ async function saveNow(
   if (
     !dirty.value ||
     hasErrors.value ||
-    !translationTrack.value ||
+    (!translationTrack.value && !sourceOnly.value) ||
     saveState.value === "refresh-pending"
   ) {
     return null;
@@ -1914,8 +1991,8 @@ function onPageKeydown(event: KeyboardEvent): void {
     }
     if (!event.shiftKey) {
       const numeric = Number(event.key);
-      if (Number.isInteger(numeric) && numeric >= 1 && numeric <= TAB_ORDER.length) {
-        const tab = TAB_ORDER[numeric - 1];
+      if (Number.isInteger(numeric) && numeric >= 1 && numeric <= availableTabs.value.length) {
+        const tab = availableTabs.value[numeric - 1];
         if (tab) {
           event.preventDefault();
           activeTab.value = tab;
@@ -2031,6 +2108,7 @@ async function loadCandidatesFor(segmentId: string): Promise<void> {
 }
 
 function toggleCandidates(id: string): void {
+  if (!hasClone.value) return;
   if (expandedSegmentId.value === id) {
     expandedSegmentId.value = null;
     return;
@@ -2612,6 +2690,7 @@ onBeforeUnmount(() => {
         </YmButton>
       </div>
       <YmIconButton
+        v-if="translationTrack"
         class="mcs-top__export"
         name="download"
         :label="t('pipeline.export.title')"
@@ -2621,6 +2700,7 @@ onBeforeUnmount(() => {
         @click="openExport"
       />
       <YmButton
+        v-if="translationTrack"
         class="mcs-top__remix"
         size="md"
         variant="primary"
@@ -2732,34 +2812,16 @@ onBeforeUnmount(() => {
       <aside class="mcs-panel">
         <nav class="mcs-tabs" role="tablist">
           <button
+            v-for="tab in availableTabs"
+            :key="tab"
             type="button"
             role="tab"
-            :aria-selected="activeTab === 'subtitle'"
-            :tabindex="activeTab === 'subtitle' ? 0 : -1"
-            :class="{ 'is-active': activeTab === 'subtitle' }"
-            @click="activeTab = 'subtitle'"
+            :aria-selected="activeTab === tab"
+            :tabindex="activeTab === tab ? 0 : -1"
+            :class="{ 'is-active': activeTab === tab }"
+            @click="activeTab = tab"
           >
-            {{ t("mcs.tab.subtitle") }}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            :aria-selected="activeTab === 'style'"
-            :tabindex="activeTab === 'style' ? 0 : -1"
-            :class="{ 'is-active': activeTab === 'style' }"
-            @click="activeTab = 'style'"
-          >
-            {{ t("mcs.tab.style") }}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            :aria-selected="activeTab === 'erase'"
-            :tabindex="activeTab === 'erase' ? 0 : -1"
-            :class="{ 'is-active': activeTab === 'erase' }"
-            @click="activeTab = 'erase'"
-          >
-            {{ t("mcs.tab.erase") }}
+            {{ t(`mcs.tab.${tab}`) }}
           </button>
         </nav>
 
@@ -2774,6 +2836,7 @@ onBeforeUnmount(() => {
             :languages="languageOptions"
             :language="selectedLanguage"
             :source-editable="Boolean(sourceTrack)"
+            :source-only="sourceOnly"
             :playing-id="playingSegmentId"
             :auditionable="auditionableSegments"
             :actions="segmentActions"
@@ -2783,6 +2846,7 @@ onBeforeUnmount(() => {
             :candidate-error="candidateErrorText"
             :candidate-disabled="!candidateGenerationAllowed"
             :candidate-disabled-reason="candidateTerminalHint"
+            :show-candidates="hasClone"
             :reference-options="candidateReferenceOptions"
             :reference-segment-id="candidateReferenceId"
             :candidate-count="candidateCount"

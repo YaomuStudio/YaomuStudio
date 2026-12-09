@@ -7,6 +7,7 @@ import {
   seedExportFailure,
   seedMockControl,
   seedOnboardedSettings,
+  seedProjectCorrectionFixtures,
   seedReviewFixtures,
   seedReviewScenario,
   seedSaveSubtitleFailure,
@@ -17,6 +18,23 @@ import {
 // 真实 Core 持久化、舞台媒体播放与候选试听由 .design-build 下的隔离 Electron 脚本验证。
 const saveActions = (page: Page) =>
   page.getByRole("button", { name: /^Save( corrections)?$/ });
+
+function capabilityRun(projectId: string, nodes: string[]) {
+  return {
+    id: `run-${projectId}-capability`,
+    projectId,
+    name: "capability fixture",
+    template: "custom_pipeline",
+    modeType: "custom_pipeline",
+    status: "SUCCEEDED",
+    sourceLanguage: "zh",
+    languages: [],
+    inputAssetIds: [],
+    nodes: nodes.map((key) => ({ key, status: "done", progress: 100 })),
+    createdAt: "2026-12-09T00:00:00Z",
+    updatedAt: "2026-12-09T00:00:00Z",
+  };
+}
 
 async function openCorrection(page: Page): Promise<void> {
   await page.goto("/#/projects/proj-demo/correction");
@@ -155,6 +173,82 @@ test("shows one save action and one dirty status on the manual correction page",
   await expect(page.getByText("Unsaved changes", { exact: true })).toHaveCount(0);
   await expect(save).toBeDisabled();
   await expect(firstRow.getByTestId("segment-translation")).toHaveValue("Edited translation");
+});
+
+test("extract-only projects get source content correction without dubbing candidates", async ({
+  page,
+}) => {
+  await seedProjectCorrectionFixtures(page, {
+    "proj-trans": {
+      runs: [capabilityRun("proj-trans", ["01_import", "04_extract"])],
+    },
+  });
+  await page.goto("/#/manual-correction/proj-trans");
+  await expect(page.getByText("会议录音转写")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Content correction" })).toBeVisible();
+  await expect(page.getByRole("tab")).toHaveCount(1);
+  await expect(page.getByRole("tab", { name: "Content correction" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  // 没有译文轨时主编辑列直接编辑原文；没有配音节点就不出现抽卡入口。
+  await expect(page.getByTestId("segment-translation").first()).toBeVisible();
+  await expect(page.getByTestId("segment-source")).toHaveCount(0);
+  await expect(page.getByTestId("candidate-toggle")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Remix" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Export" })).toHaveCount(0);
+
+  await page.getByTestId("segment-translation").first().fill("Extract source corrected");
+  await expect(page.locator(".mcs-status")).toHaveText(/Saved/);
+  const saved = (await readLastSavedRevision(page)) as {
+    segments?: { text?: string }[];
+  } | null;
+  expect(saved?.segments?.[0]?.text).toBe("Extract source corrected");
+});
+
+test("erase-only projects expose erase correction without translation features", async ({
+  page,
+}) => {
+  await seedProjectCorrectionFixtures(page, {
+    "proj-trans": {
+      runs: [capabilityRun("proj-trans", ["01_import", "04_extract", "05_erase"])],
+    },
+  });
+  await page.goto("/#/manual-correction/proj-trans");
+  await expect(page.getByText("会议录音转写")).toBeVisible();
+  await expect(page.getByRole("tab")).toHaveCount(2);
+  await expect(page.getByRole("tab", { name: "Subtitle style" })).toHaveCount(0);
+  await expect(page.getByTestId("candidate-toggle")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Remix" })).toHaveCount(0);
+
+  await page.getByRole("tab", { name: "Erase correction" }).click();
+  await expect(page.getByRole("heading", { name: "Erase correction" })).toBeVisible();
+});
+
+test("clone projects keep content correction and dubbing candidates", async ({ page }) => {
+  await seedProjectCorrectionFixtures(page, {
+    "proj-clone": {
+      runs: [capabilityRun("proj-clone", ["01_import", "07_clone"])],
+    },
+  });
+  await page.goto("/#/manual-correction/proj-clone");
+  await expect(page.getByText("产品宣传片配音")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Content correction" })).toBeVisible();
+  await expect(page.getByRole("tab")).toHaveCount(1);
+  // 有配音节点才显示逐句抽卡。
+  await expect(page.getByTestId("candidate-toggle").first()).toBeVisible();
+});
+
+test("project detail opens correction for erase projects without a translation track", async ({
+  page,
+}) => {
+  await seedProjectCorrectionFixtures(page, {
+    "proj-trans": {
+      runs: [capabilityRun("proj-trans", ["01_import", "04_extract", "05_erase"])],
+    },
+  });
+  await page.goto("/#/projects/proj-trans");
+  await expect(page.getByTestId("project-detail-correction")).toBeVisible();
 });
 
 test("autosaves after idle and coalesces rapid edits", async ({ page }) => {
