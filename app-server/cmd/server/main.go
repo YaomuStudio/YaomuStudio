@@ -258,25 +258,19 @@ func run() error {
 			modeladapter.NewRegistry(adapterRules),
 			openai.WithModelResolver(overrideStore.Get),
 			openai.WithModelRecovery(func(ctx context.Context, slot, model string) error {
-				// 06 等槽位启动失败后，先强制卸载无活跃请求的驻留模型；
-				// 下一轮请求会重新拉起干净实例，避免坏进程一直占用显存。
-				list, err := modelGatewayClient.List(ctx)
-				if err != nil {
-					return err
+				// 不能调用 force unload：flashserver 的 unload 会移除模型实例/缓存，
+				// 一次失败会把其他模型甚至自身权重一起清空。这里只请求重新预加载
+				// 当前失败模型，权重存在时是快速恢复，不存在时交给下载器。
+				target := strings.TrimSpace(model)
+				if target == "" {
+					return nil
 				}
-				for _, item := range list.Models {
-					if item.ActiveRequests > 0 {
-						continue
-					}
-					identity := item.Identity()
-					if identity == "" {
-						continue
-					}
-					if unloadErr := modelGatewayClient.Unload(ctx, identity, true); unloadErr != nil {
-						logger.Warn("core", "core.model_recovery_unload_failed", map[string]any{
-							"slot": slot, "model": model, "target": identity, "error": unloadErr.Error(),
-						})
-					}
+				_, err := modelGatewayClient.Preload(ctx, target)
+				if err != nil {
+					logger.Warn("core", "core.model_recovery_preload_failed", map[string]any{
+						"slot": slot, "model": model, "error": err.Error(),
+					})
+					return err
 				}
 				time.Sleep(500 * time.Millisecond)
 				return nil
