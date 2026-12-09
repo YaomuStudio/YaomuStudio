@@ -218,8 +218,8 @@ func TestPipelineArtifactCommitFlow(t *testing.T) {
 			t.Errorf("node %s tasks = %d, want 1", key, counts[key])
 		}
 	}
-	if counts[domain.NodeKeyClone] != 3 {
-		t.Errorf("clone tasks = %d, want 3 (one per segment)", counts[domain.NodeKeyClone])
+	if counts[domain.NodeKeyClone] != 4 {
+		t.Errorf("clone tasks = %d, want 4 (one per segment + full dubbing track)", counts[domain.NodeKeyClone])
 	}
 
 	// Task.language 现在对外可见：06/07/08 为目标语言，03/05 为空。
