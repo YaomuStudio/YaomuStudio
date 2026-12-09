@@ -597,6 +597,11 @@ func (s *Service) applyModelGatewayPreloadEvidence(ctx context.Context, caps []d
 		}
 		if _, matched := matchModel(def, ready); matched {
 			caps[i].State = domain.SlotStateReady
+			// Gateway preload evidence replaces the missing local-installation
+			// reason; keep the capability row consistent with READY.
+			caps[i].ReasonCode = ""
+			caps[i].ActionIDs = nil
+			caps[i].Progress = nil
 		}
 	}
 }

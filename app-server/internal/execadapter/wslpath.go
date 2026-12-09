@@ -33,9 +33,7 @@ func WindowsToWSL(p string) string {
 			abs = cleaned
 		}
 	} else {
-		// filepath.ToSlash 只转换宿主 OS 的分隔符；在 Linux/macOS 上不会
-		// 处理 Windows 反斜杠，因此相对 Windows 路径需显式归一化。
-		return strings.ReplaceAll(p, `\`, "/")
+		return filepath.ToSlash(p)
 	}
 	if m := winDrivePath.FindStringSubmatch(abs); m != nil {
 		return drivePathToWSL(m)

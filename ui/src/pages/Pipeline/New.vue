@@ -376,10 +376,15 @@ async function create(): Promise<void> {
   flex-direction: column;
   gap: 12px;
   min-height: 0;
+  overflow: hidden;
 }
 .results-stack--fill .preview {
   flex: 1;
   min-height: 0;
+}
+/* 新建全流程的右侧预览只占一屏：结果列不滚动，视频按剩余高度 contain。 */
+:deep(.wb-page__results) {
+  overflow: hidden;
 }
 .summary-head {
   display: flex;
@@ -420,7 +425,8 @@ async function create(): Promise<void> {
   display: block;
   width: 100%;
   height: 100%;
-  min-height: 260px;
+  max-height: 100%;
+  min-height: 0;
   object-fit: contain;
   background: var(--color-media);
 }
@@ -431,7 +437,7 @@ async function create(): Promise<void> {
   align-items: center;
   justify-content: center;
   gap: 10px;
-  min-height: 240px;
+  min-height: 0;
   padding: 28px 20px;
   text-align: center;
   color: var(--color-text-muted);

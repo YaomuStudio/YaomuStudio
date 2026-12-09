@@ -7,8 +7,7 @@
   Adapter 不自行拉起 ``flashcli serve``；
 - 随包 ``subtitle_remover``（``resources/subtitle_remover``，见 VENDORED.md）
   以子进程跑 ``video_subtitle_remover.py``，接口为
-  ``--frames-dir/--positions-file/--output-dir/--server-url/--model``，必要时附带
-  已确认的 ``--crop-fixed-expansion-px``；
+  ``--frames-dir/--positions-file/--output-dir/--server-url/--model``；
 - 抽帧与回封装由宿主注入的 ``FFMPEG_BIN``/``FFPROBE_BIN`` 完成。
 
 模型选择器由 Core 的擦除槽位解析后经 ``erase_model`` 传入；未注入时回退
