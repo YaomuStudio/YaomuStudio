@@ -4,12 +4,14 @@
 // 数据与写操作全部沿用现有 Core 契约：GET /projects/{id}、PUT /subtitle-tracks/{id}/revisions、
 // /reviews、/reviews/{id}/approve、/segments/{id}/candidates 与 selection。
 // 保存仍是唯一显式入口（顶栏 Save / Ctrl+S），成功后权威重读；不做自动保存或离开 flush。
-// 擦除块只随 revision 读写，不派发擦除任务；交付审核始终人工放行。
+// 擦除块随 revision 保存；提交时由 Core 创建本地 05 任务，完成后重读项目并展示最新纯净视频。
+// 交付审核始终人工放行。
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { onBeforeRouteLeave, useRoute, useRouter } from "vue-router";
 import { getLocale, t, formatDuration, formatTimestamp } from "@/i18n";
 import { messageNotice, errorNotice, renderNotice, type SafeNotice } from "@/i18n/notice";
-import { api, ApiError } from "@/api";
+import { api, apiMode, ApiError } from "@/api";
+import { buildProjectDownloadItems } from "@/components/projectCardFiles";
 import type {
   Asset,
   AssetRole,
@@ -262,6 +264,25 @@ const playingCandidateId = computed(() =>
 );
 
 const projectId = computed(() => String(route.params.id ?? ""));
+type CorrectionOrigin = "workbench" | "projects" | "detail";
+/** 从卡片进入时回到卡片所在页；从项目详情/旧链接进入时回到项目详情。 */
+const correctionOrigin = computed<CorrectionOrigin>(() => {
+  const from = typeof route.query.from === "string" ? route.query.from : "";
+  if (from === "workbench") return "workbench";
+  if (from === "projects") return "projects";
+  return "detail";
+});
+const backTarget = computed(() => {
+  if (correctionOrigin.value === "workbench") return "/";
+  if (correctionOrigin.value === "projects") return "/projects";
+  return `/projects/${projectId.value}`;
+});
+const backLabel = computed(() =>
+  correctionOrigin.value === "detail" ? t("mcs.back") : t("common.back"),
+);
+function goBack(): void {
+  void router.push(backTarget.value);
+}
 const projectDisplayId = computed(() => {
   if (projectSeq.value) return String(projectSeq.value);
   return (
@@ -395,6 +416,10 @@ const sourceRevision = computed<SubtitleRevision | undefined>(() => {
 const editRevision = computed<SubtitleRevision | undefined>(
   () => translationRevision.value ?? (sourceOnly.value ? sourceRevision.value : undefined),
 );
+/** 擦除任务与保存使用同一条可编辑轨：译文模式用译文轨，擦除/提取模式用源轨。 */
+const editTrack = computed(
+  () => translationTrack.value ?? (sourceOnly.value ? sourceTrack.value : undefined),
+);
 
 function assetKind(assetId: string): "audio" | "video" {
   const asset = project.value?.assets.find((item) => item.id === assetId);
@@ -442,6 +467,28 @@ const finalAsset = computed<Asset | undefined>(() => {
   return undefined;
 });
 const finalAssetId = computed(() => finalAsset.value?.id ?? "");
+/** 二次擦除完成后 Core 会登记新的 clean_video；导出/预览始终取最新一份。 */
+const latestCleanVideo = computed<Asset | undefined>(() =>
+  (project.value?.assets ?? [])
+    .filter((asset) => asset.status === "ready" && asset.role === "clean_video")
+    .sort((a, b) => Date.parse(b.importedAt) - Date.parse(a.importedAt))
+    .at(0),
+);
+const cleanVideoSaving = ref(false);
+const cleanVideoDownloadName = computed(() => {
+  const asset = latestCleanVideo.value;
+  if (!asset) return "";
+  const extractModeByRunId = Object.fromEntries(
+    (project.value?.runs ?? []).map((run) => [run.id, run.params?.extractMode ?? ""]),
+  );
+  const items = buildProjectDownloadItems({
+    projectName: project.value?.name ?? "",
+    assets: project.value?.assets ?? [],
+    simpleType: "erase",
+    extractModeByRunId,
+  });
+  return items.find((item) => item.asset.id === asset.id)?.filename ?? asset.name;
+});
 /** 只有纯净版画面才叠加实时译文字幕；已烧录成片/译文视频不重复叠字。 */
 const stageSubtitleOverlay = computed(() => finalAsset.value?.role === "clean_video");
 
@@ -2354,6 +2401,31 @@ async function runEraseTasks(
   return true;
 }
 
+/** 把最新的二次擦除纯净视频另存到用户选择的位置；项目素材/下载/预览共用同一资产。 */
+async function saveLatestCleanVideo(): Promise<void> {
+  const asset = latestCleanVideo.value;
+  if (!asset || cleanVideoSaving.value) return;
+  if (apiMode === "unavailable") {
+    notice.value = messageNotice("workbench.card.downloadDesktop");
+    return;
+  }
+  cleanVideoSaving.value = true;
+  try {
+    const saved = await api.saveAsset({
+      assetId: asset.id,
+      suggestedName: cleanVideoDownloadName.value || asset.name,
+      title: t("tools.erase.save.dialogTitle"),
+    });
+    if (saved) {
+      notice.value = messageNotice("tools.erase.save.saved", { path: saved.path });
+    }
+  } catch {
+    notice.value = messageNotice("tools.erase.save.failed");
+  } finally {
+    cleanVideoSaving.value = false;
+  }
+}
+
 async function submitEraseBlocks(): Promise<void> {
   if (eraseBusy.value) return;
   if (eraseBlocks.value.length === 0) {
@@ -2381,8 +2453,8 @@ async function submitEraseBlocks(): Promise<void> {
         return;
       }
     }
-    const track = translationTrack.value;
-    const revision = translationRevision.value;
+    const track = editTrack.value;
+    const revision = editRevision.value;
     if (!track || !revision) {
       eraseError.value = messageNotice("mcs.erase.failed");
       return;
@@ -2434,8 +2506,8 @@ async function rerunEraseBlock(id: string): Promise<void> {
         return;
       }
     }
-    const track = translationTrack.value;
-    const revision = translationRevision.value;
+    const track = editTrack.value;
+    const revision = editRevision.value;
     if (!track || !revision) {
       eraseError.value = messageNotice("mcs.erase.failed");
       return;
@@ -2630,9 +2702,9 @@ onBeforeUnmount(() => {
   <div class="mcs-page">
     <header class="mcs-top">
       <YmBackButton
-        :label="t('mcs.back')"
-        :text="t('mcs.back')"
-        @click="router.push(`/projects/${projectId}`)"
+        :label="backLabel"
+        :text="backLabel"
+        @click="goBack"
       />
       <span class="mcs-top__divider" aria-hidden="true"></span>
       <span v-if="project?.id" class="mcs-top__id mono" :title="project.id">
@@ -2883,6 +2955,9 @@ onBeforeUnmount(() => {
             :can-submit="eraseSubmittable"
             :run-states="eraseBlockRunState"
             :block-busy="eraseBlockBusy"
+            :clean-video-available="Boolean(latestCleanVideo)"
+            :clean-video-busy="cleanVideoSaving"
+            @save-clean-video="saveLatestCleanVideo"
             @select="selectEraseBlock"
             @add="addDefaultEraseBlock"
             @remove="removeEraseBlock"

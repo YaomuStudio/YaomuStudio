@@ -1,6 +1,6 @@
 <script setup lang="ts">
-// 擦除校正面板：在视频上框选擦除块，并随当前译文 revision 保存。
-// 真实 05 局部重算尚未接入 Core；这里编辑/保存契约中已有的几何、来源与起止帧。
+// 擦除校正面板：在视频上框选擦除块，随当前 revision 保存，并可提交 Core 本地 05 局部重算。
+// 二次擦除完成后可另存最新纯净视频；项目素材、下载与预览共用同一个 clean_video 资产。
 import { computed } from "vue";
 import { formatTimestamp, t, tCount } from "@/i18n";
 import type { EraseBlock, EraseBlockRunState } from "@/domain/types";
@@ -30,6 +30,9 @@ const props = withDefaults(
     runStates?: Record<string, EraseBlockRunState>;
     /** 正在单独重跑的选框。 */
     blockBusy?: Record<string, boolean>;
+    /** 已经有二次擦除产物时可另存最新纯净视频。 */
+    cleanVideoAvailable?: boolean;
+    cleanVideoBusy?: boolean;
   }>(),
   {
     editable: false,
@@ -44,6 +47,8 @@ const props = withDefaults(
     canSubmit: false,
     runStates: () => ({}),
     blockBusy: () => ({}),
+    cleanVideoAvailable: false,
+    cleanVideoBusy: false,
   },
 );
 
@@ -56,6 +61,7 @@ const emit = defineEmits<{
   (e: "add"): void;
   (e: "rerun", id: string): void;
   (e: "submit"): void;
+  (e: "saveCleanVideo"): void;
 }>();
 
 const effectiveFps = computed(() => (props.fps > 0 ? props.fps : 30));
@@ -187,25 +193,39 @@ function stepFrame(block: EraseBlock, field: "start" | "end", delta: number): vo
       </div>
     </header>
 
-    <div v-if="editable" class="erase-panel__action-bar">
+    <div v-if="editable || cleanVideoAvailable" class="erase-panel__action-bar">
+      <template v-if="editable">
+        <YmButton
+          variant="secondary"
+          size="md"
+          icon="plus"
+          data-testid="erase-add"
+          @click="emit('add')"
+        >
+          {{ t("mcs.erase.addRegion") }}
+        </YmButton>
+        <YmButton
+          variant="primary"
+          size="md"
+          :loading="busy"
+          :disabled="!canSubmit || busy"
+          data-testid="erase-submit"
+          @click="emit('submit')"
+        >
+          {{ t("mcs.erase.submit") }}
+        </YmButton>
+      </template>
       <YmButton
+        v-if="cleanVideoAvailable"
         variant="secondary"
         size="md"
-        icon="plus"
-        data-testid="erase-add"
-        @click="emit('add')"
+        icon="download"
+        :loading="cleanVideoBusy"
+        :disabled="cleanVideoBusy"
+        data-testid="erase-save-clean-video"
+        @click="emit('saveCleanVideo')"
       >
-        {{ t("mcs.erase.addRegion") }}
-      </YmButton>
-      <YmButton
-        variant="primary"
-        size="md"
-        :loading="busy"
-        :disabled="!canSubmit || busy"
-        data-testid="erase-submit"
-        @click="emit('submit')"
-      >
-        {{ t("mcs.erase.submit") }}
+        {{ t("tools.erase.save.dialogTitle") }}
       </YmButton>
     </div>
 

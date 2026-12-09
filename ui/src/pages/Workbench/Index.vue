@@ -184,7 +184,10 @@ async function openProject(project: ProjectSummary): Promise<void> {
 }
 
 function correctProject(project: ProjectSummary): void {
-  void router.push(`/manual-correction/${project.id}`);
+  void router.push({
+    path: `/manual-correction/${project.id}`,
+    query: { from: "workbench" },
+  });
 }
 
 function requestDelete(project: ProjectSummary): void {
