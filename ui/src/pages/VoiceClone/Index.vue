@@ -5,8 +5,8 @@ import { formatBytes, getLocale, t } from "@/i18n";
 import { errorText, preflightIssueKey } from "@/i18n/errorDisplay";
 import { revealFirstFieldError } from "@/domain/formFeedback";
 import { messageNotice, renderNotice, type SafeNotice } from "@/i18n/notice";
-import { TARGET_LANGUAGES, displayLanguageName } from "@/domain/languages";
-import { detectFileLanguage, targetLanguageCandidates } from "@/domain/subtitleLanguage";
+import { TARGET_LANGUAGES, targetLanguageLabel } from "@/domain/languages";
+import { detectFileLanguage } from "@/domain/subtitleLanguage";
 import type {
   Asset,
   Capability,
@@ -24,7 +24,10 @@ import {
 import { useCapabilitiesStore } from "@/stores/capabilities";
 import { useCreateGuard } from "@/composables/useCreateGuard";
 import { useCreationFlow } from "@/composables/useCreationFlow";
-import { rememberTargetLanguages } from "@/composables/useRecentTargetLanguages";
+import {
+  loadRecentTargetLanguages,
+  rememberTargetLanguages,
+} from "@/composables/useRecentTargetLanguages";
 import { evaluateAccess } from "@/domain/capabilityAccess";
 import WorkbenchPage from "@/components/layout/WorkbenchPage.vue";
 import CapabilityAccessNotice from "@/components/layout/CapabilityAccessNotice.vue";
@@ -98,8 +101,7 @@ const sourceAudio = ref<PickedFile | null>(null);
 const originalSubtitle = ref<PickedFile | null>(null);
 const translatedSubtitles = ref<TranslatedFile[]>([]);
 const sourceLanguage = ref("und");
-// 目标语言默认不预选：优先按字幕内容识别，避免把拉丁字幕误带成英文。
-const targetLanguages = ref<string[]>([]);
+const targetLanguages = ref<string[]>(loadRecentTargetLanguages("voice-clone"));
 const validateTimestamps = ref(false);
 // 时长调整尚未实现：新建表单固定关闭且不可开启，不伪造可用性。
 const adjustDuration = ref(false);
@@ -208,8 +210,8 @@ const translatedError = computed(() => {
 });
 
 function languageLabel(code: string): string {
-  // 统一语言口径：历史 english/chinese 也解析成界面语言的“英语/简体中文”。
-  return displayLanguageName(code, getLocale());
+  const language = TARGET_LANGUAGES.find((item) => item.code === code);
+  return language ? targetLanguageLabel(language, getLocale()) : code;
 }
 
 function translatedLanguageLabel(file: TranslatedFile, index: number): string {
@@ -296,9 +298,7 @@ async function onOriginalSubtitle(files: File[]): Promise<void> {
   const file = files[0];
   if (file) {
     originalSubtitle.value = toPicked(file);
-    const detected = await detectFileLanguage(file, {
-      candidates: targetLanguageCandidates(targetLanguages.value),
-    });
+    const detected = await detectFileLanguage(file);
     sourceLanguage.value = detected ?? "und";
     if (detected) {
       // 原文语种不能同时作为配音目标语言。
@@ -320,9 +320,7 @@ async function onTranslatedSubtitles(files: File[]): Promise<void> {
     const key = fileKey(picked);
     if (keys.has(key)) continue;
     // 只按字幕全文内容识别语种，文件名不参与判断。
-    const detected = await detectFileLanguage(file, {
-      candidates: targetLanguageCandidates(targetLanguages.value),
-    });
+    const detected = await detectFileLanguage(file);
     translatedSubtitles.value.push({ ...picked, language: detected });
     keys.add(key);
     if (

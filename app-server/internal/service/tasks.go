@@ -535,17 +535,10 @@ func (s *Service) RetryTask(ctx context.Context, idem Idem, id string) (Response
 				return nil, err
 			}
 			run = &current
-			// 已成功 Run 的 07 完整音轨补齐是收尾工作：允许重试失败/缺失的
-			// assemble 任务，不重开 Run，也不放行其他节点或句段任务。
-			assemblyOnSucceeded := run.Status == domain.RunStatusSucceeded &&
-				task.Kind == domain.TaskKindNode &&
-				task.NodeKey == domain.NodeKeyClone &&
-				task.SegmentID == "" &&
-				isCloneAudioAssemblyParams(task.Params)
-			if run.Status.Terminal() && !assemblyOnSucceeded {
+			if run.Status.Terminal() {
 				return nil, errRunClosed(run.ID, run.Status)
 			}
-			if !domain.RunAllowsDispatch(run.Status) && !assemblyOnSucceeded {
+			if !domain.RunAllowsDispatch(run.Status) {
 				paused = true
 			}
 		}

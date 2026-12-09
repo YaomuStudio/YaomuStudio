@@ -219,7 +219,6 @@ func run() error {
 		ModelOverrides: overrideStore,
 		// Core 自动创建/推进八节点任务；关闭时保留手动 POST /tasks 路径。
 		PipelineOrchestration: true,
-		AutoApproveReviews:    true,
 	})
 	if err := svc.EnsureStorageDirs(); err != nil {
 		logger.Warn("core", "core.storage_dirs_failed", map[string]any{"error": err.Error()})
@@ -257,24 +256,6 @@ func run() error {
 			client,
 			modeladapter.NewRegistry(adapterRules),
 			openai.WithModelResolver(overrideStore.Get),
-			openai.WithModelRecovery(func(ctx context.Context, slot, model string) error {
-				// 不能调用 force unload：flashserver 的 unload 会移除模型实例/缓存，
-				// 一次失败会把其他模型甚至自身权重一起清空。这里只请求重新预加载
-				// 当前失败模型，权重存在时是快速恢复，不存在时交给下载器。
-				target := strings.TrimSpace(model)
-				if target == "" {
-					return nil
-				}
-				_, err := modelGatewayClient.Preload(ctx, target)
-				if err != nil {
-					logger.Warn("core", "core.model_recovery_preload_failed", map[string]any{
-						"slot": slot, "model": model, "error": err.Error(),
-					})
-					return err
-				}
-				time.Sleep(500 * time.Millisecond)
-				return nil
-			}),
 		), holder)
 		logger.Info("core", "core.flashcli_openai_enabled", map[string]any{"base_url": openaiBaseURL})
 	}
@@ -287,10 +268,8 @@ func run() error {
 		Slots:       heavySlots,
 		WorkspaceID: workspaceID,
 		Epoch:       epoch,
-		WorkDir:     workDirOverride(absDataDir),
+		WorkDir:     filepath.Join(absDataDir, "work"),
 		DataDir:     absDataDir,
-		// 擦除走 Runner 时，用同一份模型选择覆盖把 ?model= 投影给网关。
-		ModelResolver: overrideStore.Get,
 		Hooks: scheduler.Hooks{
 			PrepareExecution: svc.PrepareTaskExecution,
 			PrepareResult:    svc.PrepareNodeResult,
@@ -678,13 +657,4 @@ func parseRunnerArgs(raw string) ([]string, error) {
 		return nil, fmt.Errorf("YAOMU_WSL_RUNNER_ARGS must be a JSON string array: %w", err)
 	}
 	return args, nil
-}
-
-// workDirOverride 允许桌面壳指定网关可见的共享工作目录（Linux 本地 flashserver
-// 以独立用户运行时，应用数据目录通常不可跨用户访问）。
-func workDirOverride(dataDir string) string {
-	if dir := strings.TrimSpace(os.Getenv("YAOMU_WORK_DIR")); dir != "" {
-		return dir
-	}
-	return filepath.Join(dataDir, "work")
 }

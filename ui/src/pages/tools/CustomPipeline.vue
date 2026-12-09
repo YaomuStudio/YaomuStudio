@@ -15,8 +15,8 @@ import {
   slotLabelKey,
   type AccessResult,
 } from "@/domain/capabilityAccess";
-import { TARGET_LANGUAGES, targetLanguageLabel, displayLanguageName } from "@/domain/languages";
-import { detectFileLanguage, targetLanguageCandidates } from "@/domain/subtitleLanguage";
+import { TARGET_LANGUAGES, targetLanguageLabel } from "@/domain/languages";
+import { detectFileLanguage } from "@/domain/subtitleLanguage";
 import type {
   Asset,
   SubtitleStyle,
@@ -59,6 +59,7 @@ import YmEmpty from "@/components/ui/YmEmpty.vue";
 import YmField from "@/components/ui/YmField.vue";
 import YmIcon from "@/components/ui/YmIcon.vue";
 import YmIconButton from "@/components/ui/YmIconButton.vue";
+import OcrQualityPicker from "@/components/ui/OcrQualityPicker.vue";
 import YmPanel from "@/components/ui/YmPanel.vue";
 import YmSelect from "@/components/ui/YmSelect.vue";
 import YmSwitch from "@/components/ui/YmSwitch.vue";
@@ -311,9 +312,9 @@ const targetSelectOptions = computed(() =>
     label: targetLanguageLabel(language, getLocale()),
   })),
 );
-// 艺术字擦除等待模型能力落地，先只保留对白字幕擦除。
 const scopeOptions = computed(() => [
   { value: "dialog_only", label: t("tools.custom.scope.dialog") },
+  { value: "dialog_and_art", label: t("tools.custom.scope.art") },
 ]);
 
 const relatedSlotKeys = computed<CapabilitySlotKey[]>(() => {
@@ -391,7 +392,8 @@ function nodeLabel(key: PipelineNodeKey): string {
 }
 
 function languageLabel(code: string): string {
-  return displayLanguageName(code, getLocale());
+  const language = TARGET_LANGUAGES.find((item) => item.code === code);
+  return language ? targetLanguageLabel(language, getLocale()) : code;
 }
 
 function functionLabel(value: CustomPipelineFeature): string {
@@ -429,9 +431,7 @@ async function onOriginalSubtitle(file: File | undefined): Promise<void> {
   if (!file) return;
   originalSubtitle.value = { file, name: file.name, sizeBytes: file.size };
   // 与网页端一致：按字幕内容识别源语言；文件名只作为内容无法判断时的兜底。
-  const detected = await detectFileLanguage(file, {
-    candidates: targetLanguageCandidates(selectedLanguages.value),
-  });
+  const detected = await detectFileLanguage(file);
   if (detected) setSourceLanguage(detected);
 }
 
@@ -443,9 +443,7 @@ async function onTranslatedSubtitles(files: File[]): Promise<void> {
     const item: SubtitleFile = { file, name: file.name, sizeBytes: file.size, language: "" };
     translatedSubtitles.value.push(item);
     // 按字幕内容识别每个译文字幕的语言；识别不到或与源语言重复时保留手动选择。
-    const detected = await detectFileLanguage(file, {
-      candidates: targetLanguageCandidates(selectedLanguages.value),
-    });
+    const detected = await detectFileLanguage(file);
     if (!detected || detected === sourceLanguage.value) continue;
     const duplicate = translatedSubtitles.value.some(
       (other) => other !== item && other.language === detected,
@@ -1128,6 +1126,7 @@ onMounted(() => {
 
             <template v-if="eraseSelected">
               <p class="ocr-hint">{{ t("tools.custom.ocr.hint") }}</p>
+              <OcrQualityPicker v-model="ocrQuality" />
               <YmField :label="t('tools.custom.scope.label')">
                 <YmSelect v-model="eraseScope" :options="scopeOptions" />
               </YmField>
@@ -1219,6 +1218,8 @@ onMounted(() => {
         <StylePanel
           v-if="selectedSet.has('mix')"
           :model-value="subtitleStyle"
+          :enabled="true"
+          :show-inherit="false"
           :title="t('tools.custom.style.title')"
           @update:model-value="subtitleStyle = $event"
         />

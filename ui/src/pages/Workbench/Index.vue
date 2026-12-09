@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
-import { api } from "@/api";
 import { t } from "@/i18n";
 import type { ProjectSummary, RunStatus } from "@/domain/types";
 import { evaluateAccess, type AccessKey } from "@/domain/capabilityAccess";
@@ -185,19 +184,7 @@ async function openProject(project: ProjectSummary): Promise<void> {
 }
 
 function correctProject(project: ProjectSummary): void {
-  void router.push({
-    path: `/manual-correction/${project.id}`,
-    query: { from: "workbench" },
-  });
-}
-
-async function retryProject(project: ProjectSummary): Promise<void> {
-  try {
-    await api.retryProject(project.id);
-    await projects.load();
-  } catch {
-    error.value = t("projects.error.generic");
-  }
+  void router.push(`/manual-correction/${project.id}`);
 }
 
 function requestDelete(project: ProjectSummary): void {
@@ -382,7 +369,6 @@ async function confirmDelete(): Promise<void> {
           correction-available
           @open="openProject(project)"
           @correct="correctProject(project)"
-          @retry="retryProject(project)"
           @rename="requestRename(project)"
           @delete="requestDelete(project)"
         />

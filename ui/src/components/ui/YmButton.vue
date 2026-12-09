@@ -39,7 +39,7 @@ withDefaults(
   gap: var(--space-2);
   font-weight: 500;
   border: 1px solid transparent;
-  border-radius: var(--control-radius);
+  border-radius: var(--radius-md);
   transform-origin: center;
   transition:
     background var(--motion-duration-base) var(--motion-ease-out),
@@ -61,17 +61,17 @@ withDefaults(
   width: 100%;
 }
 .ym-btn--sm {
-  height: var(--control-height-sm);
+  height: 26px;
   padding: 0 10px;
   font-size: var(--font-size-sm);
 }
 .ym-btn--md {
-  height: var(--control-height-md);
+  height: 32px;
   padding: 0 14px;
-  font-size: var(--control-font-size);
+  font-size: var(--font-size-md);
 }
 .ym-btn--lg {
-  height: var(--control-height-lg);
+  height: 38px;
   padding: 0 18px;
   font-size: var(--font-size-lg);
 }

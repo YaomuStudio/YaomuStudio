@@ -12,14 +12,8 @@ var (
 	wslMountPath = regexp.MustCompile(`(?i)^/mnt/[a-z](/|$)`)
 )
 
-// toSlash 显式把所有反斜杠换成正斜杠（不依赖宿主平台：Linux/macOS 上
-// filepath.ToSlash 只认本机分隔符 `/`，不会把 `\` 转成 `/`）。
-func toSlash(p string) string {
-	return strings.ReplaceAll(p, `\`, `/`)
-}
-
 // WindowsToWSL 把 Windows 绝对路径转为 WSL 挂载路径（/mnt/<drive>/...）。
-// 非盘符路径（含相对路径）只把反斜杠规整成斜杠。
+// 非盘符路径原样把反斜杠换成斜杠；相对路径不转换。
 // 盘符路径按 Windows 语义识别，不依赖当前宿主 OS：Linux 上 filepath.IsAbs(`D:\x`)
 // 为 false，若先走 filepath 分支会把 Windows 路径原样透传。
 func WindowsToWSL(p string) string {
@@ -28,7 +22,7 @@ func WindowsToWSL(p string) string {
 		return p
 	}
 	if strings.HasPrefix(p, "/mnt/") || strings.HasPrefix(p, "/home/") || strings.HasPrefix(p, "/tmp/") {
-		return toSlash(p)
+		return filepath.ToSlash(p)
 	}
 	if m := winDrivePath.FindStringSubmatch(p); m != nil {
 		return drivePathToWSL(m)
@@ -39,12 +33,14 @@ func WindowsToWSL(p string) string {
 			abs = cleaned
 		}
 	} else {
-		return toSlash(p)
+		// filepath.ToSlash 只转换宿主 OS 的分隔符；在 Linux/macOS 上不会
+		// 处理 Windows 反斜杠，因此相对 Windows 路径需显式归一化。
+		return strings.ReplaceAll(p, `\`, "/")
 	}
 	if m := winDrivePath.FindStringSubmatch(abs); m != nil {
 		return drivePathToWSL(m)
 	}
-	return toSlash(abs)
+	return filepath.ToSlash(abs)
 }
 
 func drivePathToWSL(m []string) string {

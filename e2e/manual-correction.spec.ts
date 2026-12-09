@@ -4,11 +4,9 @@ import {
   readApproveInputs,
   readExportCalls,
   readExportInputs,
-  seedAssetFixtures,
   seedExportFailure,
   seedMockControl,
   seedOnboardedSettings,
-  seedProjectCorrectionFixtures,
   seedReviewFixtures,
   seedReviewScenario,
   seedSaveSubtitleFailure,
@@ -19,27 +17,6 @@ import {
 // 真实 Core 持久化、舞台媒体播放与候选试听由 .design-build 下的隔离 Electron 脚本验证。
 const saveActions = (page: Page) =>
   page.getByRole("button", { name: /^Save( corrections)?$/ });
-
-function capabilityRun(
-  projectId: string,
-  nodes: string[],
-  options: { template?: string; modeType?: string } = {},
-) {
-  return {
-    id: `run-${projectId}-capability`,
-    projectId,
-    name: "capability fixture",
-    template: options.template ?? "custom_pipeline",
-    modeType: options.modeType ?? "custom_pipeline",
-    status: "SUCCEEDED",
-    sourceLanguage: "zh",
-    languages: [],
-    inputAssetIds: [],
-    nodes: nodes.map((key) => ({ key, status: "done", progress: 100 })),
-    createdAt: "2026-12-09T00:00:00Z",
-    updatedAt: "2026-12-09T00:00:00Z",
-  };
-}
 
 async function openCorrection(page: Page): Promise<void> {
   await page.goto("/#/projects/proj-demo/correction");
@@ -162,10 +139,6 @@ test("shows one save action and one dirty status on the manual correction page",
   await expect(page.getByText("8 sentences")).toBeVisible();
   // 三栏骨架固定三个页签：内容 / 样式 / 擦除。
   await expect(page.getByRole("tab")).toHaveCount(3);
-  // 右上角只能有一个下载图标；交付导出使用设置图标区分。
-  const top = page.locator(".mcs-top");
-  await expect(top.getByRole("button", { name: "Download", exact: true })).toHaveCount(1);
-  await expect(top.getByRole("button", { name: "Export", exact: true })).toBeVisible();
 
   const save = saveActions(page).first();
   await expect(save).toBeDisabled();
@@ -177,236 +150,13 @@ test("shows one save action and one dirty status on the manual correction page",
   await expect(save).toBeEnabled();
 
   await save.click();
-  await expect(page.locator(".mcs-status.mcs-top__save")).toContainText(/Saved/);
+  await expect(
+    page.getByRole("status").filter({ hasText: "Correction saved." }),
+  ).toBeVisible();
   await expect(page.locator(".mcs-status")).toHaveText(/Saved/);
   await expect(page.getByText("Unsaved changes", { exact: true })).toHaveCount(0);
   await expect(save).toBeDisabled();
   await expect(firstRow.getByTestId("segment-translation")).toHaveValue("Edited translation");
-});
-
-test("returns to the page that opened manual correction", async ({ page }) => {
-  // 项目页卡片 → 返回项目页。
-  await page.goto("/#/projects");
-  const projectsCard = page
-    .locator(".project-grid article.recent-card")
-    .filter({ hasText: "星际译制 · 试播集" });
-  await projectsCard.getByRole("button", { name: "Manual correction" }).click();
-  await expect(page).toHaveURL(/#\/manual-correction\/proj-demo\?from=projects$/);
-  await page.getByRole("button", { name: "Back", exact: true }).click();
-  await expect(page).toHaveURL(/#\/projects$/);
-
-  // 工作台卡片 → 返回工作台。
-  await page.goto("/#/");
-  const workbenchCard = page
-    .locator(".recent-grid article.recent-card")
-    .filter({ hasText: "星际译制 · 试播集" });
-  await workbenchCard.getByRole("button", { name: "Manual correction" }).click();
-  await expect(page).toHaveURL(/#\/manual-correction\/proj-demo\?from=workbench$/);
-  await page.getByRole("button", { name: "Back", exact: true }).click();
-  await expect(page).toHaveURL(/#\/$/);
-
-  // 项目详情 → 返回项目详情。
-  await page.goto("/#/projects/proj-demo");
-  await page.getByTestId("project-detail-correction").click();
-  await expect(page).toHaveURL(/#\/manual-correction\/proj-demo$/);
-  await page.getByRole("button", { name: "Back to project", exact: true }).click();
-  await expect(page).toHaveURL(/#\/projects\/proj-demo$/);
-});
-
-test("extract-only projects get source content correction without dubbing candidates", async ({
-  page,
-}) => {
-  await seedProjectCorrectionFixtures(page, {
-    "proj-trans": {
-      runs: [
-        capabilityRun("proj-trans", ["01_import", "04_extract"], {
-          template: "tool_extract",
-          modeType: "subtitle_extract_asr",
-        }),
-      ],
-    },
-  });
-  await page.goto("/#/manual-correction/proj-trans");
-  await expect(page.getByText("会议录音转写")).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Content correction" })).toBeVisible();
-  await expect(page.getByRole("tab")).toHaveCount(1);
-  await expect(page.getByRole("tab", { name: "Content correction" })).toHaveAttribute(
-    "aria-selected",
-    "true",
-  );
-  // 没有译文轨时主编辑列直接编辑原文；没有配音节点就不出现抽卡入口。
-  await expect(page.getByTestId("segment-translation").first()).toBeVisible();
-  await expect(page.getByTestId("segment-source")).toHaveCount(0);
-  await expect(page.getByTestId("candidate-toggle")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Remix" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Export" })).toHaveCount(0);
-
-  await page.getByTestId("segment-translation").first().fill("Extract source corrected");
-  await expect(page.locator(".mcs-status")).toHaveText(/Saved/);
-  const saved = (await readLastSavedRevision(page)) as {
-    segments?: { text?: string }[];
-  } | null;
-  expect(saved?.segments?.[0]?.text).toBe("Extract source corrected");
-});
-
-test("erase-only projects expose erase correction without translation features", async ({
-  page,
-}) => {
-  await seedProjectCorrectionFixtures(page, {
-    "proj-trans": {
-      runs: [capabilityRun("proj-trans", ["01_import", "04_extract", "05_erase"])],
-    },
-  });
-  await page.goto("/#/manual-correction/proj-trans");
-  await expect(page.getByText("会议录音转写")).toBeVisible();
-  // 擦除工具的 04 只做 OCR 定位，不因此显示内容校正。
-  await expect(page.getByRole("tab")).toHaveCount(1);
-  await expect(page.getByRole("tab", { name: "Content correction" })).toHaveCount(0);
-  await expect(page.getByRole("tab", { name: "Subtitle style" })).toHaveCount(0);
-  await expect(page.getByRole("tab", { name: "Erase correction" })).toHaveAttribute(
-    "aria-selected",
-    "true",
-  );
-  await expect(page.getByTestId("candidate-toggle")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Remix" })).toHaveCount(0);
-  const top = page.locator(".mcs-top");
-  await expect(top.getByRole("button", { name: "Download", exact: true })).toHaveCount(1);
-  await expect(top.getByRole("button", { name: "Export", exact: true })).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: "Erase correction" })).toBeVisible();
-});
-
-test("erase correction saves the latest clean video for export", async ({ page }) => {
-  const cleanAsset = (id: string, importedAt: string) => ({
-    id,
-    projectId: "proj-trans",
-    type: "video",
-    role: "clean_video",
-    name: "clean.mp4",
-    path: `/tmp/${id}.mp4`,
-    sizeBytes: 1024,
-    status: "ready",
-    importedAt,
-    runId: "run-proj-trans-capability",
-  });
-  await seedProjectCorrectionFixtures(page, {
-    "proj-trans": {
-      runs: [capabilityRun("proj-trans", ["01_import", "04_extract", "05_erase"])],
-    },
-  });
-  await seedAssetFixtures(page, {
-    "proj-trans": [
-      cleanAsset("asset-clean-old", "2026-12-09T00:00:00Z"),
-      cleanAsset("asset-clean-new", "2026-12-09T01:00:00Z"),
-    ],
-  });
-  await page.goto("/#/manual-correction/proj-trans");
-  // 顶栏下载下拉与项目卡片同源，且多版本时只列最新纯净视频。
-  await page.locator(".mcs-top").getByTestId("mcs-download-open").click();
-  const menu = page.getByTestId("mcs-download-menu");
-  await expect(menu).toBeVisible();
-  await expect(menu.getByTestId("mcs-download-asset-clean-new")).toBeVisible();
-  await expect(menu.getByTestId("mcs-download-asset-clean-old")).toHaveCount(0);
-  await menu.getByTestId("mcs-download-asset-clean-new").click();
-
-  const input = await page.evaluate(
-    () =>
-      (
-        window as Window & {
-          __yaomuMock?: { lastSaveAssetInput?: { assetId?: string; suggestedName?: string } };
-        }
-      ).__yaomuMock?.lastSaveAssetInput,
-  );
-  // 始终导出最新一次二次擦除产物，而不是历史纯净版。
-  expect(input?.assetId).toBe("asset-clean-new");
-  expect(input?.suggestedName).toMatch(/\.mp4$/);
-});
-
-test("manual correction groups dubbing slices into one download folder", async ({ page }) => {
-  const slice = (id: string, name: string) => ({
-    id,
-    projectId: "proj-demo",
-    type: "audio",
-    role: "dub_audio",
-    name,
-    path: `/tmp/${id}.wav`,
-    sizeBytes: 1024,
-    status: "ready",
-    importedAt: "2026-12-09T00:00:00Z",
-    language: "en",
-  });
-  await seedAssetFixtures(page, {
-    "proj-demo": [
-      {
-        id: "asset-final-video",
-        projectId: "proj-demo",
-        type: "video",
-        role: "final_video",
-        name: "final.mp4",
-        path: "/tmp/final.mp4",
-        sizeBytes: 2048,
-        status: "ready",
-        importedAt: "2026-12-09T00:00:00Z",
-      },
-      slice("asset-dub-slice-1", "candidate-1.wav"),
-      slice("asset-dub-slice-2", "candidate-2.wav"),
-      {
-        id: "asset-full-dub",
-        projectId: "proj-demo",
-        type: "audio",
-        role: "full_dub_audio",
-        name: "full-dub.wav",
-        path: "/tmp/full-dub.wav",
-        sizeBytes: 4096,
-        status: "ready",
-        importedAt: "2026-12-09T00:00:00Z",
-        language: "en",
-      },
-    ],
-  });
-  await page.goto("/#/manual-correction/proj-demo");
-  await page.getByTestId("mcs-download-open").click();
-  const menu = page.getByTestId("mcs-download-menu");
-  await expect(menu).toBeVisible();
-  // 完整配音轨留在下拉主列表，文件夹只收逐句切片。
-  await expect(menu.getByText("English full dubbing", { exact: true })).toBeVisible();
-  const folder = menu.getByTestId("mcs-download-dub-slice-folder");
-  await expect(folder).toContainText("Dubbing slices (2)");
-  await expect(menu.getByTestId("mcs-download-slice-asset-dub-slice-1")).toHaveCount(0);
-
-  await folder.click();
-  const dialog = page.getByRole("dialog").filter({ hasText: "Dubbing slices" });
-  await expect(dialog.getByTestId("mcs-download-slice-asset-dub-slice-1")).toBeVisible();
-  await expect(dialog.getByTestId("mcs-download-slice-asset-dub-slice-2")).toBeVisible();
-  await expect(dialog.getByTestId("mcs-download-slice-asset-full-dub")).toHaveCount(0);
-});
-
-test("clone projects keep content correction and dubbing candidates", async ({ page }) => {
-  await seedProjectCorrectionFixtures(page, {
-    "proj-clone": {
-      runs: [capabilityRun("proj-clone", ["01_import", "07_clone"])],
-    },
-  });
-  await page.goto("/#/manual-correction/proj-clone");
-  await expect(page.getByText("产品宣传片配音")).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Content correction" })).toBeVisible();
-  await expect(page.getByRole("tab")).toHaveCount(1);
-  // 有配音节点才显示逐句抽卡；下载/导出图标同样不能重复。
-  await expect(page.getByTestId("candidate-toggle").first()).toBeVisible();
-  const top = page.locator(".mcs-top");
-  await expect(top.getByRole("button", { name: "Download", exact: true })).toHaveCount(1);
-  await expect(top.getByRole("button", { name: "Export", exact: true })).toBeVisible();
-});
-
-test("project detail opens correction for erase projects without a translation track", async ({
-  page,
-}) => {
-  await seedProjectCorrectionFixtures(page, {
-    "proj-trans": {
-      runs: [capabilityRun("proj-trans", ["01_import", "04_extract", "05_erase"])],
-    },
-  });
-  await page.goto("/#/projects/proj-trans");
-  await expect(page.getByTestId("project-detail-correction")).toBeVisible();
 });
 
 test("autosaves after idle and coalesces rapid edits", async ({ page }) => {
@@ -656,7 +406,9 @@ test("keeps the header save available on the style tab", async ({ page }) => {
   const save = saveActions(page).first();
   await expect(save).toBeEnabled();
   await save.click();
-  await expect(page.locator(".mcs-status.mcs-top__save")).toContainText(/Saved/);
+  await expect(
+    page.getByRole("status").filter({ hasText: "Correction saved." }),
+  ).toBeVisible();
 
   await page.getByRole("tab", { name: "Content correction" }).click();
   await expect(page.getByTestId("segment-row").first().getByTestId("segment-translation")).toHaveValue(
@@ -672,7 +424,9 @@ test("generates, selects and audits inline candidates through the Core API", asy
   const firstRow = page.getByTestId("segment-row").first();
   await firstRow.getByTestId("segment-translation").fill("Edited translation");
   await saveActions(page).click();
-  await expect(page.locator(".mcs-status.mcs-top__save")).toContainText(/Saved/);
+  await expect(
+    page.getByRole("status").filter({ hasText: "Correction saved." }),
+  ).toBeVisible();
   // save 后页面会重新读取项目；文本仍在说明 revision 已落库（mock 内存模型）。
   await expect(page.getByTestId("segment-row").first().getByTestId("segment-translation")).toHaveValue(
     "Edited translation",
@@ -686,10 +440,6 @@ test("generates, selects and audits inline candidates through the Core API", asy
   // 无可编造参数：不出现参考句/生成数量/恢复自动配音控件。
   await expect(inline.getByText("Reference sentence parameters: pending")).toHaveCount(0);
   await expect(inline.getByText("Use auto dubbing")).toHaveCount(0);
-  // 单句重抽支持选择参考句与本次追加数量。
-  await expect(inline.getByText("Reference sentence")).toBeVisible();
-  await expect(inline.getByText("Count")).toBeVisible();
-  await expect(inline.getByText("Current sentence (default)")).toBeVisible();
   await expect(inline.locator("select")).toHaveCount(0);
 
   await inline
@@ -783,24 +533,27 @@ test("switches tabs and opens shortcut help from the keyboard", async ({ page })
   expect(await readApproveCalls(page)).toBe(0);
 });
 
-test("loads current subtitle style and saves adjustments without an override checkbox", async ({
+test("saves a custom subtitle style with the revision and keeps erase read-only", async ({
   page,
 }) => {
   await openCorrection(page);
   await page.getByRole("tab", { name: "Subtitle style" }).click();
 
-  // 样式表单默认填入当前 revision 的 effective style，不再要求先勾选“自定义”。
-  await expect(
-    page.getByRole("checkbox", { name: "Use a custom style for the current version" }),
-  ).toHaveCount(0);
+  // demo revision 自带样式：默认显式覆盖，保存时按整轨回传。
+  const override = page.getByRole("checkbox", {
+    name: "Use a custom style for the current version",
+  });
+  await expect(override).toBeChecked();
   const fontSize = page.getByLabel("Font size", { exact: true });
   await expect(fontSize).toHaveValue("44");
-  await expect(fontSize).toBeEnabled();
 
   await fontSize.fill("48");
   await expect(page.locator(".mcs-status")).toHaveText("Unsaved changes");
   await saveActions(page).first().click();
-  await expect(page.locator(".mcs-status.mcs-top__save")).toContainText(/Saved/);
+  await expect(
+    page.getByRole("status").filter({ hasText: "Correction saved." }),
+  ).toBeVisible();
+  await expect(override).toBeChecked();
   await expect(fontSize).toHaveValue("48");
 
   const styled = (await readLastSavedRevision(page)) as {
@@ -812,11 +565,26 @@ test("loads current subtitle style and saves adjustments without an override che
   // 编辑样式不得丢擦除块。
   expect(styled?.eraseBlocks?.[0]?.id).toBe("eblock-demo-1");
 
-  // 擦除页签现在支持框选保存；页面内仍不派发真实擦除任务。
+  // 取消显式覆盖：保存省略 style（回退运行样式），擦除块仍原样保留。
+  await override.uncheck();
+  await expect(page.locator(".mcs-status")).toHaveText("Unsaved changes");
+  await saveActions(page).first().click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Correction saved." }),
+  ).toBeVisible();
+  const fallback = (await readLastSavedRevision(page)) as {
+    style?: unknown;
+    eraseBlocks?: { id?: string }[];
+  } | null;
+  expect(fallback?.style).toBeUndefined();
+  expect(fallback?.eraseBlocks?.[0]?.id).toBe("eblock-demo-1");
+
   await page.getByRole("tab", { name: "Erase correction" }).click();
   const erasePanel = page.locator(".erase-panel");
-  await expect(erasePanel).toContainText("Drag to select");
-  await expect(erasePanel.getByTestId("erase-block")).toHaveCount(1);
+  await expect(erasePanel).toContainText("Read-only; editing and running are not available yet.");
+  // 只读占位没有任何执行/编辑控件，也不派发擦除任务。
+  await expect(erasePanel.getByRole("button")).toHaveCount(0);
+  await expect(erasePanel.getByRole("checkbox")).toHaveCount(0);
 });
 
 test("confirms the translation and remixes, leaving delivery review manual", async ({ page }) => {
@@ -935,7 +703,7 @@ test("disables candidate generation for a failed run without reporting an API er
   ).toBeDisabled();
   await expect(
     inline.getByText(
-      "This run has no dubbing-clone step or did not finish successfully, so candidates cannot be generated. Use a successful run that includes dubbing clone.",
+      "This run did not finish successfully, so candidates cannot be generated. Start a new run first.",
     ),
   ).toBeVisible();
   await expect(inline.getByText("Candidate generation failed")).toHaveCount(0);

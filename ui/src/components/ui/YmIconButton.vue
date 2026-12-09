@@ -31,9 +31,9 @@ withDefaults(
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: var(--control-height-md);
-  height: var(--control-height-md);
-  border-radius: var(--control-radius);
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-md);
   color: var(--color-text-muted);
   transform-origin: center;
   transition:

@@ -44,7 +44,6 @@ import type {
   PipelineNodeState,
   PreflightResult,
   Project,
-  ProjectFailure,
   ProjectSnapshot,
   ProjectSummary,
   ReleaseRef,
@@ -77,9 +76,6 @@ import {
   type ApproveReviewInput,
   type CreateWorkflowRunInput,
   type EventSubscriptionOptions,
-  type ExecuteEraseBlocksInput,
-  type ExecuteEraseBlocksResult,
-  type ExecuteEraseTaskResult,
   type ExportRequest,
   type GenerateCandidatesInput,
   type ImportAssetsInput,
@@ -662,19 +658,6 @@ function mapRun(value: unknown): WorkflowRun {
   };
 }
 
-function mapProjectFailure(value: unknown): ProjectFailure | undefined {
-  if (value === undefined || value === null) return undefined;
-  const raw = asRecord(value);
-  const failure: ProjectFailure = {
-    taskId: optStr(raw.task_id),
-    nodeKey: optStr(raw.node_key),
-    language: optStr(raw.language),
-    code: optStr(raw.code),
-    messageKey: optStr(raw.message_key),
-  };
-  return failure.messageKey || failure.code || failure.nodeKey ? failure : undefined;
-}
-
 function mapProjectSummary(value: unknown): ProjectSummary {
   const raw = asRecord(value);
   return {
@@ -695,7 +678,6 @@ function mapProjectSummary(value: unknown): ProjectSummary {
         : oneOf(raw.latest_run_status, RUN_STATUSES, "DRAFT"),
     totalDurationMs: optNum(raw.total_duration_ms),
     waitingResource: raw.waiting_resource === true ? true : undefined,
-    latestRunFailure: mapProjectFailure(raw.latest_run_failure),
     languages: asArray(raw.languages).map((item) => str(item)).filter((item) => item.length > 0),
     materialNames: asArray(raw.material_names).map((item) => str(item)).filter((item) => item.length > 0),
   };
@@ -891,7 +873,6 @@ function mapCandidateJob(value: unknown): SegmentCandidateJob {
   const raw = asRecord(value);
   return {
     taskId: str(raw.task_id),
-    taskIds: Array.isArray(raw.task_ids) ? stringArray(raw.task_ids) : undefined,
     segmentId: str(raw.segment_id),
     language: str(raw.language),
     attemptNo: num(raw.attempt_no),
@@ -1188,15 +1169,6 @@ function saveSubtitleToWire(input: SaveSubtitleInput): Wire {
   };
 }
 
-function executeEraseBlocksToWire(input: ExecuteEraseBlocksInput): Wire {
-  return {
-    track_id: input.trackId,
-    revision_id: input.revisionId,
-    fps: input.fps,
-    block_ids: input.blockIds,
-  };
-}
-
 function tasksQueryToWire(query?: ListTasksQuery): Wire | undefined {
   if (!query) return undefined;
   return {
@@ -1397,34 +1369,9 @@ export function createBridgeApi(bridge: YaomuBridgeApi): YaoMuApi {
         await call(bridge.saveSubtitle(input.trackId, saveSubtitleToWire(input))),
       );
     },
-    async executeEraseBlocks(input): Promise<ExecuteEraseBlocksResult> {
-      const raw = await call<Wire>(
-        bridge.executeEraseBlocks(input.projectId, executeEraseBlocksToWire(input)),
-      );
-      const tasks: ExecuteEraseTaskResult[] = asArray(raw.tasks).map((item) => {
-        const task = asRecord(item);
-        return {
-          taskId: str(task.task_id),
-          source: oneOf(task.source, ["clean", "source"] as const, "clean"),
-          blockIds: stringArray(task.block_ids),
-        };
-      }).filter((task) => task.taskId.length > 0);
-      return {
-        taskIds: asArray(raw.task_ids)
-          .map((item) => str(item))
-          .filter((item) => item.length > 0),
-        tasks,
-      };
-    },
     async generateCandidates(input: GenerateCandidatesInput) {
       return mapCandidateJob(
-        await call(
-          bridge.generateCandidates(input.segmentId, {
-            language: input.language,
-            reference_segment_id: input.referenceSegmentId,
-            candidate_count: input.candidateCount,
-          }),
-        ),
+        await call(bridge.generateCandidates(input.segmentId, { language: input.language })),
       );
     },
     async listCandidates(segmentId, language) {

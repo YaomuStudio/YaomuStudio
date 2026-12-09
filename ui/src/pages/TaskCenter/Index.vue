@@ -404,7 +404,7 @@ async function goProject(projectId: string): Promise<void> {
             :placeholder="t('tasks.search')"
           />
         </label>
-        <YmButton size="md" icon="refresh" :loading="tasks.loading" @click="refresh">
+        <YmButton size="sm" icon="refresh" :loading="tasks.loading" @click="refresh">
           {{ t("tasks.refresh") }}
         </YmButton>
       </div>
@@ -573,10 +573,9 @@ async function goProject(projectId: string): Promise<void> {
   align-items: center;
   gap: var(--space-2);
   max-width: 360px;
-  height: var(--control-height-md);
   padding: 0 var(--space-3);
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--control-radius);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
   background: var(--color-surface);
   color: var(--color-text-faint);
 }
@@ -587,11 +586,11 @@ async function goProject(projectId: string): Promise<void> {
 .toolbar__input {
   flex: 1;
   min-width: 0;
-  height: 100%;
+  height: 34px;
   border: 0;
   background: transparent;
   color: var(--color-text);
-  font-size: var(--control-font-size);
+  font-size: var(--font-size-sm);
   outline: none;
 }
 .toolbar__input:focus-visible {

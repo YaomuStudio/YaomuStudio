@@ -154,8 +154,6 @@ const api = {
 
   // 字幕 / 候选 / 审核
   saveSubtitle: (trackId: string, input: unknown) => invoke<unknown>("saveSubtitle", trackId, input),
-  executeEraseBlocks: (projectId: string, input: unknown) =>
-    invoke<unknown>("executeEraseBlocks", projectId, input),
   importSubtitleTrack: (input: unknown) => invoke<unknown>("importSubtitleTrack", input),
   listCustomPipelineTemplates: () => invoke<unknown>("listCustomPipelineTemplates"),
   saveCustomPipelineTemplates: (input: unknown) =>
@@ -238,9 +236,6 @@ const api = {
   assetUrl: (assetId: unknown) => assetUrl(assetId),
   openPath: (target: string) => ipcRenderer.invoke("yaomu:files:open-path", target),
   saveTextFile: (input: unknown) => ipcRenderer.invoke("yaomu:files:save-text", input),
-  // 设置页内嵌诊断日志：读取「桌面 + Core」日志尾部；并可打开独立实时日志窗口。
-  getDiagnosticsLog: () => ipcRenderer.invoke("yaomu:diagnostics:get-log") as Promise<string>,
-  openLogWindow: () => ipcRenderer.invoke("yaomu:diagnostics:open-window") as Promise<void>,
   saveAsset: (input: unknown) => ipcRenderer.invoke("yaomu:assets:save", input),
   removeWslRuntime: () => ipcRenderer.invoke("yaomu:runtime:clean-wsl"),
   notify: (title: string, body: string, category?: string) =>

@@ -13,27 +13,20 @@ import {
   projectStatusBucket,
   type ProjectStatusBucket,
 } from "@/domain/projects";
-import {
-  correctionCapabilities,
-  hasCorrectionEntry,
-} from "@/domain/correction";
 import { runnerWaitingMessageKey, type Tone } from "@/domain/status";
-import { artifactLanguageName, displayLanguageName } from "@/domain/languages";
+import { ASR_LANGUAGES, TARGET_LANGUAGES, UI_LANGUAGES, targetLanguageLabel } from "@/domain/languages";
 import { evaluateAccess } from "@/domain/capabilityAccess";
 import type {
   Asset,
   AssetStatus,
   AssetType,
   ExportRecord,
+  Language,
   SubtitleTrack,
   Task,
   WorkflowRun,
 } from "@/domain/types";
-import {
-  artifactDisplayName,
-  buildProjectDownloadItems,
-  fileSafe,
-} from "@/components/projectCardFiles";
+import { buildProjectDownloadItems, fileSafe } from "@/components/projectCardFiles";
 import PageHeader from "@/components/layout/PageHeader.vue";
 import YmBadge from "@/components/ui/YmBadge.vue";
 import YmButton from "@/components/ui/YmButton.vue";
@@ -63,6 +56,8 @@ const errorText = computed(() => renderNotice(error.value));
 const noticeText = computed(() => renderNotice(notice.value));
 let noticeTimer: number | undefined;
 
+const LANGUAGES: Language[] = [...ASR_LANGUAGES, ...TARGET_LANGUAGES, ...UI_LANGUAGES];
+
 const projectId = computed<string>(() => String(route.params.id ?? ""));
 const exports = ref<ExportRecord[]>([]);
 const project = computed(() =>
@@ -71,8 +66,10 @@ const project = computed(() =>
 const totalDuration = computed<number>(() =>
   (project.value?.assets ?? []).reduce((sum, asset) => sum + (asset.meta?.durationMs ?? 0), 0),
 );
-const correctionCaps = computed(() =>
-  correctionCapabilities(project.value?.runs, project.value?.tracks),
+const hasTranslation = computed(
+  () =>
+    (project.value?.runs.length ?? 0) > 0 &&
+    (project.value?.tracks ?? []).some((track) => track.type === "translation"),
 );
 
 /** 详情页只按 updatedAt 取最新 Run，不在前端另建业务状态。 */
@@ -86,15 +83,6 @@ const latestRun = computed<WorkflowRun | undefined>(() => {
 const projectTypeKey = computed(() => runTypeKey(latestRun.value));
 const projectTypeLabel = computed(() => t(`workbench.type.${projectTypeKey.value}`));
 
-/** 人工校正入口只对已完成（含待审核，显示为已完成）且有对应能力的项目开放。 */
-const correctionAvailable = computed(() => {
-  const status = latestRun.value?.status;
-  return (
-    (status === "WAITING_REVIEW" || status === "SUCCEEDED") &&
-    hasCorrectionEntry(correctionCaps.value)
-  );
-});
-
 /** 项目状态固定四态，与卡片一致；Run 细节（节点/审核）仍用运行态标签。 */
 const STATUS_BUCKET_TONES: Record<ProjectStatusBucket, Tone> = {
   pending: "neutral",
@@ -104,19 +92,12 @@ const STATUS_BUCKET_TONES: Record<ProjectStatusBucket, Tone> = {
 };
 const statusBucket = computed(() => projectStatusBucket(latestRun.value?.status));
 
-/**
- * 失败/部分成功/取消 Run 提供「重新创建」；RUNNING 但已有失败任务且无可用
- * 原地修复时也提供，避免陈旧冻结输入把项目永久卡在“制作中”。
- */
-const canRecreate = computed(() => {
-  const status = latestRun.value?.status;
-  if (!status) return false;
-  if (["FAILED", "PARTIAL", "CANCELED"].includes(status)) return true;
-  return (
-    ["RUNNING", "PAUSE_REQUESTED", "PAUSED"].includes(status) &&
-    runTasks.value.some((task) => task.status === "FAILED")
-  );
-});
+/** 终止的失败/部分成功/取消 Run 无法原地重试：提供「重新创建」回到对应工具。 */
+const canRecreate = computed(() =>
+  latestRun.value
+    ? ["FAILED", "PARTIAL", "CANCELED"].includes(latestRun.value.status)
+    : false,
+);
 const recreateRoute = computed(() => TOOL_ROUTES[runTypeKey(latestRun.value)] ?? "/pipeline/new");
 function recreate(): void {
   void router.push(recreateRoute.value);
@@ -141,26 +122,9 @@ const retryableTask = computed(() =>
   runTasks.value.find(
     (task) =>
       (task.status === "FAILED" || task.status === "INTERRUPTED" || task.status === "PAUSED") &&
-      // action_ids 是 Core 的安全重试提示；clone 时间轴等不可原地重试的失败
-      // 不会带 retry_task，避免 UI 诱导用户做注定失败的点击。
-      (task.error?.retryable || task.error?.actionIds.includes("retry_task")),
+      task.error?.retryable,
   ),
 );
-
-/** FAILED/PARTIAL 且有失败任务时可原地重开最新 Run，只重派失败任务。 */
-const canRetryRun = computed(() => {
-  const status = latestRun.value?.status;
-  return (
-    (status === "FAILED" || status === "PARTIAL") &&
-    runTasks.value.some((task) => task.status === "FAILED")
-  );
-});
-const latestFailedTask = computed(() =>
-  [...runTasks.value]
-    .filter((task) => task.status === "FAILED" && task.error?.messageKey)
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0],
-);
-const retryRunBusy = ref(false);
 
 async function loadRunTasks(runId: string | undefined): Promise<void> {
   if (!runId) {
@@ -198,22 +162,6 @@ async function retryTask(task: Task): Promise<void> {
   }
 }
 
-/** 项目级原地重试：FAILED/PARTIAL 重开最新 Run，只重派失败任务。 */
-async function retryRun(): Promise<void> {
-  if (retryRunBusy.value) return;
-  retryRunBusy.value = true;
-  retryError.value = null;
-  try {
-    await api.retryProject(projectId.value);
-    await loadProject(projectId.value);
-    await loadRunTasks(latestRun.value?.id);
-  } catch (value) {
-    retryError.value = fallbackErrorNotice(value, "projectDetail.loadError");
-  } finally {
-    retryRunBusy.value = false;
-  }
-}
-
 function openModels(): void {
   void router.push("/settings/models");
 }
@@ -239,50 +187,6 @@ const projectStats = computed<StatItem[]>(() => {
   return items;
 });
 
-/** run_id → 04 提取方式；原文字幕展示名与下载名都按来源区分。 */
-const extractModeByRunId = computed<Record<string, string>>(() =>
-  Object.fromEntries(
-    (project.value?.runs ?? []).map((run) => [run.id, run.params?.extractMode ?? ""]),
-  ),
-);
-
-/** 素材页命名用的任务/句段索引；配音切片能显示“第 N 句”。 */
-const projectTasks = ref<Task[]>([]);
-const assetTaskMap = computed<Map<string, Task>>(() => {
-  const map = new Map<string, Task>();
-  for (const task of projectTasks.value) {
-    for (const assetId of task.artifactIds) map.set(assetId, task);
-  }
-  return map;
-});
-const segmentIndexMap = computed<Map<string, number>>(() => {
-  const map = new Map<string, number>();
-  for (const track of project.value?.tracks ?? []) {
-    for (const revision of track.revisions) {
-      revision.segments.forEach((segment, index) => {
-        if (!map.has(segment.id)) map.set(segment.id, index + 1);
-      });
-    }
-  }
-  return map;
-});
-
-async function loadProjectTasks(projectId: string): Promise<void> {
-  try {
-    const all: Task[] = [];
-    let cursor: string | undefined;
-    for (let page = 0; page < 5; page += 1) {
-      const result = await api.listTasks({ projectId, cursor, limit: 200 });
-      all.push(...result.items);
-      if (!result.nextCursor) break;
-      cursor = result.nextCursor;
-    }
-    if (project.value?.id === projectId) projectTasks.value = all;
-  } catch {
-    if (project.value?.id === projectId) projectTasks.value = [];
-  }
-}
-
 /** 复用卡片下载的命名/去重逻辑，详情页不另写建议文件名规则。 */
 const downloadNames = computed<Map<string, string>>(() => {
   const current = project.value;
@@ -291,41 +195,11 @@ const downloadNames = computed<Map<string, string>>(() => {
     buildProjectDownloadItems({
       projectName: current.name,
       assets: current.assets,
-      extractModeByRunId: extractModeByRunId.value,
-      assetTaskMap: assetTaskMap.value,
-      segmentIndexMap: segmentIndexMap.value,
     }).map((item) => [item.asset.id, item.filename]),
   );
   // 详情页展示全部资产：卡片下载规则未覆盖的 ready 资产也允许另存。
   for (const asset of current.assets) {
     if (asset.status === "ready" && !names.has(asset.id)) names.set(asset.id, asset.name);
-  }
-  return names;
-});
-
-/** 单句配音切片单独收进“配音切片”文件夹，避免详情页素材列表被几十条切片撑乱。 */
-const dubSliceAssets = computed(() =>
-  (project.value?.assets ?? []).filter((asset) => asset.role === "dub_audio"),
-);
-const primaryAssets = computed(() =>
-  (project.value?.assets ?? []).filter((asset) => asset.role !== "dub_audio"),
-);
-const dubSlicesOpen = ref(false);
-
-/** 素材页展示名与下载命名同一口径；同属性历史产物重复时补序号便于区分。 */
-const assetDisplayNames = computed<Map<string, string>>(() => {
-  const names = new Map<string, string>();
-  const seen = new Map<string, number>();
-  for (const asset of project.value?.assets ?? []) {
-    const label = artifactDisplayName(asset, project.value?.assets ?? [], {
-      extractModeByRunId: extractModeByRunId.value,
-      assetTaskMap: assetTaskMap.value,
-      segmentIndexMap: segmentIndexMap.value,
-    });
-    const key = label.toLowerCase();
-    const count = (seen.get(key) ?? 0) + 1;
-    seen.set(key, count);
-    names.set(asset.id, count > 1 ? `${label} (${count})` : label);
   }
   return names;
 });
@@ -364,7 +238,6 @@ async function loadProject(id: string, force = false): Promise<void> {
   if (!force && projects.current?.id === id) return;
   try {
     await projects.open(id);
-    void loadProjectTasks(id);
     await loadExports(id);
   } catch (value) {
     error.value = fallbackErrorNotice(value, "projectDetail.loadError");
@@ -622,13 +495,9 @@ async function downloadTrack(track: SubtitleTrack): Promise<void> {
     /\.(mp4|mov|mkv|m4v|webm|wav|mp3|aac|flac|m4a|ogg)$/i,
     "",
   );
-  const artifactLang = artifactLanguageName(track.language, getLocale());
-  // 原文字幕不带语言；译文字幕带上目标语种（中文/英文…）避免歧义。
-  const label =
-    track.type === "transcription"
-      ? t("workbench.card.dl.originalSub")
-      : t("workbench.card.dl.langSubtitle", { language: artifactLang });
-  const base = fileSafe(`${projectName}_${label}`);
+  const base = fileSafe(
+    `${projectName}_${langName(track.language)}_${t(`projectDetail.trackType.${track.type}`)}`,
+  );
   const filename = `${base || "subtitles"}.srt`;
   // 客户端必须走系统保存对话框；浏览器预览才回退到浏览器下载。
   if (desktopApi?.saveTextFile) {
@@ -690,8 +559,8 @@ function runTypeKey(run?: WorkflowRun): string {
 }
 
 function langName(code: string): string {
-  // 跟随界面语言并解析历史别名：zh / chinese → 简体中文，不回退成裸码。
-  return displayLanguageName(code, getLocale());
+  const language = LANGUAGES.find((item) => item.code === code);
+  return language ? targetLanguageLabel(language, getLocale()) : code;
 }
 
 function segmentCount(track: SubtitleTrack): number {
@@ -716,25 +585,6 @@ function assetIcon(type: AssetType): string {
     default:
       return "box";
   }
-}
-
-/** 素材副标题：audio_track 必须按 role 细分，不能把背景音轨显示成“人声音轨”。 */
-function assetTypeLabel(asset: Asset): string {
-  if (asset.type === "audio_track") {
-    switch (asset.role) {
-      case "voice":
-        return t("projectDetail.assetType.voice_track");
-      case "ambience":
-        return t("projectDetail.assetType.ambience_track");
-      case "dub_audio":
-        return t("projectDetail.assetType.dub_audio");
-      case "full_dub_audio":
-        return t("projectDetail.assetType.full_dub_audio");
-      default:
-        break;
-    }
-  }
-  return t(`projectDetail.assetType.${asset.type}`);
 }
 
 function assetStatusTone(status: AssetStatus): Tone {
@@ -787,16 +637,6 @@ function assetStatusTone(status: AssetStatus): Tone {
         </template>
         <template #actions>
           <YmButton
-            v-if="canRetryRun"
-            icon="refresh"
-            data-testid="project-detail-retry"
-            :loading="retryRunBusy"
-            :disabled="retryRunBusy"
-            @click="retryRun"
-          >
-            {{ t("common.retry") }}
-          </YmButton>
-          <YmButton
             v-if="canRecreate"
             icon="refresh"
             data-testid="project-detail-recreate"
@@ -805,7 +645,7 @@ function assetStatusTone(status: AssetStatus): Tone {
             {{ t("projectDetail.recreate") }}
           </YmButton>
           <YmButton
-            v-if="correctionAvailable"
+            v-if="hasTranslation"
             icon="subtitles"
             data-testid="project-detail-correction"
             @click="openCorrection"
@@ -861,33 +701,6 @@ function assetStatusTone(status: AssetStatus): Tone {
         </template>
       </YmNotice>
 
-      <YmNotice
-        v-else-if="canRetryRun"
-        tone="error"
-        :title="t('state.failed')"
-      >
-        <p v-if="latestFailedTask?.error" class="muted">
-          {{ t(latestFailedTask.error.messageKey) }}
-        </p>
-        <p v-if="retryErrorText" role="alert"><bdi>{{ retryErrorText }}</bdi></p>
-        <template #actions>
-          <YmButton
-            size="sm"
-            variant="primary"
-            icon="refresh"
-            :loading="retryRunBusy"
-            :disabled="retryRunBusy"
-            @click="retryRun"
-          >
-            {{ t("common.retry") }}
-          </YmButton>
-        </template>
-      </YmNotice>
-
-      <YmNotice v-else-if="retryErrorText" tone="error" :title="t('state.failed')">
-        <p role="alert"><bdi>{{ retryErrorText }}</bdi></p>
-      </YmNotice>
-
 
       <YmCard v-if="!latestRun" data-testid="project-detail-not-started">
         <div class="project-not-started">
@@ -919,23 +732,21 @@ function assetStatusTone(status: AssetStatus): Tone {
           icon="film"
           :title="t('projectDetail.assets.empty')"
         />
-        <ul v-else class="row-list asset-list">
-          <li v-for="asset in primaryAssets" :key="asset.id" class="asset-row">
+        <ul v-else class="row-list">
+          <li v-for="asset in project.assets" :key="asset.id" class="asset-row">
             <span class="row-icon"><YmIcon :name="assetIcon(asset.type)" :size="18" /></span>
             <div class="asset-row__main">
               <button
                 v-if="canPreviewAsset(asset)"
                 type="button"
                 class="asset-row__name asset-row__name--action truncate"
-                :title="`${t('workbench.card.preview')} · ${asset.name}`"
+                :title="t('workbench.card.preview')"
                 @click="openAssetPreview(asset)"
               >
-                <bdi dir="auto">{{ assetDisplayNames.get(asset.id) ?? asset.name }}</bdi>
+                <bdi dir="auto">{{ asset.name }}</bdi>
               </button>
-              <span v-else class="asset-row__name truncate" :title="asset.name">
-                <bdi dir="auto">{{ assetDisplayNames.get(asset.id) ?? asset.name }}</bdi>
-              </span>
-              <span class="muted">{{ assetTypeLabel(asset) }}</span>
+              <span v-else class="asset-row__name truncate"><bdi dir="auto">{{ asset.name }}</bdi></span>
+              <span class="muted">{{ t(`projectDetail.assetType.${asset.type}`) }}</span>
               <span v-if="asset.status === 'missing' && runActive" class="asset-row__hint">
                 {{ t("projectDetail.assetStatus.relocateAfterRun") }}
               </span>
@@ -943,77 +754,45 @@ function assetStatusTone(status: AssetStatus): Tone {
                 {{ t("projectDetail.assetStatus.reimportCorrupt") }}
               </span>
             </div>
-            <span class="asset-row__status">
-              <YmBadge :tone="assetStatusTone(asset.status)">
-                {{ t(`projectDetail.assetStatus.${asset.status}`) }}
-              </YmBadge>
-            </span>
+            <YmBadge :tone="assetStatusTone(asset.status)">
+              {{ t(`projectDetail.assetStatus.${asset.status}`) }}
+            </YmBadge>
             <span class="asset-row__meta mono">
               <bdi dir="ltr">{{ asset.meta ? formatDuration(asset.meta.durationMs) : "—" }}</bdi>
             </span>
             <span class="asset-row__meta mono"><bdi dir="ltr">{{ formatBytes(asset.sizeBytes) }}</bdi></span>
-            <div class="asset-row__actions">
-              <YmButton
-                v-if="asset.status === 'missing' && !runActive"
-                size="sm"
-                variant="ghost"
-                icon="folder-open"
-                :title="t('pipeline.import.relocateHint')"
-                :data-testid="`project-detail-relocate-${asset.id}`"
-                @click="relocateAsset(asset)"
-              >
-                {{ t("pipeline.import.relocate") }}
-              </YmButton>
-              <YmButton
-                v-if="canPreviewAsset(asset)"
-                size="sm"
-                variant="ghost"
-                :icon="previewIcon(asset)"
-                :title="previewTitleForAsset(asset)"
-                :data-testid="`project-detail-preview-${asset.id}`"
-                @click="openAssetPreview(asset)"
-              >
-                {{ t("workbench.card.preview") }}
-              </YmButton>
-              <YmButton
-                v-if="isDownloadableAsset(asset)"
-                size="sm"
-                variant="ghost"
-                icon="download"
-                :data-testid="`project-detail-download-${asset.id}`"
-                @click="downloadAsset(asset)"
-              >
-                {{ t("workbench.card.download") }}
-              </YmButton>
-            </div>
-          </li>
-          <li v-if="dubSliceAssets.length" class="asset-row asset-row--folder">
-            <span class="row-icon"><YmIcon name="folder" :size="18" /></span>
-            <div class="asset-row__main">
-              <button
-                type="button"
-                class="asset-row__name asset-row__name--action truncate"
-                @click="dubSlicesOpen = true"
-              >
-                <bdi>{{ t("workbench.card.dl.dubSliceFolder", { count: dubSliceAssets.length }) }}</bdi>
-              </button>
-              <span class="muted">
-                <bdi>{{ tCount("projectDetail.assets.count", dubSliceAssets.length) }}</bdi>
-              </span>
-            </div>
-            <span class="asset-row__status"></span>
-            <span class="asset-row__meta mono"></span>
-            <span class="asset-row__meta mono"></span>
-            <div class="asset-row__actions">
-              <YmButton
-                size="sm"
-                variant="ghost"
-                icon="folder-open"
-                @click="dubSlicesOpen = true"
-              >
-                {{ t("common.seeDetails") }}
-              </YmButton>
-            </div>
+            <YmButton
+              v-if="asset.status === 'missing' && !runActive"
+              size="sm"
+              variant="ghost"
+              icon="folder-open"
+              :title="t('pipeline.import.relocateHint')"
+              :data-testid="`project-detail-relocate-${asset.id}`"
+              @click="relocateAsset(asset)"
+            >
+              {{ t("pipeline.import.relocate") }}
+            </YmButton>
+            <YmButton
+              v-if="canPreviewAsset(asset)"
+              size="sm"
+              variant="ghost"
+              :icon="previewIcon(asset)"
+              :title="previewTitleForAsset(asset)"
+              :data-testid="`project-detail-preview-${asset.id}`"
+              @click="openAssetPreview(asset)"
+            >
+              {{ t("workbench.card.preview") }}
+            </YmButton>
+            <YmButton
+              v-if="isDownloadableAsset(asset)"
+              size="sm"
+              variant="ghost"
+              icon="download"
+              :data-testid="`project-detail-download-${asset.id}`"
+              @click="downloadAsset(asset)"
+            >
+              {{ t("workbench.card.download") }}
+            </YmButton>
           </li>
         </ul>
       </YmCard>
@@ -1084,72 +863,11 @@ function assetStatusTone(status: AssetStatus): Tone {
             alt=""
             @error="previewFailed"
           />
-          <pre v-else-if="previewAsset.type === 'subtitle'">{{ previewText || t("common.loading") }}</pre>
+          <pre v-else-if="previewAsset.type === 'subtitle'">
+            {{ previewText || t("common.loading") }}
+          </pre>
           <p v-if="previewErrorText" class="asset-preview__error"><bdi>{{ previewErrorText }}</bdi></p>
         </div>
-        <template #footer="{ close }">
-          <YmButton variant="secondary" @click="close">{{ t("common.close") }}</YmButton>
-        </template>
-      </YmDialog>
-
-      <YmDialog
-        size="lg"
-        :model-value="dubSlicesOpen"
-        :title="t('workbench.card.dl.dubSliceFolder', { count: dubSliceAssets.length })"
-        @update:model-value="dubSlicesOpen = $event"
-      >
-        <ul class="row-list asset-list dub-slice-list">
-          <li v-for="asset in dubSliceAssets" :key="asset.id" class="asset-row">
-            <span class="row-icon"><YmIcon :name="assetIcon(asset.type)" :size="18" /></span>
-            <div class="asset-row__main">
-              <button
-                v-if="canPreviewAsset(asset)"
-                type="button"
-                class="asset-row__name asset-row__name--action truncate"
-                :title="`${t('workbench.card.preview')} · ${asset.name}`"
-                @click="openAssetPreview(asset)"
-              >
-                <bdi dir="auto">{{ assetDisplayNames.get(asset.id) ?? asset.name }}</bdi>
-              </button>
-              <span v-else class="asset-row__name truncate" :title="asset.name">
-                <bdi dir="auto">{{ assetDisplayNames.get(asset.id) ?? asset.name }}</bdi>
-              </span>
-              <span class="muted">{{ assetTypeLabel(asset) }}</span>
-            </div>
-            <span class="asset-row__status">
-              <YmBadge :tone="assetStatusTone(asset.status)">
-                {{ t(`projectDetail.assetStatus.${asset.status}`) }}
-              </YmBadge>
-            </span>
-            <span class="asset-row__meta mono">
-              <bdi dir="ltr">{{ asset.meta ? formatDuration(asset.meta.durationMs) : "—" }}</bdi>
-            </span>
-            <span class="asset-row__meta mono"><bdi dir="ltr">{{ formatBytes(asset.sizeBytes) }}</bdi></span>
-            <div class="asset-row__actions">
-              <YmButton
-                v-if="canPreviewAsset(asset)"
-                size="sm"
-                variant="ghost"
-                :icon="previewIcon(asset)"
-                :title="previewTitleForAsset(asset)"
-                :data-testid="`project-detail-preview-${asset.id}`"
-                @click="openAssetPreview(asset)"
-              >
-                {{ t("workbench.card.preview") }}
-              </YmButton>
-              <YmButton
-                v-if="isDownloadableAsset(asset)"
-                size="sm"
-                variant="ghost"
-                icon="download"
-                :data-testid="`project-detail-download-${asset.id}`"
-                @click="downloadAsset(asset)"
-              >
-                {{ t("workbench.card.download") }}
-              </YmButton>
-            </div>
-          </li>
-        </ul>
         <template #footer="{ close }">
           <YmButton variant="secondary" @click="close">{{ t("common.close") }}</YmButton>
         </template>
@@ -1242,32 +960,6 @@ function assetStatusTone(status: AssetStatus): Tone {
   padding: var(--space-2) 0;
   border-bottom: 1px solid var(--color-border);
 }
-/* 素材列表用父级网格 + 子网格：状态、时长、大小、操作列跨行严格对齐。 */
-.asset-list {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) max-content 72px 80px max-content;
-  column-gap: var(--space-3);
-}
-.asset-row {
-  display: grid;
-  grid-column: 1 / -1;
-  grid-template-columns: subgrid;
-}
-.asset-row--folder {
-  background: var(--color-surface-2);
-  border-radius: var(--radius-md);
-  padding-inline: var(--space-2);
-}
-.asset-row--folder .asset-row__name {
-  font-weight: 600;
-}
-.dub-slice-list {
-  max-height: 60vh;
-  overflow-y: auto;
-}
-.asset-row__status {
-  justify-self: start;
-}
 .asset-row:last-child,
 .track-row:last-child,
 .task-row:last-child {
@@ -1347,18 +1039,6 @@ function assetStatusTone(status: AssetStatus): Tone {
   font-size: var(--font-size-sm);
   text-align: end;
 }
-.asset-list .asset-row__meta {
-  min-width: 0;
-  justify-self: end;
-  white-space: nowrap;
-}
-.asset-row__actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--space-2);
-  white-space: nowrap;
-}
 .task-row__bar {
   flex: 0 1 120px;
 }
@@ -1383,17 +1063,10 @@ function assetStatusTone(status: AssetStatus): Tone {
   font-size: var(--font-size-sm);
 }
 @media (max-width: 640px) {
-  .asset-list {
-    display: flex;
-    flex-direction: column;
-  }
   .asset-row,
   .track-row,
   .task-row {
     flex-wrap: wrap;
-  }
-  .asset-row {
-    display: flex;
   }
   .asset-row__main,
   .track-row__main,
@@ -1403,9 +1076,6 @@ function assetStatusTone(status: AssetStatus): Tone {
   .asset-row__meta {
     min-width: 0;
     text-align: start;
-  }
-  .asset-row__actions {
-    margin-left: auto;
   }
 }
 </style>

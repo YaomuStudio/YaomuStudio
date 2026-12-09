@@ -162,150 +162,16 @@ const TARGET_LANGUAGE_ALIASES: Record<string, string> = {
   "pt-pt": "pt-br",
 };
 
-// 旧 OCR/工具曾把语言显示名直接写进 language 字段（如 "chinese"、"english"）：
-// 这里把常见英文名/本地名回映到目标语言表 code，避免界面显示裸英文。
-const TARGET_LANGUAGE_NAME_ALIASES: Record<string, string> = {
-  chinese: "zh-CN",
-  "chinese simplified": "zh-CN",
-  "simplified chinese": "zh-CN",
-  "chinese traditional": "zh-tw",
-  "traditional chinese": "zh-tw",
-  chinese_traditional: "zh-tw",
-  english: "en",
-  japanese: "ja",
-  korean: "ko",
-  russian: "ru",
-  french: "fr",
-  german: "de",
-  spanish: "es",
-  portuguese: "pt-br",
-  arabic: "ar",
-  hebrew: "he",
-  persian: "fa",
-  hindi: "hi",
-  indonesian: "id",
-  thai: "th",
-  turkish: "tr",
-  ukrainian: "uk",
-  vietnamese: "vi",
-  czech: "cs",
-  danish: "da",
-  finnish: "fi",
-  malay: "ms",
-  norwegian: "no",
-  polish: "pl",
-  dutch: "nl",
-  swedish: "sv",
-  hungarian: "hu",
-  greek: "el",
-  swahili: "sw",
-  kazakh: "kk",
-  uzbek: "uz",
-  cantonese: "chinese-粤语",
-};
-
 function resolveTargetLanguage(code: string): TargetLanguage | undefined {
   const raw = (code ?? "").trim();
   if (!raw) return undefined;
   const lower = raw.toLowerCase();
   const direct = TARGET_LANGUAGES.find((l) => l.code.toLowerCase() === lower);
   if (direct) return direct;
-  const alias = TARGET_LANGUAGE_ALIASES[lower] ?? TARGET_LANGUAGE_NAME_ALIASES[lower];
+  const alias = TARGET_LANGUAGE_ALIASES[lower];
   if (alias) return TARGET_LANGUAGES.find((l) => l.code.toLowerCase() === alias.toLowerCase());
-  // 再按本地名与中文名精确匹配，覆盖“繁體中文”等显示名。
-  const byLocalName = TARGET_LANGUAGES.find(
-    (l) => l.name.toLowerCase() === lower || (l.nativeName ?? "").toLowerCase() === lower,
-  );
-  if (byLocalName) return byLocalName;
-  try {
-    const display = new Intl.DisplayNames(["en"], { type: "language" });
-    const byEnglishName = TARGET_LANGUAGES.find(
-      (l) => (display.of(l.code) ?? "").toLowerCase() === lower,
-    );
-    if (byEnglishName) return byEnglishName;
-  } catch {
-    // 旧运行时无 Intl.DisplayNames：只保留上面的显式别名与本地名匹配。
-  }
   return undefined;
 }
-
-/**
- * 产物文件名里的语种名：中文界面用「中文 / 英文 / 法文…」而不是语言选择器里的
- * 「简体中文 / 英语」，避免把泛化的 zh 写成“简体中文”造成歧义。
- * 其他界面语言仍沿用本地化语言名。
- */
-const ARTIFACT_LANGUAGE_NAMES_ZH: Record<string, string> = {
-  "zh-CN": "中文",
-  "zh-tw": "繁体中文",
-  en: "英文",
-  ja: "日文",
-  ko: "韩文",
-  fr: "法文",
-  de: "德文",
-  es: "西班牙文",
-  "es-mx": "墨西哥西班牙文",
-  "pt-br": "葡萄牙文",
-  it: "意大利文",
-  ru: "俄文",
-  ar: "阿拉伯文",
-  hi: "印地文",
-  th: "泰文",
-  vi: "越南文",
-  id: "印尼文",
-  tr: "土耳其文",
-  uk: "乌克兰文",
-  pl: "波兰文",
-  nl: "荷兰文",
-  sv: "瑞典文",
-  da: "丹麦文",
-  fi: "芬兰文",
-  no: "挪威文",
-  cs: "捷克文",
-  he: "希伯来文",
-  fa: "波斯文",
-  ms: "马来文",
-  el: "希腊文",
-  hu: "匈牙利文",
-  sw: "斯瓦希里文",
-  kk: "哈萨克文",
-  uz: "乌兹别克文",
-  "chinese-粤语": "粤语",
-};
-
-const ARTIFACT_LANGUAGE_NAMES_ZH_TW: Record<string, string> = {
-  ...ARTIFACT_LANGUAGE_NAMES_ZH,
-  "zh-CN": "中文",
-  "zh-tw": "繁體中文",
-  ko: "韓文",
-  it: "義大利文",
-  uk: "烏克蘭文",
-  pl: "波蘭文",
-  nl: "荷蘭文",
-  sv: "瑞典文",
-  da: "丹麥文",
-  fi: "芬蘭文",
-  no: "挪威文",
-  cs: "捷克文",
-  he: "希伯來文",
-  ms: "馬來文",
-  el: "希臘文",
-  hu: "匈牙利文",
-  sw: "斯瓦希里文",
-  kk: "哈薩克文",
-  uz: "烏茲別克文",
-};
-
-export const artifactLanguageName = (code: string, locale: string): string => {
-  const lower = (locale || "").toLowerCase();
-  const matched = resolveTargetLanguage(code);
-  if (matched && lower.startsWith("zh")) {
-    const table = lower.startsWith("zh-tw") || lower.startsWith("zh-hant")
-      ? ARTIFACT_LANGUAGE_NAMES_ZH_TW
-      : ARTIFACT_LANGUAGE_NAMES_ZH;
-    return table[matched.code] ?? targetLanguageLabel(matched, locale);
-  }
-  return targetLanguageName(code, locale);
-};
 
 /**
  * code → 显示名（目标语言口径）。
@@ -327,18 +193,5 @@ export const targetLanguageName = (code: string, locale: string): string => {
   return raw;
 };
 
-/**
- * 项目卡/结果名称里的语种名：中文界面显示「中文 / 繁体中文」，
- * 与语言选择器里的「简体中文 / 普通话（台湾）」区分；其他界面语言沿用本地化名。
- */
-export const displayLanguageName = (code: string, locale: string): string => {
-  const lower = (locale || "").toLowerCase();
-  const matched = resolveTargetLanguage(code);
-  if (matched && lower.startsWith("zh")) {
-    if (matched.code === "zh-CN") return "中文";
-    if (matched.code === "zh-tw") {
-      return lower.startsWith("zh-tw") || lower.startsWith("zh-hant") ? "繁體中文" : "繁体中文";
-    }
-  }
-  return targetLanguageName(code, locale);
-};
+export const languageName = (code: string, list: Language[]): string =>
+  list.find((l) => l.code === code)?.name ?? code;

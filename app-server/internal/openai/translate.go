@@ -72,78 +72,22 @@ func (c *Client) TranslateSRT(ctx context.Context, adapter modeladapter.Adapter,
 	if err != nil {
 		return "", err
 	}
-	promptName := translatePromptName(language)
-	// 整段字幕一次性翻译会超出模型的 max_tokens/上下文，返回 finish_reason=length
-	// 被截断（JSON 不完整导致解析失败），且单请求耗时极长。按字数/条数分批翻译。
-	translated := make([]translateSegment, 0, len(source))
-	for _, batch := range chunkSegments(source) {
-		parsed, err := c.translateBatch(ctx, adapter, promptName, batch)
-		if err != nil {
-			return "", err
-		}
-		translated = append(translated, parsed...)
-	}
-	return renderTranslatedSRT(translated), nil
-}
-
-// translateBatch 翻译一批；若这批仍被截断（解析失败/条数不符），二分重试直到单条，
-// 让超长视频或啰嗦语种不会因某批超限而整体失败。网络/服务错误不在此重试。
-func (c *Client) translateBatch(ctx context.Context, adapter modeladapter.Adapter, promptName string, batch []translateSegment) ([]translateSegment, error) {
-	texts, err := buildTextsJSON(batch)
+	texts, err := buildTextsJSON(source)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	result, err := c.Invoke(ctx, adapter, Input{Values: map[string]string{
-		"language": promptName,
+		"language": translatePromptName(language),
 		"texts":    texts,
 	}})
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	parsed, err := parseTranslation(result.Text, batch)
-	if err == nil {
-		return parsed, nil
-	}
-	if len(batch) <= 1 {
-		return nil, err
-	}
-	mid := len(batch) / 2
-	left, err := c.translateBatch(ctx, adapter, promptName, batch[:mid])
+	translated, err := parseTranslation(result.Text, source)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	right, err := c.translateBatch(ctx, adapter, promptName, batch[mid:])
-	if err != nil {
-		return nil, err
-	}
-	return append(left, right...), nil
-}
-
-// 单批翻译的预算：控制源文本字数与条数，保证模型输出在 max_tokens 内不被截断，
-// 同时缩短单请求耗时。中文一句约十几字，1000 字约几十句。
-const (
-	translateChunkMaxChars = 1000
-	translateChunkMaxLines = 30
-)
-
-// chunkSegments 把字幕按字数与条数预算切成若干批。
-func chunkSegments(segments []translateSegment) [][]translateSegment {
-	batches := make([][]translateSegment, 0, len(segments)/translateChunkMaxLines+1)
-	var cur []translateSegment
-	curChars := 0
-	for _, s := range segments {
-		if len(cur) > 0 && (curChars+len(s.text) > translateChunkMaxChars || len(cur) >= translateChunkMaxLines) {
-			batches = append(batches, cur)
-			cur = nil
-			curChars = 0
-		}
-		cur = append(cur, s)
-		curChars += len(s.text)
-	}
-	if len(cur) > 0 {
-		batches = append(batches, cur)
-	}
-	return batches
+	return renderTranslatedSRT(translated), nil
 }
 
 func parseSourceSRT(data []byte) ([]translateSegment, error) {

@@ -23,7 +23,7 @@ func TestCloneTimelinePreparationFailureStaysReadable(t *testing.T) {
 			if prepared.Code != tc.wantCode {
 				t.Fatalf("prepareFailure code = %s, want %s", prepared.Code, tc.wantCode)
 			}
-			info := errorInfoFor(domain.Task{}, execadapter.Result{Error: prepared})
+			info := errorInfoFor(execadapter.Result{Error: prepared})
 			if info.Code != domain.ErrorCodeInvalidRequest || info.MessageKey != tc.wantKey {
 				t.Fatalf("errorInfoFor = %+v", info)
 			}

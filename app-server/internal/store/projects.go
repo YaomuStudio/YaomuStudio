@@ -128,19 +128,7 @@ func (q *querier) ListProjectSummaries(ctx context.Context, workspaceID domain.I
 			)),
 			(SELECT COALESCE(json_group_array(name), '[]') FROM (
 				SELECT name FROM assets a WHERE a.project_id = p.id ORDER BY a.imported_at DESC LIMIT 50
-			)),
-			(SELECT json_object(
-				'task_id', t.id,
-				'node_key', t.node_key,
-				'language', t.language,
-				'code', json_extract(t.error_json, '$.code'),
-				'message_key', json_extract(t.error_json, '$.message_key')
-			) FROM tasks t
-			WHERE t.run_id = (SELECT r.id FROM workflow_runs r WHERE r.project_id = p.id
-				ORDER BY r.created_at DESC, r.id DESC LIMIT 1)
-				AND t.status = 'FAILED'
-				AND t.error_json IS NOT NULL
-			ORDER BY t.updated_at DESC, t.id DESC LIMIT 1)
+			))
 		FROM projects p
 		WHERE p.workspace_id = ?
 		ORDER BY p.updated_at DESC, p.id`, workspaceID)
@@ -161,11 +149,10 @@ func (q *querier) ListProjectSummaries(ctx context.Context, workspaceID domain.I
 			modeType  sql.NullString
 			languages string
 			materials string
-			failure   sql.NullString
 		)
 		if err := rows.Scan(&s.Seq, &s.ID, &s.Name, &s.EditVersion, &episode, &created, &updated, &lastOpen,
 			&s.AssetCount, &s.RunCount, &latest, &modeType, &s.TotalDurationMs, &s.WaitingResource,
-			&languages, &materials, &failure); err != nil {
+			&languages, &materials); err != nil {
 			return nil, fmt.Errorf("scan project summary: %w", err)
 		}
 		if episode.Valid {
@@ -177,15 +164,6 @@ func (q *querier) ListProjectSummaries(ctx context.Context, workspaceID domain.I
 		}
 		if err := unmarshalStringArray(materials, &s.MaterialNames); err != nil {
 			return nil, fmt.Errorf("project %s materials: %w", s.ID, err)
-		}
-		if failure.Valid && failure.String != "" {
-			var item domain.ProjectFailure
-			if err := json.Unmarshal([]byte(failure.String), &item); err != nil {
-				return nil, fmt.Errorf("project %s latest failure: %w", s.ID, err)
-			}
-			if item.MessageKey != "" || item.Code != "" {
-				s.LatestRunFailure = &item
-			}
 		}
 		if s.CreatedAt, err = parseTime(created); err != nil {
 			return nil, err

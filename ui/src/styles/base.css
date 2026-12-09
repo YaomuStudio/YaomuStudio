@@ -78,8 +78,7 @@ input,
 textarea,
 select {
   font-family: inherit;
-  /* 文本控件统一走控件字号 token；组件可用更高优先级覆盖特殊只读/紧凑场景。 */
-  font-size: var(--control-font-size);
+  font-size: inherit;
   color: inherit;
 }
 

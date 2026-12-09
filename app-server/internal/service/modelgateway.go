@@ -140,26 +140,8 @@ func (s *Service) PreloadModelSlot(ctx context.Context, slot string) (ModelSlotV
 	if s.modelGateway == nil {
 		return ModelSlotView{}, ErrModelGatewayUnavailable
 	}
-	modelID, ref := s.effectiveModel(def)
-	// 优先按槽位配置的原始 ref 预载：flashserver 多数情况能直接解析 weights_repo
-	// （如 Tencent-Hunyuan/Hy-MT2-7B、cpadyun/melband-roformer），这样也保留用户
-	// 在模型页手动填写的 ref。只有原始 ref 预载失败时，才用 matchModel 通过
-	// weights_repo 兜底匹配到网关 catalog 里被改写的真实 ref（如 xym/hymt2_7b_fp8、
-	// aodianyun/MiniMax-Remover:1.0.5）再试一次，避免把能用的原始名改写坏。
+	_, ref := s.effectiveModel(def)
 	res, err := s.modelGateway.Preload(ctx, ref)
-	if err != nil {
-		matchDef := ModelSlot{Slot: def.Slot, ModelID: modelID, ModelRef: ref,
-			Aliases: def.Aliases, Capabilities: def.Capabilities}
-		if list, lerr := s.modelGateway.List(ctx); lerr == nil {
-			if m, ok := matchModel(matchDef, list.Models); ok {
-				if id := strings.TrimSpace(m.Identity()); id != "" && id != ref {
-					if retry, rerr := s.modelGateway.Preload(ctx, id); rerr == nil {
-						res, err = retry, nil
-					}
-				}
-			}
-		}
-	}
 	if err != nil {
 		return ModelSlotView{}, err
 	}

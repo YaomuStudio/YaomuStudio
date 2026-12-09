@@ -3,9 +3,9 @@ import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { api } from "@/api";
 import { formatBytes, formatTimestamp, getLocale, t } from "@/i18n";
 import { errorText, preflightIssueKey } from "@/i18n/errorDisplay";
-import { TARGET_LANGUAGES, displayLanguageName } from "@/domain/languages";
+import { TARGET_LANGUAGES, targetLanguageLabel } from "@/domain/languages";
 import { revealFirstFieldError } from "@/domain/formFeedback";
-import { detectFileLanguage, targetLanguageCandidates } from "@/domain/subtitleLanguage";
+import { detectFileLanguage } from "@/domain/subtitleLanguage";
 import type {
   Capability,
   CapabilitySlotKey,
@@ -250,7 +250,8 @@ const resultTracks = computed<TrackResult[]>(() => {
 });
 
 function languageLabel(code: string): string {
-  return displayLanguageName(code, getLocale());
+  const language = TARGET_LANGUAGES.find((item) => item.code === code);
+  return language ? targetLanguageLabel(language, getLocale()) : code;
 }
 
 function resolveFilePath(file: File): string {
@@ -265,10 +266,7 @@ async function onSourceSubtitle(file: File | undefined): Promise<void> {
   if (!file) return;
   sourceFile.value = file;
   sourceSubtitle.value = { name: file.name, sizeBytes: file.size };
-  sourceLanguage.value =
-    (await detectFileLanguage(file, {
-      candidates: targetLanguageCandidates(targetLanguages.value),
-    })) ?? "und";
+  sourceLanguage.value = (await detectFileLanguage(file)) ?? "und";
   mediaPathError.value = "";
 }
 

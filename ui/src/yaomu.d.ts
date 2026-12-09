@@ -192,7 +192,6 @@ interface YaomuBridgeApi {
 
   // 字幕 / 候选 / 审核
   saveSubtitle(trackId: string, input: unknown): Promise<YaomuBridgeResult<unknown>>;
-  executeEraseBlocks(projectId: string, input: unknown): Promise<YaomuBridgeResult<unknown>>;
   importSubtitleTrack(input: unknown): Promise<YaomuBridgeResult<unknown>>;
   listCustomPipelineTemplates(): Promise<YaomuBridgeResult<unknown>>;
   saveCustomPipelineTemplates(input: unknown): Promise<YaomuBridgeResult<unknown>>;
@@ -256,10 +255,6 @@ interface YaomuBridgeApi {
     title?: string;
     filters?: { name: string; extensions: string[] }[];
   }): Promise<{ path: string } | null>;
-  /** 桌面诊断日志（「桌面 + Core」尾部文本）；用于设置页内嵌日志查看。 */
-  getDiagnosticsLog(): Promise<string>;
-  /** 打开主进程的实时日志窗口（等价于 Ctrl+Shift+L）。 */
-  openLogWindow(): Promise<void>;
   /** 清理应用自有 WSL 运行环境；仅在 Windows 提供。 */
   removeWslRuntime?(): Promise<{
     ok: boolean;

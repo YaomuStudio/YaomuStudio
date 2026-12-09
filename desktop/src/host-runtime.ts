@@ -51,17 +51,6 @@ function isExecutableInside(file: string, rootDir: string): boolean {
   }
 }
 
-function isFileInside(file: string, rootDir: string): boolean {
-  try {
-    const realRoot = fs.realpathSync(rootDir);
-    const realFile = fs.realpathSync(file);
-    if (realFile !== realRoot && !realFile.startsWith(realRoot + path.sep)) return false;
-    return fs.statSync(realFile).isFile();
-  } catch {
-    return false;
-  }
-}
-
 function existingEnv(env: NodeJS.ProcessEnv, key: string): string | undefined {
   const value = env[key]?.trim();
   return value ? value : undefined;
@@ -117,24 +106,9 @@ export function resolveHostRuntimeEnv(input: HostRuntimeInput): HostRuntimeResul
   if (!existingEnv(env, "YAOMU_RUNNER_BIN")) injected.YAOMU_RUNNER_BIN = launcher;
   if (!existingEnv(env, "FFMPEG_BIN")) injected.FFMPEG_BIN = ffmpeg;
   if (!existingEnv(env, "FFPROBE_BIN")) injected.FFPROBE_BIN = ffprobe;
-  // POSIX 宿主 Runner 的整轨克隆仍调用随包 voice-clone.py；不注入时 Runner 会
-  // 回退到 Windows 开发路径 /mnt/d/... 并立即失败。Windows 走 WSL argv 注入。
-  const voiceClone = path.join(input.coreDir, "voice-clone.py");
-  if (!existingEnv(env, "YAOMU_VOICE_CLONE_SCRIPT") && isFileInside(voiceClone, input.coreDir)) {
-    injected.YAOMU_VOICE_CLONE_SCRIPT = voiceClone;
-  }
 
-  // Linux 模型执行 best-effort：显式路径优先，其次随包 mlstools，最后 PATH；
-  // 不下载、不猜参数。随包 mlstools 位于 resources/core/mlstools/mlstools，
-  // 由 build-core.sh 在显式传入 MLSTOOLS_LINUX 时暂存。
-  // mlstools 内部按名字 spawn ffmpeg/ffprobe（也支持 FFMPEG_PATH/FFPROBE_PATH），
-  // 因此把随包 core 目录前置到 PATH，并补齐两个路径变量，避免依赖系统安装。
+  // Linux 模型执行 best-effort：显式路径优先，其次 PATH；不下载、不猜参数。
   if (input.platform === "linux") {
-    if (!existingEnv(env, "FFMPEG_PATH")) injected.FFMPEG_PATH = ffmpeg;
-    if (!existingEnv(env, "FFPROBE_PATH")) injected.FFPROBE_PATH = ffprobe;
-    const currentPath = existingEnv(env, "PATH");
-    injected.PATH = currentPath ? `${input.coreDir}${path.delimiter}${currentPath}` : input.coreDir;
-
     const flashcli = resolveTool(env, "FLASHCLI_BIN", "flashcli");
     if (flashcli) {
       if (!existingEnv(env, "FLASHCLI_BIN")) injected.FLASHCLI_BIN = flashcli;
@@ -142,12 +116,7 @@ export function resolveHostRuntimeEnv(input: HostRuntimeInput): HostRuntimeResul
         injected.YAOMU_CAPABILITY_EXECUTOR = "flashcli";
       }
     }
-    const bundledMlstools = path.join(input.coreDir, "mlstools", "mlstools");
-    const mlstools = existingEnv(env, "MLSTOOLS_BIN")
-      ? resolveTool(env, "MLSTOOLS_BIN", "mlstools")
-      : isExecutableInside(bundledMlstools, input.coreDir)
-        ? bundledMlstools
-        : findOnPath(env, "mlstools");
+    const mlstools = resolveTool(env, "MLSTOOLS_BIN", "mlstools");
     if (mlstools && !existingEnv(env, "MLSTOOLS_BIN")) injected.MLSTOOLS_BIN = mlstools;
   }
 

@@ -61,7 +61,6 @@ const unavailableMethods = {
 
   // 字幕 / 候选 / 审核
   saveSubtitle: rejectNotReady,
-  executeEraseBlocks: rejectNotReady,
   generateCandidates: rejectNotReady,
   listCandidates: rejectNotReady,
   selectCandidate: rejectNotReady,

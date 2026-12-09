@@ -30,7 +30,7 @@ var errMixPlanUnavailable = errors.New("mix plan preparation unavailable")
 // mixMaxAudioInputs 镜像 Runner video_merge 的 audio_inputs 上限
 // （runner/src/yaomustudio_runner/ffmpeg.py）。超出时在 Core 内直接给出可读
 // 失败，而不是把越界计划下发后收到不透明的 MEDIA_TOOL_INVALID_PARAMS。
-const mixMaxAudioInputs = 512
+const mixMaxAudioInputs = 32
 
 // freezeMixPlan projects this Run's exact revision and selected candidates onto
 // the same controlled FFmpeg operation used by media exports. The returned
@@ -51,16 +51,11 @@ func (s *Service) freezeMixPlan(
 	}
 
 	// 字幕样式：有原字幕按 OCR 字高、无原字幕按配置字号（全链路与专属链路同一规则）。
-	fontHeightPx, styleW, styleH := s.ocrSubtitleFontSummary(ctx, tx, snap)
-	if source.Meta != nil {
-		if styleW <= 0 {
-			styleW = source.Meta.Width
-		}
-		if styleH <= 0 {
-			styleH = source.Meta.Height
-		}
+	fontHeightPx, _, styleH := s.ocrSubtitleFontSummary(ctx, tx, snap)
+	if styleH <= 0 && source.Meta != nil {
+		styleH = source.Meta.Height
 	}
-	subtitleStyle := runnerSubtitleStyle(effectiveStyle(&revision, snap.run), fontHeightPx, styleW, styleH)
+	subtitleStyle := runnerSubtitleStyle(effectiveStyle(&revision, snap.run), fontHeightPx, styleH)
 
 	inputIDs := make([]domain.ID, 0, len(revision.Segments)+3)
 	inputSeen := map[domain.ID]struct{}{}

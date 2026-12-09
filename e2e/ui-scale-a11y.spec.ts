@@ -234,7 +234,9 @@ test("selects rows with arrow keys and completes edit, candidate and save flow",
 
   // 页面可保存时 Ctrl/Cmd+S 走既有保存入口；可见保存按钮仍保留。
   await page.keyboard.press("ControlOrMeta+s");
-  await expect(page.locator(".mcs-status.mcs-top__save")).toContainText(/Saved/);
+  await expect(
+    page.getByRole("status").filter({ hasText: "Correction saved." }),
+  ).toBeVisible();
   await expect(saveActions(page)).toHaveCount(1);
 
   const probe = await readSaveProbe(page);
@@ -391,7 +393,9 @@ test("save shortcut only submits when the page can save", async ({ page }) => {
   await firstRow.getByTestId("segment-translation").fill("Shortcut save");
   await expect(save).toBeEnabled();
   await page.keyboard.press("ControlOrMeta+s");
-  await expect(page.locator(".mcs-status.mcs-top__save")).toContainText(/Saved/);
+  await expect(
+    page.getByRole("status").filter({ hasText: "Correction saved." }),
+  ).toBeVisible();
   expect((await readSaveProbe(page)).calls).toBe(1);
 });
 
@@ -408,7 +412,9 @@ test("does not submit twice while a save is in flight", async ({ page }) => {
   await expect(page.getByText("Saving…", { exact: true })).toBeVisible();
   await page.keyboard.press("ControlOrMeta+s");
   await releaseSaveSubtitle(page);
-  await expect(page.locator(".mcs-status.mcs-top__save")).toContainText(/Saved/);
+  await expect(
+    page.getByRole("status").filter({ hasText: "Correction saved." }),
+  ).toBeVisible();
   expect((await readSaveProbe(page)).calls).toBe(1);
 });
 
@@ -448,7 +454,9 @@ test("shortcut ignores dialog focus and IME composition", async ({ page }) => {
 
   // 正常页面焦点时快捷键仍有效。
   await page.keyboard.press("ControlOrMeta+s");
-  await expect(page.locator(".mcs-status.mcs-top__save")).toContainText(/Saved/);
+  await expect(
+    page.getByRole("status").filter({ hasText: "Correction saved." }),
+  ).toBeVisible();
   expect((await readSaveProbe(page)).calls).toBe(1);
 });
 

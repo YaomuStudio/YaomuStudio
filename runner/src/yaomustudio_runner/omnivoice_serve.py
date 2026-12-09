@@ -419,14 +419,9 @@ class OmniVoiceCloneSession:
             self._health_waiter(base_url, cancel_event=self._cancel)
             self._emit("FlashCLI serve 健康检查通过")
             instruct = instruct_for_language(language)
-            # Python 3.9 不支持 zip(..., strict=True)（项目宣称最低 3.9），显式校验长度。
-            if len(targets) != len(originals):
-                raise CapabilityFailed(
-                    f"逐句克隆的目标句数与参考句数不一致（{len(targets)} != {len(originals)}）"
-                )
             clips: list[tuple[int, bytes]] = []
             for index, (target, original) in enumerate(
-                zip(targets, originals), start=1
+                zip(targets, originals, strict=True), start=1
             ):
                 if self._cancel.is_set():
                     raise CapabilityCanceled("克隆执行已取消")

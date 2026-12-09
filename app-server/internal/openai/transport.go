@@ -120,23 +120,7 @@ func (c *Client) emitRequest(reqID string, adapter modeladapter.Adapter, method,
 		"url":          fullURL,
 		"content_type": contentType,
 	}
-	if strings.Contains(contentType, "multipart") {
-		fields["body_bytes"] = len(payload)
-		// multipart 正文是二进制，额外把可读表单字段（model/language/参数）单独记出来，
-		// 否则 ASR 等上传类调用在日志里只剩字节数，看不到“传参”。
-		form := map[string]any{"model": adapter.ModelID}
-		if adapter.Request.Audio != nil && adapter.Request.Audio.Language != "" {
-			form["language"] = expand(adapter.Request.Audio.Language, in.Values)
-		}
-		for k, v := range adapter.Request.Parameters {
-			if s, ok := v.(string); ok {
-				form[k] = expand(s, in.Values)
-			} else {
-				form[k] = v
-			}
-		}
-		fields["form"] = form
-	} else if isBinaryContentType(contentType) {
+	if strings.Contains(contentType, "multipart") || isBinaryContentType(contentType) {
 		fields["body_bytes"] = len(payload)
 	} else if len(payload) > 0 {
 		fields["body"] = truncateLog(string(payload))
@@ -182,10 +166,6 @@ func (c *Client) emitResponse(reqID string, adapter modeladapter.Adapter, status
 	textLike := strings.Contains(contentType, "json") || strings.Contains(contentType, "text") ||
 		len(bytes.TrimSpace(body)) > 0 && (bytes.TrimSpace(body)[0] == '{' || bytes.TrimSpace(body)[0] == '[')
 	if textLike {
-		fields["body"] = truncateLog(string(body))
-	}
-	// 错误返回即便不是 json/text（如代理返回的 HTML 502），也记下可读正文，方便定位。
-	if isErr && fields["body"] == nil && len(body) > 0 && !bytes.Contains(body, []byte{0}) {
 		fields["body"] = truncateLog(string(body))
 	}
 	if isErr {
@@ -240,7 +220,7 @@ type CallError struct {
 	Retryable  bool
 	RetryAfter time.Duration
 	ActionIDs  []domain.ID
-	// transient 表示 flashserver 侧临时不可用（模型启动/服务错误），可退避重试。
+	// transient 表示 flashserver 正在自动拉取/启动模型，可凭 Retry-After 重试。
 	transient bool
 }
 
@@ -253,10 +233,6 @@ func (e *CallError) Error() string {
 
 // defaultRetryAfter 是缺失 Retry-After 时的兜底等待（flashserver 契约整数秒，不会为 0）。
 const defaultRetryAfter = 5 * time.Second
-
-// maxTransientAttempts 限制模型启动/服务错误的重试次数，避免永久故障把
-// 适配器超时全部耗在重试上；首次请求也算一次。
-const maxTransientAttempts = 4
 
 // Invoke 按 adapter.Endpoint 分发并执行一次模型调用；对 503 model_preparing /
 // model_starting（自动拉取/启动）按 Retry-After 重试，直到 adapter 超时或 ctx 取消。
@@ -276,9 +252,7 @@ func (c *Client) Invoke(ctx context.Context, adapter modeladapter.Adapter, in In
 	if adapter.Limits.TimeoutMs > 0 {
 		deadline = time.Now().Add(time.Duration(adapter.Limits.TimeoutMs) * time.Millisecond)
 	}
-	attempts := 0
 	for {
-		attempts++
 		reqID := strconv.FormatInt(time.Now().UnixNano(), 10)
 		req, err := c.buildRequest(ctx, reqID, adapter, spec, path, in)
 		if err != nil {
@@ -317,7 +291,7 @@ func (c *Client) Invoke(ctx context.Context, adapter modeladapter.Adapter, in In
 		callErr := mapError(adapter, resp)
 		resp.Body.Close()
 
-		if !callErr.transient || callErr.RetryAfter <= 0 || attempts >= maxTransientAttempts {
+		if !callErr.transient || callErr.RetryAfter <= 0 {
 			return CallResult{}, callErr
 		}
 		if !deadline.IsZero() && time.Now().Add(callErr.RetryAfter).After(deadline) {
@@ -697,32 +671,13 @@ func mapError(adapter modeladapter.Adapter, resp *http.Response) *CallError {
 	}
 	info := errorInfo(domain.ErrorCode(target), resp.StatusCode)
 	info.RetryAfter = retryAfter(resp.Header)
-	transient := transientGatewayCode(code)
-	if transient && info.RetryAfter <= 0 {
-		info.RetryAfter = defaultRetryAfter
-	}
 	return &CallError{
 		Code:       info.Code,
 		MessageKey: info.MessageKey,
 		Message:    message,
 		Retryable:  info.Retryable || info.RetryAfter > 0,
 		RetryAfter: info.RetryAfter,
-		transient:  transient,
-	}
-}
-
-// transientGatewayCode 覆盖模型启动/服务临时错误：
-//   - model_preparing/model_starting 是正常冷启动；
-//   - model_start_failed/server_error/inference_failed/separation_failed 可能由
-//     上一次模型进程崩溃或资源释放延迟导致，退避后重试通常可恢复。
-func transientGatewayCode(code string) bool {
-	switch code {
-	case "model_preparing", "model_starting", "model_start_failed",
-		"server_error", "internal_error", "inference_failed",
-		"separation_failed", "not_ready", "server_busy":
-		return true
-	default:
-		return false
+		transient:  code == "model_preparing" || code == "model_starting",
 	}
 }
 
