@@ -3,12 +3,14 @@
 //
 // 媒体一律经桌面桥 assetUrl 生成的 PlayerSource 播放（由页面持有单一播放状态），
 // 组件不自拼资产 URL、不伪造播放；没有可用资产或没有桌面桥时显示明确空态。
-// 擦除绘制与帧级时间轴不在本轮范围。
-import { computed } from "vue";
+// 擦除页签在视频画面内提供框选层；框选结果交给页面随 revision 保存。
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { formatTimestamp, t, tCount } from "@/i18n";
+import type { EraseBlock } from "@/domain/types";
 import type { PlayerSource } from "@/components/media/types";
 import AssetPlayer from "@/components/media/AssetPlayer.vue";
 import YmIcon from "@/components/ui/YmIcon.vue";
+import YmIconButton from "@/components/ui/YmIconButton.vue";
 
 interface StageSegment {
   id: string;
@@ -34,10 +36,24 @@ const props = defineProps<{
   durationMs: number;
   subtitleText: string;
   subtitleStyle: Record<string, string>;
+  /** 当前画面是否为纯净版；只有纯净版才叠加实时译文字幕。 */
+  subtitleOverlay?: boolean;
   auditionLabel: string;
   languageLabel: string;
   durationLabel: string;
   segmentCount: number;
+  /** 源视频总帧数；用于预览信息展示。 */
+  totalFrames?: number;
+  /** 当前帧（与选框内帧控件同一口径）。 */
+  currentFrame?: number;
+  /** 擦除页签：显示框选层与已有擦除块。 */
+  eraseActive?: boolean;
+  /** 是否显示句段定位条；仅内容校正页显示。 */
+  showLocator?: boolean;
+  /** 有可绘制视频时才允许框选。 */
+  eraseEditable?: boolean;
+  eraseBlocks?: EraseBlock[];
+  selectedEraseId?: string | null;
 }>();
 
 const emit = defineEmits<{
@@ -45,6 +61,19 @@ const emit = defineEmits<{
   (e: "update:mode", value: "source" | "final"): void;
   (e: "update:currentMs", value: number): void;
   (e: "seekSegment", id: string): void;
+  (e: "seekFrame", frame: number): void;
+  (e: "seekMs", ms: number): void;
+  (e: "addEraseBlock", block: {
+    startMs: number;
+    endMs: number;
+    bbox: [number, number, number, number];
+    segmentId?: string;
+    source: "clean" | "source";
+  }): void;
+  (e: "selectEraseBlock", id: string): void;
+  (e: "updateEraseBlock", id: string, patch: {
+    bbox?: [number, number, number, number];
+  }): void;
   (e: "error", messageKey: string): void;
 }>();
 
@@ -55,15 +84,69 @@ const activeSegment = computed(() =>
     (segment) => props.currentMs >= segment.startMs && props.currentMs <= segment.endMs,
   ),
 );
+/**
+ * 译文预览只在纯净版（final）视频上叠加译文字幕；擦除校正页签不叠字幕，
+ * 避免遮住待擦除的原字幕残影。
+ */
 const showSubtitle = computed(
   () =>
     props.mode === "final" &&
+    !props.eraseActive &&
+    props.subtitleOverlay === true &&
+    videoMetaReady.value &&
     hasVideo.value &&
     !hasAudio.value &&
     Boolean(activeSegment.value) &&
-    props.subtitleText.trim() !== "",
+    props.subtitleText.trim() !== "" &&
+    eraseFrame.value.width > 0 &&
+    eraseFrame.value.height > 0,
 );
 
+/** 样式字号/行距/描边以 1080p 为基准，与 Core/08 烧录同口径。 */
+const SUBTITLE_BASE_HEIGHT = 1080;
+
+function scalePx(value: string | undefined, scale: number): string | undefined {
+  if (!value) return value;
+  const px = /^(-?\d+(?:\.\d+)?)px$/.exec(value.trim());
+  if (!px) return value;
+  const next = Number(px[1]) * scale;
+  return `${Math.round(next * 100) / 100}px`;
+}
+
+function scaleShadow(value: string | undefined, scale: number): string | undefined {
+  if (!value) return value;
+  return value.replace(/(-?\d+(?:\.\d+)?)px/g, (_, raw: string) => {
+    const next = Number(raw) * scale;
+    return `${Math.round(next * 100) / 100}px`;
+  });
+}
+
+/** 字幕层严格贴合 object-fit: contain 后的真实画面矩形，适配任意分辨率/比例。 */
+const subtitleLayerStyle = computed<Record<string, string>>(() => ({
+  left: `${eraseFrame.value.left}px`,
+  top: `${eraseFrame.value.top}px`,
+  width: `${eraseFrame.value.width}px`,
+  height: `${eraseFrame.value.height}px`,
+}));
+
+function previewFontSize(value: string, scale: number, shortSide: number): string {
+  const number = Number.parseFloat(value);
+  if (!Number.isFinite(number) || number <= 0) return value;
+  // 0~1 相对短边；>1 为 1080p 基准像素，按实际渲染高度等比例缩放。
+  if (number <= 1) return `${Math.round(number * shortSide * 100) / 100}px`;
+  return `${Math.round(number * scale * 100) / 100}px`;
+}
+
+const previewSubtitleStyle = computed<Record<string, string>>(() => {
+  const scale =
+    eraseFrame.value.height > 0 ? eraseFrame.value.height / SUBTITLE_BASE_HEIGHT : 1;
+  const shortSide = Math.min(eraseFrame.value.width, eraseFrame.value.height);
+  const style: Record<string, string> = { ...props.subtitleStyle };
+  if (style.fontSize) style.fontSize = previewFontSize(style.fontSize, scale, shortSide);
+  if (style.lineHeight) style.lineHeight = scalePx(style.lineHeight, scale) ?? style.lineHeight;
+  if (style.textShadow) style.textShadow = scaleShadow(style.textShadow, scale) ?? style.textShadow;
+  return style;
+});
 function offsetPercent(ms: number): number {
   if (props.durationMs <= 0) return 0;
   return Math.max(0, Math.min(100, (ms / props.durationMs) * 100));
@@ -99,6 +182,316 @@ function onError(messageKey: string): void {
   emit("update:playing", false);
   emit("error", messageKey);
 }
+
+// ---- 擦除框选 --------------------------------------------------------------
+// bbox 契约使用源视频像素坐标；这里按 object-fit: contain 的实际画面矩形
+// 把指针位置换算成原始像素，避免把黑边算进擦除区域。
+const viewportEl = ref<HTMLElement | null>(null);
+const videoMetaReady = ref(false);
+const eraseFrame = ref({
+  left: 0,
+  top: 0,
+  width: 0,
+  height: 0,
+  naturalWidth: 1,
+  naturalHeight: 1,
+});
+const dragStart = ref<{ x: number; y: number } | null>(null);
+const dragCurrent = ref<{ x: number; y: number } | null>(null);
+type EraseHandle = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
+const ERASE_HANDLES: EraseHandle[] = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
+type BBox = [number, number, number, number];
+const eraseInteraction = ref<
+  | { kind: "move"; blockId: string; start: { x: number; y: number }; bbox: BBox }
+  | { kind: "resize"; blockId: string; handle: EraseHandle; bbox: BBox }
+  | null
+>(null);
+const previewBbox = ref<BBox | null>(null);
+const MIN_BOX_PX = 4;
+let resizeObserver: ResizeObserver | null = null;
+let boundVideo: HTMLVideoElement | null = null;
+
+const eraseFrameStyle = computed(() => ({
+  left: `${eraseFrame.value.left}px`,
+  top: `${eraseFrame.value.top}px`,
+  width: `${eraseFrame.value.width}px`,
+  height: `${eraseFrame.value.height}px`,
+}));
+
+function updateEraseFrame(): void {
+  const viewport = viewportEl.value;
+  if (!viewport) return;
+  const rect = viewport.getBoundingClientRect();
+  const video = viewport.querySelector<HTMLVideoElement>("video");
+  const naturalWidth = video?.videoWidth ?? 0;
+  const naturalHeight = video?.videoHeight ?? 0;
+  if (!naturalWidth || !naturalHeight || rect.width <= 0 || rect.height <= 0) {
+    videoMetaReady.value = false;
+    eraseFrame.value = {
+      left: 0,
+      top: 0,
+      width: rect.width,
+      height: rect.height,
+      naturalWidth: Math.max(1, Math.round(rect.width)),
+      naturalHeight: Math.max(1, Math.round(rect.height)),
+    };
+    return;
+  }
+  videoMetaReady.value = true;
+  const scale = Math.min(rect.width / naturalWidth, rect.height / naturalHeight);
+  const width = naturalWidth * scale;
+  const height = naturalHeight * scale;
+  eraseFrame.value = {
+    left: (rect.width - width) / 2,
+    top: (rect.height - height) / 2,
+    width,
+    height,
+    naturalWidth,
+    naturalHeight,
+  };
+}
+
+function bindVideo(): void {
+  const video = viewportEl.value?.querySelector<HTMLVideoElement>("video") ?? null;
+  if (video === boundVideo) {
+    updateEraseFrame();
+    return;
+  }
+  boundVideo?.removeEventListener("loadedmetadata", updateEraseFrame);
+  boundVideo?.removeEventListener("resize", updateEraseFrame);
+  boundVideo = video;
+  boundVideo?.addEventListener("loadedmetadata", updateEraseFrame);
+  boundVideo?.addEventListener("resize", updateEraseFrame);
+  updateEraseFrame();
+}
+
+function normalizedPoint(event: PointerEvent): { x: number; y: number } | null {
+  const viewport = viewportEl.value;
+  const frame = eraseFrame.value;
+  if (!viewport || frame.width <= 0 || frame.height <= 0) return null;
+  const rect = viewport.getBoundingClientRect();
+  const x = (event.clientX - rect.left - frame.left) / frame.width;
+  const y = (event.clientY - rect.top - frame.top) / frame.height;
+  return {
+    x: Math.min(1, Math.max(0, x)),
+    y: Math.min(1, Math.max(0, y)),
+  };
+}
+
+const dragRectStyle = computed(() => {
+  const start = dragStart.value;
+  const current = dragCurrent.value;
+  if (!start || !current) return null;
+  const x1 = Math.min(start.x, current.x);
+  const y1 = Math.min(start.y, current.y);
+  const x2 = Math.max(start.x, current.x);
+  const y2 = Math.max(start.y, current.y);
+  if (x2 - x1 < 0.002 || y2 - y1 < 0.002) return null;
+  return {
+    left: `${x1 * 100}%`,
+    top: `${y1 * 100}%`,
+    width: `${(x2 - x1) * 100}%`,
+    height: `${(y2 - y1) * 100}%`,
+  };
+});
+
+function eraseBlockStyle(block: EraseBlock, bbox?: BBox | null): Record<string, string> {
+  const frame = eraseFrame.value;
+  const [x1, y1, x2, y2] = bbox ?? block.bbox;
+  return {
+    left: `${(x1 / frame.naturalWidth) * 100}%`,
+    top: `${(y1 / frame.naturalHeight) * 100}%`,
+    width: `${Math.max(0.3, ((x2 - x1) / frame.naturalWidth) * 100)}%`,
+    height: `${Math.max(0.3, ((y2 - y1) / frame.naturalHeight) * 100)}%`,
+  };
+}
+
+function displayedBbox(block: EraseBlock): BBox | null {
+  const interaction = eraseInteraction.value;
+  if (interaction?.blockId === block.id && previewBbox.value) return previewBbox.value;
+  return null;
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+function moveBbox(start: { x: number; y: number }, point: { x: number; y: number }, bbox: BBox): BBox {
+  const frame = eraseFrame.value;
+  const width = bbox[2] - bbox[0];
+  const height = bbox[3] - bbox[1];
+  const dx = (point.x - start.x) * frame.naturalWidth;
+  const dy = (point.y - start.y) * frame.naturalHeight;
+  const x1 = clamp(bbox[0] + dx, 0, Math.max(0, frame.naturalWidth - width));
+  const y1 = clamp(bbox[1] + dy, 0, Math.max(0, frame.naturalHeight - height));
+  return [
+    Math.round(x1),
+    Math.round(y1),
+    Math.round(x1 + width),
+    Math.round(y1 + height),
+  ];
+}
+
+function resizeBbox(handle: EraseHandle, point: { x: number; y: number }, bbox: BBox): BBox {
+  const frame = eraseFrame.value;
+  const px = clamp(point.x * frame.naturalWidth, 0, frame.naturalWidth);
+  const py = clamp(point.y * frame.naturalHeight, 0, frame.naturalHeight);
+  let [x1, y1, x2, y2] = bbox;
+  if (handle.includes("w")) x1 = Math.min(px, x2 - MIN_BOX_PX);
+  if (handle.includes("e")) x2 = Math.max(px, x1 + MIN_BOX_PX);
+  if (handle.includes("n")) y1 = Math.min(py, y2 - MIN_BOX_PX);
+  if (handle.includes("s")) y2 = Math.max(py, y1 + MIN_BOX_PX);
+  return [
+    Math.round(clamp(x1, 0, frame.naturalWidth)),
+    Math.round(clamp(y1, 0, frame.naturalHeight)),
+    Math.round(clamp(x2, 0, frame.naturalWidth)),
+    Math.round(clamp(y2, 0, frame.naturalHeight)),
+  ];
+}
+
+function onEraseBlockPointerDown(event: PointerEvent, block: EraseBlock): void {
+  if (!props.eraseActive || !props.eraseEditable || event.button !== 0) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const point = normalizedPoint(event);
+  if (!point) return;
+  emit("selectEraseBlock", block.id ?? "");
+  eraseInteraction.value = {
+    kind: "move",
+    blockId: block.id ?? "",
+    start: point,
+    bbox: [...block.bbox] as BBox,
+  };
+  previewBbox.value = [...block.bbox] as BBox;
+  (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
+}
+
+function onEraseHandlePointerDown(
+  event: PointerEvent,
+  block: EraseBlock,
+  handle: EraseHandle,
+): void {
+  if (!props.eraseActive || !props.eraseEditable || event.button !== 0) return;
+  event.preventDefault();
+  event.stopPropagation();
+  emit("selectEraseBlock", block.id ?? "");
+  eraseInteraction.value = {
+    kind: "resize",
+    blockId: block.id ?? "",
+    handle,
+    bbox: [...block.bbox] as BBox,
+  };
+  previewBbox.value = [...block.bbox] as BBox;
+  (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
+}
+
+function isStageBlock(block: EraseBlock): boolean {
+  return (block.source ?? "clean") === (props.mode === "final" ? "clean" : "source");
+}
+
+/** 只显示当前播放时间落在选框起止区间内的选框，避免时间外的框干扰画面。 */
+const visibleEraseBlocks = computed(() =>
+  (props.eraseBlocks ?? []).filter(
+    (block) => props.currentMs >= block.startMs && props.currentMs <= block.endMs,
+  ),
+);
+
+function onErasePointerDown(event: PointerEvent): void {
+  if (!props.eraseActive || !props.eraseEditable || event.button !== 0) return;
+  const point = normalizedPoint(event);
+  if (!point) return;
+  event.preventDefault();
+  dragStart.value = point;
+  dragCurrent.value = point;
+  (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
+}
+
+function onErasePointerMove(event: PointerEvent): void {
+  const point = normalizedPoint(event);
+  if (!point) return;
+  if (dragStart.value) {
+    dragCurrent.value = point;
+    return;
+  }
+  const interaction = eraseInteraction.value;
+  if (!interaction) return;
+  previewBbox.value =
+    interaction.kind === "move"
+      ? moveBbox(interaction.start, point, interaction.bbox)
+      : resizeBbox(interaction.handle, point, interaction.bbox);
+}
+
+function eraseTimeRange(): { startMs: number; endMs: number; segmentId?: string } {
+  const active = props.segments.find(
+    (segment) => props.currentMs >= segment.startMs && props.currentMs <= segment.endMs,
+  );
+  if (active) {
+    return { startMs: active.startMs, endMs: active.endMs, segmentId: active.id };
+  }
+  const duration = props.durationMs > 0 ? props.durationMs : props.currentMs + 3000;
+  const start = Math.max(0, Math.round(Math.min(props.currentMs, Math.max(0, duration - 500))));
+  return { startMs: start, endMs: Math.max(start + 500, Math.min(duration, start + 3000)) };
+}
+
+function onErasePointerUp(event: PointerEvent): void {
+  const interaction = eraseInteraction.value;
+  if (interaction) {
+    const point = normalizedPoint(event);
+    const bbox =
+      previewBbox.value ??
+      (point
+        ? interaction.kind === "move"
+          ? moveBbox(interaction.start, point, interaction.bbox)
+          : resizeBbox(interaction.handle, point, interaction.bbox)
+        : interaction.bbox);
+    eraseInteraction.value = null;
+    previewBbox.value = null;
+    if (interaction.blockId) {
+      emit("updateEraseBlock", interaction.blockId, { bbox });
+    }
+    return;
+  }
+  const start = dragStart.value;
+  const current = dragCurrent.value;
+  dragStart.value = null;
+  dragCurrent.value = null;
+  if (!start || !current) return;
+  const point = normalizedPoint(event) ?? current;
+  const frame = eraseFrame.value;
+  const x1 = Math.round(Math.min(start.x, point.x) * frame.naturalWidth);
+  const y1 = Math.round(Math.min(start.y, point.y) * frame.naturalHeight);
+  const x2 = Math.round(Math.max(start.x, point.x) * frame.naturalWidth);
+  const y2 = Math.round(Math.max(start.y, point.y) * frame.naturalHeight);
+  if (x2 - x1 < 2 || y2 - y1 < 2) return;
+  const range = eraseTimeRange();
+  emit("addEraseBlock", {
+    startMs: range.startMs,
+    endMs: range.endMs,
+    bbox: [x1, y1, x2, y2],
+    segmentId: range.segmentId,
+    source: props.mode === "final" ? "clean" : "source",
+  });
+}
+
+onMounted(() => {
+  resizeObserver = new ResizeObserver(updateEraseFrame);
+  if (viewportEl.value) resizeObserver.observe(viewportEl.value);
+  void nextTick(bindVideo);
+});
+onBeforeUnmount(() => {
+  resizeObserver?.disconnect();
+  resizeObserver = null;
+  boundVideo?.removeEventListener("loadedmetadata", updateEraseFrame);
+  boundVideo?.removeEventListener("resize", updateEraseFrame);
+  boundVideo = null;
+});
+watch(
+  () => [props.source?.src, props.source?.kind, props.eraseActive, props.mode] as const,
+  async () => {
+    await nextTick();
+    bindVideo();
+  },
+);
 </script>
 
 <template>
@@ -131,12 +524,17 @@ function onError(messageKey: string): void {
       </span>
     </header>
 
-    <div class="stage__viewport">
+    <div
+      ref="viewportEl"
+      class="stage__viewport"
+      :class="{ 'is-erase-mode': eraseActive && hasVideo }"
+    >
       <AssetPlayer
         v-if="source"
         :source="source"
         :playing="playing"
         visible
+        :show-controls="hasAudio"
         :aria-label="t('mcs.preview')"
         @update:playing="onPlaying"
         @update:currentMs="onCurrentMs"
@@ -153,18 +551,115 @@ function onError(messageKey: string): void {
         <bdi>{{ auditionLabel || t("mcs.preview") }}</bdi>
       </p>
 
-      <p v-if="showSubtitle" class="stage__subtitle" :style="subtitleStyle" dir="auto">
-        {{ subtitleText }}
-      </p>
+      <div
+        v-if="showSubtitle"
+        class="stage__subtitle-layer"
+        :style="subtitleLayerStyle"
+        aria-hidden="true"
+      >
+        <p class="stage__subtitle" :style="previewSubtitleStyle" dir="auto">
+          {{ subtitleText }}
+        </p>
+      </div>
+
+      <div
+        v-if="eraseActive && hasVideo"
+        class="stage__erase-surface"
+        :class="{ 'is-editable': eraseEditable }"
+        @pointerdown="onErasePointerDown"
+        @pointermove="onErasePointerMove"
+        @pointerup="onErasePointerUp"
+        @pointercancel="onErasePointerUp"
+      >
+        <div class="stage__erase-frame" :style="eraseFrameStyle">
+          <div
+            v-for="(block, blockIndex) in visibleEraseBlocks"
+            :key="block.id"
+            class="stage__erase-box"
+            :class="{
+              'is-other-stage': !isStageBlock(block),
+              'is-selected': selectedEraseId === block.id,
+              'is-editable': eraseEditable,
+            }"
+            :style="eraseBlockStyle(block, displayedBbox(block))"
+            :title="`${t('mcs.erase.blockName', { index: blockIndex + 1 })} · ${block.startMs}–${block.endMs} ms`"
+            @pointerdown="onEraseBlockPointerDown($event, block)"
+            @click.stop="emit('selectEraseBlock', block.id ?? '')"
+          >
+            <template v-if="eraseEditable && selectedEraseId === block.id">
+              <span
+                v-for="handle in ERASE_HANDLES"
+                :key="handle"
+                class="stage__erase-handle"
+                :class="`is-${handle}`"
+                @pointerdown="onEraseHandlePointerDown($event, block, handle)"
+              ></span>
+            </template>
+          </div>
+          <span
+            v-if="dragRectStyle"
+            class="stage__erase-box is-drawing"
+            :style="dragRectStyle"
+            aria-hidden="true"
+          ></span>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="hasVideo && source" class="stage__player-bar">
+      <YmIconButton
+        :name="playing ? 'pause' : 'play'"
+        :label="playing ? t('mcs.pause') : t('mcs.play')"
+        :size="17"
+        class="stage__player-toggle"
+        @click="emit('update:playing', !playing)"
+      />
+      <span class="stage__player-time mono" dir="ltr">
+        {{ formatTimestamp(currentMs) }}
+      </span>
+      <input
+        class="stage__player-seek"
+        type="range"
+        min="0"
+        :max="Math.max(1, durationMs)"
+        step="20"
+        :value="Math.min(currentMs, Math.max(1, durationMs))"
+        :aria-label="t('mcs.preview')"
+        @input="emit('seekMs', Number(($event.target as HTMLInputElement).value))"
+      />
+      <span class="stage__player-time mono" dir="ltr">
+        {{ formatTimestamp(durationMs) }}
+      </span>
     </div>
 
     <footer class="stage__foot">
-      <div class="mcs-meta">
-        <span>{{ t("mcs.source") }}：<bdi>{{ languageLabel }}</bdi></span>
-        <span>{{ t("mcs.duration") }}：<bdi dir="ltr">{{ durationLabel }}</bdi></span>
-        <span><bdi>{{ tCount("mcs.segments", segmentCount) }}</bdi></span>
+      <div class="mcs-meta-row">
+        <div class="mcs-meta">
+          <span>{{ t("mcs.source") }}：<bdi>{{ languageLabel }}</bdi></span>
+          <span>{{ t("mcs.duration") }}：<bdi dir="ltr">{{ durationLabel }}</bdi></span>
+          <span><bdi>{{ tCount("mcs.segments", segmentCount) }}</bdi></span>
+        </div>
+        <div v-if="eraseActive && hasVideo" class="stage__frame-bar">
+          <span class="stage__frame-info mono" dir="ltr">
+            {{ t("mcs.erase.frameInfo", { current: currentFrame ?? 0, total: totalFrames ?? 0 }) }}
+          </span>
+          <YmIconButton
+            name="chevron-left"
+            :label="t('mcs.erase.prevFrame')"
+            :size="15"
+            :disabled="(currentFrame ?? 0) <= 0"
+            @click="emit('seekFrame', Math.max(0, (currentFrame ?? 0) - 1))"
+          />
+          <YmIconButton
+            name="chevron-right"
+            :label="t('mcs.erase.nextFrame')"
+            :size="15"
+            :disabled="(currentFrame ?? 0) >= (totalFrames ?? 0)"
+            @click="emit('seekFrame', Math.min(totalFrames ?? 0, (currentFrame ?? 0) + 1))"
+          />
+        </div>
       </div>
-      <div class="stage__locator" :aria-label="t('mcs.preview')">
+      <div v-if="showLocator !== false" class="stage__locator" :aria-label="t('mcs.preview')">
         <button
           v-for="(segment, index) in segments"
           :key="segment.id"
@@ -208,7 +703,8 @@ function onError(messageKey: string): void {
   background: var(--color-surface-2);
 }
 .stage__mode {
-  padding: 5px 12px;
+  height: var(--control-height-md);
+  padding: 0 12px;
   border-radius: var(--radius-sm);
   color: var(--color-text-muted);
   font-size: var(--font-size-sm);
@@ -239,6 +735,89 @@ function onError(messageKey: string): void {
   background: var(--color-media);
   color: var(--color-media-text);
 }
+.stage__viewport.is-erase-mode {
+  cursor: crosshair;
+}
+.stage__subtitle-layer {
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+  overflow: hidden;
+}
+.stage__subtitle {
+  position: absolute;
+  left: 50%;
+  bottom: 12%;
+  margin: 0;
+  line-height: 1.4;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.75);
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+.stage__erase-surface {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+/* 擦除层只覆盖真实画面，不盖住底部原生控制条；否则播放键点不到。 */
+.stage__erase-surface.is-editable {
+  pointer-events: none;
+}
+.stage__erase-surface.is-editable .stage__erase-frame {
+  pointer-events: auto;
+  touch-action: none;
+  cursor: crosshair;
+}
+.stage__erase-frame {
+  position: absolute;
+  overflow: hidden;
+}
+.stage__erase-box {
+  position: absolute;
+  display: block;
+  border: 2px solid var(--color-primary);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--color-primary) 18%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-media) 55%, transparent);
+  pointer-events: none;
+}
+.stage__erase-box.is-editable {
+  pointer-events: auto;
+  cursor: move;
+  touch-action: none;
+}
+.stage__erase-box.is-selected {
+  outline: 2px solid color-mix(in srgb, var(--color-primary) 62%, transparent);
+  outline-offset: 1px;
+}
+.stage__erase-box.is-drawing {
+  border-style: dashed;
+  background: color-mix(in srgb, var(--color-primary) 12%, transparent);
+}
+.stage__erase-box.is-other-stage {
+  border-color: var(--color-warning-strong, #d97706);
+  background: color-mix(in srgb, var(--color-warning-strong, #d97706) 12%, transparent);
+  opacity: 0.55;
+}
+.stage__erase-handle {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  border: 1px solid var(--color-surface);
+  border-radius: 2px;
+  background: var(--color-primary);
+  box-shadow: var(--shadow-sm);
+  touch-action: none;
+}
+.stage__erase-handle.is-nw { top: -6px; left: -6px; cursor: nwse-resize; }
+.stage__erase-handle.is-n { top: -6px; left: calc(50% - 4px); cursor: ns-resize; }
+.stage__erase-handle.is-ne { top: -6px; right: -6px; cursor: nesw-resize; }
+.stage__erase-handle.is-e { top: calc(50% - 4px); right: -6px; cursor: ew-resize; }
+.stage__erase-handle.is-se { bottom: -6px; right: -6px; cursor: nwse-resize; }
+.stage__erase-handle.is-s { bottom: -6px; left: calc(50% - 4px); cursor: ns-resize; }
+.stage__erase-handle.is-sw { bottom: -6px; left: -6px; cursor: nesw-resize; }
+.stage__erase-handle.is-w { top: calc(50% - 4px); left: -6px; cursor: ew-resize; }
 .stage__viewport :deep(.asset-player) {
   height: 100%;
   justify-content: center;
@@ -292,22 +871,46 @@ function onError(messageKey: string): void {
   font-size: var(--font-size-xs);
   pointer-events: none;
 }
-.stage__subtitle {
-  position: absolute;
-  left: 8%;
-  right: 8%;
-  bottom: 12%;
-  margin: 0;
-  line-height: 1.4;
-  pointer-events: none;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.75);
-  white-space: pre-wrap;
+.stage__player-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: none;
+  padding: 2px 2px 0;
+}
+.stage__player-toggle {
+  flex: none;
+}
+.stage__player-time {
+  flex: none;
+  min-width: 62px;
+  color: var(--color-text-faint);
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.stage__player-seek {
+  flex: 1;
+  min-width: 80px;
+  accent-color: var(--color-primary);
+  cursor: pointer;
+}
+.stage__player-seek:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
 }
 .stage__foot {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
   flex: none;
+}
+.mcs-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
 }
 .mcs-meta {
   display: flex;
@@ -335,5 +938,23 @@ function onError(messageKey: string): void {
 }
 .stage__loc.is-active {
   background: var(--color-primary);
+}
+.stage__frame-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  flex: none;
+  margin-inline-start: auto;
+}
+.stage__frame-bar :deep(.ym-icon-btn) {
+  width: 26px;
+  height: 26px;
+}
+.stage__frame-info {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
 }
 </style>

@@ -170,6 +170,11 @@ func (e *Executor) executeOCR(ctx context.Context, req execadapter.Request, bind
 // ocrFrameImages 优先走批量端点；服务不支持批量时退化为逐帧 /v1/ocr。
 func (e *Executor) ocrFrameImages(ctx context.Context, adapter modeladapter.Adapter, frames []OCRFrame) (map[string]OCRImage, error) {
 	images, err := e.client.OCRBatch(ctx, adapter, frames)
+	if err != nil && e.recovery != nil && modelStartFailure(err) {
+		if recoveryErr := e.recovery(ctx, "ocr", adapter.ModelID); recoveryErr == nil {
+			images, err = e.client.OCRBatch(ctx, adapter, frames)
+		}
+	}
 	if err == nil {
 		return images, nil
 	}

@@ -15,7 +15,7 @@ import {
   slotLabelKey,
   type AccessResult,
 } from "@/domain/capabilityAccess";
-import { TARGET_LANGUAGES, targetLanguageLabel, targetLanguageName } from "@/domain/languages";
+import { TARGET_LANGUAGES, targetLanguageLabel, displayLanguageName } from "@/domain/languages";
 import { detectFileLanguage } from "@/domain/subtitleLanguage";
 import type {
   Asset,
@@ -59,7 +59,6 @@ import YmEmpty from "@/components/ui/YmEmpty.vue";
 import YmField from "@/components/ui/YmField.vue";
 import YmIcon from "@/components/ui/YmIcon.vue";
 import YmIconButton from "@/components/ui/YmIconButton.vue";
-import OcrQualityPicker from "@/components/ui/OcrQualityPicker.vue";
 import YmPanel from "@/components/ui/YmPanel.vue";
 import YmSelect from "@/components/ui/YmSelect.vue";
 import YmSwitch from "@/components/ui/YmSwitch.vue";
@@ -312,9 +311,9 @@ const targetSelectOptions = computed(() =>
     label: targetLanguageLabel(language, getLocale()),
   })),
 );
+// 艺术字擦除等待模型能力落地，先只保留对白字幕擦除。
 const scopeOptions = computed(() => [
   { value: "dialog_only", label: t("tools.custom.scope.dialog") },
-  { value: "dialog_and_art", label: t("tools.custom.scope.art") },
 ]);
 
 const relatedSlotKeys = computed<CapabilitySlotKey[]>(() => {
@@ -392,7 +391,7 @@ function nodeLabel(key: PipelineNodeKey): string {
 }
 
 function languageLabel(code: string): string {
-  return targetLanguageName(code, getLocale());
+  return displayLanguageName(code, getLocale());
 }
 
 function functionLabel(value: CustomPipelineFeature): string {
@@ -1125,7 +1124,6 @@ onMounted(() => {
 
             <template v-if="eraseSelected">
               <p class="ocr-hint">{{ t("tools.custom.ocr.hint") }}</p>
-              <OcrQualityPicker v-model="ocrQuality" />
               <YmField :label="t('tools.custom.scope.label')">
                 <YmSelect v-model="eraseScope" :options="scopeOptions" />
               </YmField>
@@ -1217,8 +1215,6 @@ onMounted(() => {
         <StylePanel
           v-if="selectedSet.has('mix')"
           :model-value="subtitleStyle"
-          :enabled="true"
-          :show-inherit="false"
           :title="t('tools.custom.style.title')"
           @update:model-value="subtitleStyle = $event"
         />

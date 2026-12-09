@@ -1318,6 +1318,46 @@ paths:
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
 
+  /api/v1/projects/{id}/erase-blocks/execute:
+    post:
+      operationId: executeEraseBlocks
+      tags: [projects]
+      summary: 提交人工擦除块为本地 05 任务
+      description: >-
+        读取指定译文 revision 的 erase_blocks，按 clean/source 分组物化为 positions
+        文档，为每组创建一个不重开 Run 的本地 05 任务。任务完成后登记新的
+        clean_video 资产；真实局部擦除执行由该任务承载。
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: 项目 ID
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExecuteEraseBlocksRequest"
+      responses:
+        "202":
+          description: 已受理；任务完成前页面轮询任务状态
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExecuteEraseBlocksResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
   /api/v1/projects/{id}/reviews:
     get:
       operationId: listReviews
@@ -3752,6 +3792,59 @@ components:
           type: array
           items:
             type: string
+
+    ExecuteEraseBlocksRequest:
+      type: object
+      required: [track_id, revision_id]
+      properties:
+        track_id:
+          type: string
+          description: 译文轨道 ID；擦除块取自该轨 revision
+        revision_id:
+          type: string
+          description: 包含 erase_blocks 的 revision ID
+        fps:
+          type: number
+          description: 源视频帧率；缺省 30，用于毫秒起止换算 positions 帧号
+        block_ids:
+          type: array
+          items:
+            type: string
+          description: >-
+            可选：只执行这些 erase_blocks 的子集（用于单选框重跑）；
+            省略或为空表示整轨全部选框。未知 ID 返回 400。
+
+    ExecuteEraseTaskResult:
+      type: object
+      required: [task_id, source, block_ids]
+      properties:
+        task_id:
+          type: string
+          description: 本地 05 任务 ID
+        source:
+          type: string
+          enum: [clean, source]
+          description: 该任务对应的擦除来源
+        block_ids:
+          type: array
+          items:
+            type: string
+          description: 该任务包含的选框 ID
+
+    ExecuteEraseBlocksResponse:
+      type: object
+      required: [task_ids]
+      properties:
+        task_ids:
+          type: array
+          items:
+            type: string
+          description: 按 clean/source 分组创建的本地 05 任务 ID
+        tasks:
+          type: array
+          description: 任务与选框的对应关系；用于单选框重跑时回填运行态
+          items:
+            $ref: "#/components/schemas/ExecuteEraseTaskResult"
 
     EraseBlock:
       type: object

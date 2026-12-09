@@ -1392,7 +1392,8 @@ func sourceExtractReused(tpl pipelineTemplate, run domain.WorkflowRun) bool {
 	if run.Config.ReuseSubtitleTrackID == "" {
 		return false
 	}
-	if tpl.ID == templateCustomPipeline && tpl.Has(domain.NodeKeyErase) {
+	// 只要模板包含擦除，04 就必须产出 OCR positions；即使绑定了上传原文轨也不能复用。
+	if tpl.Has(domain.NodeKeyErase) {
 		return false
 	}
 	return true

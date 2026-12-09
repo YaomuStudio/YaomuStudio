@@ -384,7 +384,7 @@ test("model slot notice params translate at render time and keep the original sl
   expect(result.asrKey).toBe("slot.asr");
 });
 
-test("an already displayed notice re-renders on locale change without resending the save", async ({
+test("manual correction save uses header status instead of a global success notice", async ({
   page,
 }) => {
   await seedOnboardedSettings(page);
@@ -394,19 +394,16 @@ test("an already displayed notice re-renders on locale change without resending 
   await firstRow.getByTestId("segment-translation").fill("Locale switch keeps this draft");
   const save = page.locator(".mcs-top__actions button").first();
   await save.click();
-  await expect(
-    page.getByRole("status").filter({ hasText: "Correction saved." }),
-  ).toBeVisible();
   await expect(save).toBeDisabled();
+  // 保存成功只更新标题下的保存时间，不再占用全局提示区。
+  await expect(page.locator(".mcs-status.mcs-top__save")).toContainText(/Saved \d{2}:\d{2}/);
+  await expect(page.locator(".mcs-notices")).toHaveCount(0);
 
-  // 只切换语言：已显示提示按新语言重渲染，不重新提交、不丢正文。
+  // 只切换语言：不重新提交、不丢正文。
   await page.evaluate(async () => {
     const i18n = await import("/src/i18n/index.ts");
     i18n.setLocale("zh-CN");
   });
-  await expect(
-    page.getByRole("status").filter({ hasText: "校正已保存。" }),
-  ).toBeVisible();
   await expect(save).toBeDisabled();
   await expect(firstRow.getByTestId("segment-translation")).toHaveValue(
     "Locale switch keeps this draft",
@@ -416,7 +413,6 @@ test("an already displayed notice re-renders on locale change without resending 
     const i18n = await import("/src/i18n/index.ts");
     i18n.setLocale("en");
   });
-  await expect(
-    page.getByRole("status").filter({ hasText: "Correction saved." }),
-  ).toBeVisible();
+  await expect(save).toBeDisabled();
+  await expect(page.locator(".mcs-notices")).toHaveCount(0);
 });

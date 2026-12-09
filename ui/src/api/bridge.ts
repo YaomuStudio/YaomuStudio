@@ -76,6 +76,9 @@ import {
   type ApproveReviewInput,
   type CreateWorkflowRunInput,
   type EventSubscriptionOptions,
+  type ExecuteEraseBlocksInput,
+  type ExecuteEraseBlocksResult,
+  type ExecuteEraseTaskResult,
   type ExportRequest,
   type GenerateCandidatesInput,
   type ImportAssetsInput,
@@ -1170,6 +1173,15 @@ function saveSubtitleToWire(input: SaveSubtitleInput): Wire {
   };
 }
 
+function executeEraseBlocksToWire(input: ExecuteEraseBlocksInput): Wire {
+  return {
+    track_id: input.trackId,
+    revision_id: input.revisionId,
+    fps: input.fps,
+    block_ids: input.blockIds,
+  };
+}
+
 function tasksQueryToWire(query?: ListTasksQuery): Wire | undefined {
   if (!query) return undefined;
   return {
@@ -1369,6 +1381,25 @@ export function createBridgeApi(bridge: YaomuBridgeApi): YaoMuApi {
       return mapRevision(
         await call(bridge.saveSubtitle(input.trackId, saveSubtitleToWire(input))),
       );
+    },
+    async executeEraseBlocks(input): Promise<ExecuteEraseBlocksResult> {
+      const raw = await call<Wire>(
+        bridge.executeEraseBlocks(input.projectId, executeEraseBlocksToWire(input)),
+      );
+      const tasks: ExecuteEraseTaskResult[] = asArray(raw.tasks).map((item) => {
+        const task = asRecord(item);
+        return {
+          taskId: str(task.task_id),
+          source: oneOf(task.source, ["clean", "source"] as const, "clean"),
+          blockIds: stringArray(task.block_ids),
+        };
+      }).filter((task) => task.taskId.length > 0);
+      return {
+        taskIds: asArray(raw.task_ids)
+          .map((item) => str(item))
+          .filter((item) => item.length > 0),
+        tasks,
+      };
     },
     async generateCandidates(input: GenerateCandidatesInput) {
       return mapCandidateJob(

@@ -130,6 +130,9 @@ export interface SubtitleStyle {
 }
 
 /** revision 级擦除块占位（provisional）；当前只读，不派发擦除任务。 */
+/** 选框运行态：仅本地 UI 状态，不进入 revision 契约。 */
+export type EraseBlockRunState = "idle" | "running" | "done" | "failed";
+
 export interface EraseBlock {
   id?: ID;
   segmentId?: ID;

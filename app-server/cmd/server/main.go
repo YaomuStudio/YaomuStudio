@@ -219,6 +219,7 @@ func run() error {
 		ModelOverrides: overrideStore,
 		// Core 自动创建/推进八节点任务；关闭时保留手动 POST /tasks 路径。
 		PipelineOrchestration: true,
+		AutoApproveReviews:    true,
 	})
 	if err := svc.EnsureStorageDirs(); err != nil {
 		logger.Warn("core", "core.storage_dirs_failed", map[string]any{"error": err.Error()})
@@ -256,6 +257,30 @@ func run() error {
 			client,
 			modeladapter.NewRegistry(adapterRules),
 			openai.WithModelResolver(overrideStore.Get),
+			openai.WithModelRecovery(func(ctx context.Context, slot, model string) error {
+				// 06 等槽位启动失败后，先强制卸载无活跃请求的驻留模型；
+				// 下一轮请求会重新拉起干净实例，避免坏进程一直占用显存。
+				list, err := modelGatewayClient.List(ctx)
+				if err != nil {
+					return err
+				}
+				for _, item := range list.Models {
+					if item.ActiveRequests > 0 {
+						continue
+					}
+					identity := item.Identity()
+					if identity == "" {
+						continue
+					}
+					if unloadErr := modelGatewayClient.Unload(ctx, identity, true); unloadErr != nil {
+						logger.Warn("core", "core.model_recovery_unload_failed", map[string]any{
+							"slot": slot, "model": model, "target": identity, "error": unloadErr.Error(),
+						})
+					}
+				}
+				time.Sleep(500 * time.Millisecond)
+				return nil
+			}),
 		), holder)
 		logger.Info("core", "core.flashcli_openai_enabled", map[string]any{"base_url": openaiBaseURL})
 	}
@@ -268,7 +293,7 @@ func run() error {
 		Slots:       heavySlots,
 		WorkspaceID: workspaceID,
 		Epoch:       epoch,
-		WorkDir:     filepath.Join(absDataDir, "work"),
+		WorkDir:     workDirOverride(absDataDir),
 		DataDir:     absDataDir,
 		// 擦除走 Runner 时，用同一份模型选择覆盖把 ?model= 投影给网关。
 		ModelResolver: overrideStore.Get,
@@ -659,4 +684,13 @@ func parseRunnerArgs(raw string) ([]string, error) {
 		return nil, fmt.Errorf("YAOMU_WSL_RUNNER_ARGS must be a JSON string array: %w", err)
 	}
 	return args, nil
+}
+
+// workDirOverride 允许桌面壳指定网关可见的共享工作目录（Linux 本地 flashserver
+// 以独立用户运行时，应用数据目录通常不可跨用户访问）。
+func workDirOverride(dataDir string) string {
+	if dir := strings.TrimSpace(os.Getenv("YAOMU_WORK_DIR")); dir != "" {
+		return dir
+	}
+	return filepath.Join(dataDir, "work")
 }

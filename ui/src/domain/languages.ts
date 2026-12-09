@@ -326,3 +326,19 @@ export const targetLanguageName = (code: string, locale: string): string => {
   }
   return raw;
 };
+
+/**
+ * 项目卡/结果名称里的语种名：中文界面显示「中文 / 繁体中文」，
+ * 与语言选择器里的「简体中文 / 普通话（台湾）」区分；其他界面语言沿用本地化名。
+ */
+export const displayLanguageName = (code: string, locale: string): string => {
+  const lower = (locale || "").toLowerCase();
+  const matched = resolveTargetLanguage(code);
+  if (matched && lower.startsWith("zh")) {
+    if (matched.code === "zh-CN") return "中文";
+    if (matched.code === "zh-tw") {
+      return lower.startsWith("zh-tw") || lower.startsWith("zh-hant") ? "繁體中文" : "繁体中文";
+    }
+  }
+  return targetLanguageName(code, locale);
+};
