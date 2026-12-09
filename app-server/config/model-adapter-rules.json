@@ -140,7 +140,7 @@
     {
       "id": "subtitle_erase.minimax_remover",
       "slot": "subtitle-erase",
-      "model_id": "aodianyun/MiniMax-Remover:1.0.5",
+      "model_id": "zibojia/minimax-remover",
       "capabilities": [
         "video_inpainting",
         "subtitle_erase"
@@ -186,7 +186,7 @@
         "internal_error": "CAPABILITY_UNVERIFIED",
         "invalid_api_key": "LOCAL_AUTH_REQUIRED"
       },
-      "model_ref": "aodianyun/MiniMax-Remover:1.0.5"
+      "model_ref": "zibojia/minimax-remover"
     },
     {
       "id": "translate.default",
