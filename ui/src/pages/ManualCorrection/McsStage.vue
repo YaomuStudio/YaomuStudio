@@ -93,7 +93,7 @@ function spectrumHeights(seedText: string): number[] {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
     return seed / 4294967296;
   };
-  return Array.from({ length: SPECTRUM_BAR_COUNT }, () => 16 + Math.round(random() * 80));
+  return Array.from({ length: SPECTRUM_BAR_COUNT }, () => 8 + Math.round(random() * 40));
 }
 
 /** 同一音轨使用稳定但看起来随机的柱高，避免每次重渲染跳动。 */
