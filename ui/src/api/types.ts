@@ -164,6 +164,27 @@ export interface SaveSubtitleInput {
   eraseBlocks?: EraseBlock[];
 }
 
+export interface ExecuteEraseBlocksInput {
+  projectId: ID;
+  trackId: ID;
+  revisionId: ID;
+  /** 源视频帧率；用于把 EraseBlock 的毫秒起止换算为 positions 帧号。 */
+  fps: number;
+  /** 可选：只执行指定选框；空表示整轨全部。 */
+  blockIds?: ID[];
+}
+
+export interface ExecuteEraseTaskResult {
+  taskId: ID;
+  source: "clean" | "source";
+  blockIds: ID[];
+}
+
+export interface ExecuteEraseBlocksResult {
+  taskIds: ID[];
+  tasks: ExecuteEraseTaskResult[];
+}
+
 export interface GenerateCandidatesInput {
   segmentId: ID;
   language: string;
@@ -318,6 +339,8 @@ export interface YaoMuApi {
 
   // 字幕 / 候选 / 审核
   saveSubtitle(input: SaveSubtitleInput): Promise<SubtitleRevision>;
+  /** 把当前 revision 的擦除块提交为本地 05 任务；完成后生成新的 clean_video。 */
+  executeEraseBlocks(input: ExecuteEraseBlocksInput): Promise<ExecuteEraseBlocksResult>;
   /** 202：只表示已受理，候选通过 listCandidates 读回。 */
   generateCandidates(input: GenerateCandidatesInput): Promise<SegmentCandidateJob>;
   listCandidates(segmentId: ID, language: string): Promise<AudioCandidate[]>;

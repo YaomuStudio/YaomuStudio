@@ -94,6 +94,10 @@ type Options struct {
 	// 默认关闭以保持既有测试与手动 POST /tasks 的基线；生产入口开启。
 	PipelineOrchestration bool
 
+	// AutoApproveReviews 让审核门槛创建即放行：产品界面只保留四态，
+	// 不再把 Run 停在 WAITING_REVIEW。测试默认关闭以保留审核语义用例。
+	AutoApproveReviews bool
+
 	// Statfs 探测路径所在文件系统的容量；nil 时使用 system.Statfs。
 	// 测试可注入假实现，构造空间不足/健康线以下的场景。
 	Statfs func(path string) (system.DiskSpace, error)

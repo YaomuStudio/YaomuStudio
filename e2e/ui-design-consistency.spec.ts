@@ -159,6 +159,32 @@ test("models page lists six gateway slots with preload and unload actions", asyn
   await expect(clone.getByRole("button", { name: "Preload" })).toBeVisible();
 });
 
+test("preloading one slot keeps other model cards interactive", async ({ page }) => {
+  await seedOnboardedSettings(page);
+  await page.addInitScript(() => {
+    (window as Window & { __yaomuMock?: Record<string, unknown> }).__yaomuMock = {
+      modelPreloadDelayMs: 1500,
+    };
+  });
+  await page.goto("/#/settings/models");
+
+  const asr = modelCard(page, "Speech recognition");
+  const clone = modelCard(page, "Voice clone");
+  const translate = modelCard(page, "Subtitle translation");
+
+  await expect(asr.getByRole("button", { name: "Unload" })).toBeEnabled();
+  await expect(translate.getByRole("button", { name: "Preload" })).toBeEnabled();
+
+  await clone.getByRole("button", { name: "Preload" }).click();
+
+  // 只有被点的槽位进入请求态；其他卡片的预载/卸载不能被一起禁用而闪烁。
+  await expect(clone.getByRole("button", { name: "Preload" })).toBeDisabled();
+  await expect(asr.getByRole("button", { name: "Unload" })).toBeEnabled();
+  await expect(translate.getByRole("button", { name: "Preload" })).toBeEnabled();
+
+  await expect(clone.getByRole("button", { name: "Unload" })).toBeVisible();
+});
+
 test("a slot reported as preloading shows Downloading", async ({ page }) => {
   await seedOnboardedSettings(page);
   await page.addInitScript(() => {

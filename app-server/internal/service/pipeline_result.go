@@ -126,6 +126,11 @@ func (s *Service) PrepareNodeResult(
 			}
 		}
 		meta := resultMediaMeta(item.output.Media)
+		// 03 分离产物从视频音轨派生，ffmpeg 可能比容器时长略短（例如 4899ms vs 5000ms）。
+		// 07 克隆按时间轴校验时以 Run 输入视频的冻结时长为准，避免误判越界。
+		if task.NodeKey == domain.NodeKeySeparate && assetType == domain.AssetTypeAudioTrack && meta != nil {
+			meta.DurationMs = s.separationSourceDuration(ctx, task, meta.DurationMs)
+		}
 		prepared.assets = append(prepared.assets, domain.Asset{
 			ID:         item.assetID,
 			ProjectID:  task.ProjectID,
@@ -163,6 +168,22 @@ func (s *Service) PrepareNodeResult(
 
 func (p *preparedNodeResult) AfterCommit() error {
 	return finishFileIntents(p.intents)
+}
+
+// separationSourceDuration 用 Run 输入视频的时长兜底分离音频的时间轴时长。
+// 音频编码/容器尾部可能比视频略短，但字幕时间轴以视频为准。
+func (s *Service) separationSourceDuration(ctx context.Context, task domain.Task, fallback domain.Millis) domain.Millis {
+	best := fallback
+	for _, id := range task.InputRevisionIDs {
+		asset, err := s.store.GetAsset(ctx, id)
+		if err != nil || asset.Type != domain.AssetTypeVideo || asset.Meta == nil {
+			continue
+		}
+		if asset.Meta.DurationMs > best {
+			best = asset.Meta.DurationMs
+		}
+	}
+	return best
 }
 
 // assetRoleForTask 按任务/节点与媒体职责给出产物角色；未知组合留空。

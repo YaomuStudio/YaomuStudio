@@ -13,7 +13,7 @@ export type ProjectTypeKey =
   | "separation"
   | "custom";
 
-/** 项目列表的四组状态。内部 WAITING_REVIEW 归入 completed。 */
+/** 项目列表的四组状态。只有整条 Run 成功才归入 completed。 */
 export type ProjectStatusBucket = "pending" | "running" | "completed" | "failed";
 
 /**
@@ -63,7 +63,7 @@ export function projectTypeKeyFromMode(modeType?: string): ProjectTypeKey | unde
   return "custom";
 }
 
-/** 项目级四态分桶；WAITING_REVIEW 表示模型完成、等待人工校正，归入 completed。 */
+/** 项目级四态分桶；WAITING_REVIEW 仍属于进行中，等整条链路真正完成才归入 completed。 */
 export function projectStatusBucket(status?: RunStatus): ProjectStatusBucket {
   switch (status) {
     case "RUNNING":
@@ -71,6 +71,7 @@ export function projectStatusBucket(status?: RunStatus): ProjectStatusBucket {
     case "PAUSED":
       return "running";
     case "WAITING_REVIEW":
+      return "running";
     case "SUCCEEDED":
       return "completed";
     case "PARTIAL":

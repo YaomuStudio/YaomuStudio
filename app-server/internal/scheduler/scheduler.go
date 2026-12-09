@@ -755,6 +755,8 @@ func (s *Scheduler) execute(parent context.Context, cl *claim) bool {
 			s.executionPreparationFailed(cl, err)
 			return true
 		}
+		// 本地 Linux 验证：系统 flashserver 以独立用户运行，进程写入 work 输出目录需要 other 写权限。
+		_ = os.Chmod(outputDir, 0o777)
 	}
 	adapter, runtime, model := adapterForTask(cl.task)
 	params := cl.task.Params
@@ -1067,8 +1069,14 @@ func projectFileInputParam(
 			case "subtitle_positions.json":
 				out["subtitle_positions"] = asset.Path
 			default:
-				if _, exists := out["input"]; !exists && asset.Type == domain.AssetTypeVideo {
+				if asset.Type != domain.AssetTypeVideo {
+					continue
+				}
+				// 05 补擦：第一个视频是重擦来源（原片），第二个视频是补丁回填基底（纯净版）。
+				if raw, exists := out["input"].(string); !exists || raw == "" {
 					out["input"] = asset.Path
+				} else if raw, exists := out["base"].(string); !exists || raw == "" {
+					out["base"] = asset.Path
 				}
 			}
 		}

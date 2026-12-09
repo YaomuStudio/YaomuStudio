@@ -2,15 +2,16 @@
 import { computed } from "vue";
 import { t } from "@/i18n";
 import type { TargetLanguage } from "@/domain/languages";
+import type { SubtitleStyle } from "@/domain/types";
 import type { SelectOption } from "./types";
 import LanguageMultiSelect from "@/components/LanguageMultiSelect.vue";
 import YmCheckbox from "@/components/ui/YmCheckbox.vue";
 import YmField from "@/components/ui/YmField.vue";
-import YmIcon from "@/components/ui/YmIcon.vue";
 import YmPanel from "@/components/ui/YmPanel.vue";
 import YmRadioGroup from "@/components/ui/YmRadioGroup.vue";
 import YmSwitch from "@/components/ui/YmSwitch.vue";
 import YmTextInput from "@/components/ui/YmTextInput.vue";
+import StylePanel from "@/pages/ManualCorrection/StylePanel.vue";
 
 const props = defineProps<{
   projectName: string;
@@ -24,6 +25,7 @@ const props = defineProps<{
   validateTimestamps: boolean;
   adjustDuration: boolean;
   bilingual: boolean;
+  subtitleStyle: SubtitleStyle;
   /** 新建流程不展示复用音频/字幕区；既有 Pipeline 默认保持展示。 */
   showReuse?: boolean;
 }>();
@@ -39,11 +41,12 @@ const emit = defineEmits<{
   (e: "update:validateTimestamps", v: boolean): void;
   (e: "update:adjustDuration", v: boolean): void;
   (e: "update:bilingual", v: boolean): void;
+  (e: "update:subtitleStyle", v: SubtitleStyle): void;
 }>();
 
+// 艺术字擦除等待模型能力落地，先只保留对白字幕擦除。
 const eraseOptions = computed<SelectOption[]>(() => [
   { value: "dialog_only", label: t("pipeline.config.eraseDialog") },
-  { value: "dialog_and_art", label: t("pipeline.config.eraseArt") },
 ]);
 
 function onProjectName(v: string): void {
@@ -161,15 +164,11 @@ function onBilingual(v: boolean): void {
       </div>
     </YmPanel>
 
-    <YmPanel :title="t('pipeline.config.style')">
-      <div class="style-pending">
-        <YmIcon name="subtitles" :size="24" />
-        <div class="style-pending__text">
-          <span class="style-pending__title">{{ t("pipeline.config.stylePending") }}</span>
-          <span class="style-pending__hint">{{ t("pipeline.config.styleHint") }}</span>
-        </div>
-      </div>
-    </YmPanel>
+    <StylePanel
+      :model-value="subtitleStyle"
+      :title="t('pipeline.config.style')"
+      @update:model-value="emit('update:subtitleStyle', $event)"
+    />
 
     <p class="recalc-hint">{{ t("pipeline.config.recalcHint") }}</p>
   </div>
@@ -208,29 +207,6 @@ function onBilingual(v: boolean): void {
   padding-left: 44px;
   font-size: var(--font-size-xs);
   color: var(--color-text-faint);
-}
-.style-pending {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-3);
-  border: 1px dashed var(--color-border-strong);
-  border-radius: var(--radius-md);
-  background: var(--color-surface-2);
-  color: var(--color-text-faint);
-}
-.style-pending__text {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.style-pending__title {
-  font-size: var(--font-size-md);
-  color: var(--color-text-muted);
-  font-weight: 500;
-}
-.style-pending__hint {
-  font-size: var(--font-size-xs);
 }
 .recalc-hint {
   font-size: var(--font-size-xs);

@@ -29,6 +29,22 @@
 
 状态→文案/色调统一走 `@/domain/status`（`taskStatusLabelKey/tone` 等）。
 
+## 控件尺寸规范
+
+按钮、输入框、下拉、图标按钮与返回按钮共用 `styles/tokens.css` 的控件 token，页面不得再写死一套高度：
+
+| token | 值 | 用途 |
+|---|---|---|
+| `--control-height-sm` | `26px` | 列表行内紧凑操作、`YmButton size="sm"` |
+| `--control-height-md` | `32px` | 标准控件：表单、工具栏、页头、`YmButton size="md"`、输入框、下拉、图标按钮 |
+| `--control-height-lg` | `38px` | 创建页主行动等大按钮 |
+| `--control-font-size` | `14px` | 控件默认文字字号 |
+| `--control-radius` | `8px` | 控件圆角 |
+
+- 同一行/同一工具栏里的按钮与输入框必须使用同一档高度；标准行优先 `md`，高密度列表行才用 `sm`。
+- 多行 `YmTextArea` 高度由 `rows` 决定，但字号与圆角仍走同一 token。
+- 需要特殊高度的媒体播放覆盖层、窗口控件、文件拖拽卡片不属于标准控件，不强行套用。
+
 `YmTooltip` 约定：Teleport 到 body + fixed 定位，避免被侧栏/滚动容器裁切；hover 有 120ms 延迟，键盘 focus 立即显示；Escape、失焦、移出、滚动或窗口 resize 关闭；tooltip 只做视觉补充，触发元素必须保留 `aria-label` 或可访问文本。图标类触发元素优先使用 `YmIconButton` 的 `label`。
 
 图标可用名（`YmIcon`）：`home folder list film mic eraser layers globe subtitles link gear play play-round pause stop check x chevron-down chevron-right chevron-left plus refresh edit trash download upload folder-open search info alert volume wave external more box shield cpu disk bell moon sun`.

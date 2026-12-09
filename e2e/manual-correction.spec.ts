@@ -150,9 +150,7 @@ test("shows one save action and one dirty status on the manual correction page",
   await expect(save).toBeEnabled();
 
   await save.click();
-  await expect(
-    page.getByRole("status").filter({ hasText: "Correction saved." }),
-  ).toBeVisible();
+  await expect(page.locator(".mcs-status.mcs-top__save")).toContainText(/Saved/);
   await expect(page.locator(".mcs-status")).toHaveText(/Saved/);
   await expect(page.getByText("Unsaved changes", { exact: true })).toHaveCount(0);
   await expect(save).toBeDisabled();
@@ -406,9 +404,7 @@ test("keeps the header save available on the style tab", async ({ page }) => {
   const save = saveActions(page).first();
   await expect(save).toBeEnabled();
   await save.click();
-  await expect(
-    page.getByRole("status").filter({ hasText: "Correction saved." }),
-  ).toBeVisible();
+  await expect(page.locator(".mcs-status.mcs-top__save")).toContainText(/Saved/);
 
   await page.getByRole("tab", { name: "Content correction" }).click();
   await expect(page.getByTestId("segment-row").first().getByTestId("segment-translation")).toHaveValue(
@@ -424,9 +420,7 @@ test("generates, selects and audits inline candidates through the Core API", asy
   const firstRow = page.getByTestId("segment-row").first();
   await firstRow.getByTestId("segment-translation").fill("Edited translation");
   await saveActions(page).click();
-  await expect(
-    page.getByRole("status").filter({ hasText: "Correction saved." }),
-  ).toBeVisible();
+  await expect(page.locator(".mcs-status.mcs-top__save")).toContainText(/Saved/);
   // save 后页面会重新读取项目；文本仍在说明 revision 已落库（mock 内存模型）。
   await expect(page.getByTestId("segment-row").first().getByTestId("segment-translation")).toHaveValue(
     "Edited translation",
@@ -537,27 +531,24 @@ test("switches tabs and opens shortcut help from the keyboard", async ({ page })
   expect(await readApproveCalls(page)).toBe(0);
 });
 
-test("saves a custom subtitle style with the revision and keeps erase read-only", async ({
+test("loads current subtitle style and saves adjustments without an override checkbox", async ({
   page,
 }) => {
   await openCorrection(page);
   await page.getByRole("tab", { name: "Subtitle style" }).click();
 
-  // demo revision 自带样式：默认显式覆盖，保存时按整轨回传。
-  const override = page.getByRole("checkbox", {
-    name: "Use a custom style for the current version",
-  });
-  await expect(override).toBeChecked();
+  // 样式表单默认填入当前 revision 的 effective style，不再要求先勾选“自定义”。
+  await expect(
+    page.getByRole("checkbox", { name: "Use a custom style for the current version" }),
+  ).toHaveCount(0);
   const fontSize = page.getByLabel("Font size", { exact: true });
   await expect(fontSize).toHaveValue("44");
+  await expect(fontSize).toBeEnabled();
 
   await fontSize.fill("48");
   await expect(page.locator(".mcs-status")).toHaveText("Unsaved changes");
   await saveActions(page).first().click();
-  await expect(
-    page.getByRole("status").filter({ hasText: "Correction saved." }),
-  ).toBeVisible();
-  await expect(override).toBeChecked();
+  await expect(page.locator(".mcs-status.mcs-top__save")).toContainText(/Saved/);
   await expect(fontSize).toHaveValue("48");
 
   const styled = (await readLastSavedRevision(page)) as {
@@ -569,26 +560,11 @@ test("saves a custom subtitle style with the revision and keeps erase read-only"
   // 编辑样式不得丢擦除块。
   expect(styled?.eraseBlocks?.[0]?.id).toBe("eblock-demo-1");
 
-  // 取消显式覆盖：保存省略 style（回退运行样式），擦除块仍原样保留。
-  await override.uncheck();
-  await expect(page.locator(".mcs-status")).toHaveText("Unsaved changes");
-  await saveActions(page).first().click();
-  await expect(
-    page.getByRole("status").filter({ hasText: "Correction saved." }),
-  ).toBeVisible();
-  const fallback = (await readLastSavedRevision(page)) as {
-    style?: unknown;
-    eraseBlocks?: { id?: string }[];
-  } | null;
-  expect(fallback?.style).toBeUndefined();
-  expect(fallback?.eraseBlocks?.[0]?.id).toBe("eblock-demo-1");
-
+  // 擦除页签现在支持框选保存；页面内仍不派发真实擦除任务。
   await page.getByRole("tab", { name: "Erase correction" }).click();
   const erasePanel = page.locator(".erase-panel");
-  await expect(erasePanel).toContainText("Read-only; editing and running are not available yet.");
-  // 只读占位没有任何执行/编辑控件，也不派发擦除任务。
-  await expect(erasePanel.getByRole("button")).toHaveCount(0);
-  await expect(erasePanel.getByRole("checkbox")).toHaveCount(0);
+  await expect(erasePanel).toContainText("Drag to select");
+  await expect(erasePanel.getByTestId("erase-block")).toHaveCount(1);
 });
 
 test("confirms the translation and remixes, leaving delivery review manual", async ({ page }) => {

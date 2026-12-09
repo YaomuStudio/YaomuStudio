@@ -154,6 +154,8 @@ const api = {
 
   // 字幕 / 候选 / 审核
   saveSubtitle: (trackId: string, input: unknown) => invoke<unknown>("saveSubtitle", trackId, input),
+  executeEraseBlocks: (projectId: string, input: unknown) =>
+    invoke<unknown>("executeEraseBlocks", projectId, input),
   importSubtitleTrack: (input: unknown) => invoke<unknown>("importSubtitleTrack", input),
   listCustomPipelineTemplates: () => invoke<unknown>("listCustomPipelineTemplates"),
   saveCustomPipelineTemplates: (input: unknown) =>

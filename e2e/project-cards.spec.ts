@@ -37,6 +37,28 @@ test("renders project cards with type, status, preview and download groups", asy
   ).toBeVisible();
 });
 
+test("failed project still previews available source assets", async ({ page }) => {
+  await page.addInitScript(() => {
+    const scope = window as Window & { __yaomuMock?: Record<string, unknown> };
+    const control = (scope.__yaomuMock ??= {});
+    control.runStatusOverride = "FAILED";
+  });
+  await page.goto("/#/projects");
+
+  const card = page
+    .locator("article.recent-card")
+    .filter({ hasText: "星际译制 · 试播集" });
+  await expect(card.getByText("Production failed", { exact: true })).toBeVisible();
+  // 失败项目也要能通过封面中央的播放键预览原片等已存在素材。
+  const preview = card.getByRole("button", { name: "Preview video", exact: true });
+  await expect(preview).toBeVisible();
+  await expect(preview).toHaveCSS("opacity", "1");
+  await preview.click();
+  await expect(
+    page.getByRole("dialog").filter({ hasText: "Preview video" }),
+  ).toBeVisible();
+});
+
 test("filters projects by name or episode ID and keeps the query in the URL", async ({ page }) => {
   await page.goto("/#/projects");
   const cards = page.locator(".project-grid article.recent-card");
@@ -557,7 +579,7 @@ test("shows an actionable load error that recovers after retry", async ({ page }
   await expect(page.locator(".project-grid article.recent-card")).toHaveCount(3);
 });
 
-test("paginates a long project list with show more", async ({ page }) => {
+test("paginates a long project list with a pager", async ({ page }) => {
   await page.addInitScript(() => {
     const scope = window as Window & { __yaomuMock?: Record<string, unknown> };
     scope.__yaomuMock = { ...(scope.__yaomuMock ?? {}), projectListCount: 30 };
@@ -565,8 +587,27 @@ test("paginates a long project list with show more", async ({ page }) => {
   await page.goto("/#/projects");
 
   const cards = page.locator(".project-grid article.recent-card");
-  await expect(cards).toHaveCount(24);
-  await page.getByTestId("project-show-more").click();
-  await expect(cards).toHaveCount(30);
-  await expect(page.getByTestId("project-show-more")).toHaveCount(0);
+  await expect(cards).toHaveCount(12);
+  await expect(page.getByTestId("project-pagination")).toBeVisible();
+  await expect(page.getByTestId("project-page-1")).toHaveAttribute("aria-current", "page");
+  await expect(page.getByTestId("project-page-prev")).toBeDisabled();
+
+  await page.getByTestId("project-page-2").click();
+  await expect(cards).toHaveCount(12);
+  await expect(page.getByTestId("project-page-2")).toHaveAttribute("aria-current", "page");
+
+  await page.getByTestId("project-page-3").click();
+  await expect(cards).toHaveCount(6);
+  await expect(page.getByTestId("project-page-3")).toHaveAttribute("aria-current", "page");
+  await expect(page.getByTestId("project-page-next")).toBeDisabled();
+
+  await page.getByTestId("project-page-prev").click();
+  await expect(cards).toHaveCount(12);
+  await expect(page.getByTestId("project-page-2")).toHaveAttribute("aria-current", "page");
+
+  // 输入页码跳转（Go 按钮）。
+  await page.getByTestId("project-page-jump").fill("3");
+  await page.getByTestId("project-page-go").click();
+  await expect(cards).toHaveCount(6);
+  await expect(page.getByTestId("project-page-3")).toHaveAttribute("aria-current", "page");
 });

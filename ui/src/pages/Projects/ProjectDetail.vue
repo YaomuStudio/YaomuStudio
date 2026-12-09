@@ -14,7 +14,7 @@ import {
   type ProjectStatusBucket,
 } from "@/domain/projects";
 import { runnerWaitingMessageKey, type Tone } from "@/domain/status";
-import { artifactLanguageName, targetLanguageName } from "@/domain/languages";
+import { artifactLanguageName, displayLanguageName } from "@/domain/languages";
 import { evaluateAccess } from "@/domain/capabilityAccess";
 import type {
   Asset,
@@ -188,6 +188,50 @@ const projectStats = computed<StatItem[]>(() => {
   return items;
 });
 
+/** run_id → 04 提取方式；原文字幕展示名与下载名都按来源区分。 */
+const extractModeByRunId = computed<Record<string, string>>(() =>
+  Object.fromEntries(
+    (project.value?.runs ?? []).map((run) => [run.id, run.params?.extractMode ?? ""]),
+  ),
+);
+
+/** 素材页命名用的任务/句段索引；配音切片能显示“第 N 句”。 */
+const projectTasks = ref<Task[]>([]);
+const assetTaskMap = computed<Map<string, Task>>(() => {
+  const map = new Map<string, Task>();
+  for (const task of projectTasks.value) {
+    for (const assetId of task.artifactIds) map.set(assetId, task);
+  }
+  return map;
+});
+const segmentIndexMap = computed<Map<string, number>>(() => {
+  const map = new Map<string, number>();
+  for (const track of project.value?.tracks ?? []) {
+    for (const revision of track.revisions) {
+      revision.segments.forEach((segment, index) => {
+        if (!map.has(segment.id)) map.set(segment.id, index + 1);
+      });
+    }
+  }
+  return map;
+});
+
+async function loadProjectTasks(projectId: string): Promise<void> {
+  try {
+    const all: Task[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < 5; page += 1) {
+      const result = await api.listTasks({ projectId, cursor, limit: 200 });
+      all.push(...result.items);
+      if (!result.nextCursor) break;
+      cursor = result.nextCursor;
+    }
+    if (project.value?.id === projectId) projectTasks.value = all;
+  } catch {
+    if (project.value?.id === projectId) projectTasks.value = [];
+  }
+}
+
 /** 复用卡片下载的命名/去重逻辑，详情页不另写建议文件名规则。 */
 const downloadNames = computed<Map<string, string>>(() => {
   const current = project.value;
@@ -196,6 +240,9 @@ const downloadNames = computed<Map<string, string>>(() => {
     buildProjectDownloadItems({
       projectName: current.name,
       assets: current.assets,
+      extractModeByRunId: extractModeByRunId.value,
+      assetTaskMap: assetTaskMap.value,
+      segmentIndexMap: segmentIndexMap.value,
     }).map((item) => [item.asset.id, item.filename]),
   );
   // 详情页展示全部资产：卡片下载规则未覆盖的 ready 资产也允许另存。
@@ -210,7 +257,11 @@ const assetDisplayNames = computed<Map<string, string>>(() => {
   const names = new Map<string, string>();
   const seen = new Map<string, number>();
   for (const asset of project.value?.assets ?? []) {
-    const label = artifactDisplayName(asset);
+    const label = artifactDisplayName(asset, project.value?.assets ?? [], {
+      extractModeByRunId: extractModeByRunId.value,
+      assetTaskMap: assetTaskMap.value,
+      segmentIndexMap: segmentIndexMap.value,
+    });
     const key = label.toLowerCase();
     const count = (seen.get(key) ?? 0) + 1;
     seen.set(key, count);
@@ -253,6 +304,7 @@ async function loadProject(id: string, force = false): Promise<void> {
   if (!force && projects.current?.id === id) return;
   try {
     await projects.open(id);
+    void loadProjectTasks(id);
     await loadExports(id);
   } catch (value) {
     error.value = fallbackErrorNotice(value, "projectDetail.loadError");
@@ -579,7 +631,7 @@ function runTypeKey(run?: WorkflowRun): string {
 
 function langName(code: string): string {
   // 跟随界面语言并解析历史别名：zh / chinese → 简体中文，不回退成裸码。
-  return targetLanguageName(code, getLocale());
+  return displayLanguageName(code, getLocale());
 }
 
 function segmentCount(track: SubtitleTrack): number {
@@ -604,6 +656,25 @@ function assetIcon(type: AssetType): string {
     default:
       return "box";
   }
+}
+
+/** 素材副标题：audio_track 必须按 role 细分，不能把背景音轨显示成“人声音轨”。 */
+function assetTypeLabel(asset: Asset): string {
+  if (asset.type === "audio_track") {
+    switch (asset.role) {
+      case "voice":
+        return t("projectDetail.assetType.voice_track");
+      case "ambience":
+        return t("projectDetail.assetType.ambience_track");
+      case "dub_audio":
+        return t("projectDetail.assetType.dub_audio");
+      case "full_dub_audio":
+        return t("projectDetail.assetType.full_dub_audio");
+      default:
+        break;
+    }
+  }
+  return t(`projectDetail.assetType.${asset.type}`);
 }
 
 function assetStatusTone(status: AssetStatus): Tone {
@@ -767,7 +838,7 @@ function assetStatusTone(status: AssetStatus): Tone {
               <span v-else class="asset-row__name truncate" :title="asset.name">
                 <bdi dir="auto">{{ assetDisplayNames.get(asset.id) ?? asset.name }}</bdi>
               </span>
-              <span class="muted">{{ t(`projectDetail.assetType.${asset.type}`) }}</span>
+              <span class="muted">{{ assetTypeLabel(asset) }}</span>
               <span v-if="asset.status === 'missing' && runActive" class="asset-row__hint">
                 {{ t("projectDetail.assetStatus.relocateAfterRun") }}
               </span>

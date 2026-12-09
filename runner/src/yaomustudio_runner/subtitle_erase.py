@@ -63,6 +63,7 @@ _PACKAGE_NAME = "subtitle_remover"
 _PARAM_KEYS = frozenset(
     {
         "input",
+        "base",
         "positions",
         "subtitle_positions",
         "erase_mode",
@@ -524,6 +525,89 @@ def _has_audio_stream(ffprobe_bin: str | None, video_path: str) -> bool:
     return completed.returncode == 0 and bool(completed.stdout.strip())
 
 
+def _composite_erased_patch(
+    *,
+    ffmpeg_bin: str,
+    base_video: str,
+    erased_video: str,
+    positions_path: str,
+    fps: float,
+    output_path: str,
+    timeout_s: float,
+) -> None:
+    """把原片局部重擦结果按选框时间/bbox 补回纯净版。
+
+    base_video 是用户看到的纯净版；erased_video 是 original 经 05 重擦后的
+    整片。只把每个选框的 bbox 在对应帧区间覆盖回 base，其余画面保持纯净版。
+    """
+    try:
+        positions = json.loads(Path(positions_path).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise CapabilityFailed(f"读取擦除定位失败: {exc}") from exc
+    if not isinstance(positions, list):
+        raise CapabilityFailed("擦除定位文件格式错误，应为数组")
+    filters: list[str] = []
+    current = "0:v"
+    index = 0
+    for item in positions:
+        start_frame = int(item.get("start_frame", 0))
+        end_frame = int(item.get("end_frame", -1))
+        if end_frame < start_frame:
+            continue
+        start = max(0.0, start_frame / fps)
+        end = max(start, (end_frame + 1) / fps)
+        boxes = item.get("boxes") or ([item["bbox"]] if "bbox" in item else [])
+        for box in boxes:
+            if not isinstance(box, (list, tuple)) or len(box) != 4:
+                continue
+            x1, y1, x2, y2 = (int(round(float(value))) for value in box)
+            width, height = x2 - x1, y2 - y1
+            if width <= 0 or height <= 0:
+                continue
+            patch = f"patch{index}"
+            overlay = f"overlay{index}"
+            filters.append(
+                f"[1:v]crop={width}:{height}:{x1}:{y1},setpts=PTS-STARTPTS[{patch}]"
+            )
+            filters.append(
+                f"[{current}][{patch}]overlay={x1}:{y1}:"
+                f"enable='between(t,{start:.6f},{end:.6f})':eof_action=pass[{overlay}]"
+            )
+            current = overlay
+            index += 1
+    if not filters:
+        shutil.copyfile(base_video, output_path)
+        return
+    argv = [
+        ffmpeg_bin,
+        "-y",
+        "-i",
+        base_video,
+        "-i",
+        erased_video,
+        "-filter_complex",
+        ";".join(filters),
+        "-map",
+        f"[{current}]",
+        "-map",
+        "0:a?",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "veryfast",
+        "-crf",
+        "18",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "copy",
+        "-movflags",
+        "+faststart",
+        output_path,
+    ]
+    _run_checked(argv, label="擦除补丁合成", timeout_s=timeout_s)
+
+
 def _remux_clean_video(
     *,
     ffmpeg_bin: str,
@@ -646,6 +730,11 @@ class SubtitleEraseAdapter:
         reject_unknown(params, _PARAM_KEYS, label="subtitle_erase params")
 
         input_path = require_existing_input_path(params.get("input"), field="input")
+        base_path = params.get("base")
+        if isinstance(base_path, str) and base_path.strip():
+            base_path = require_existing_input_path(base_path, field="base")
+        else:
+            base_path = None
         positions_path = require_existing_input_path(
             params.get("positions"), field="positions"
         )
@@ -680,6 +769,7 @@ class SubtitleEraseAdapter:
         os.makedirs(request.output_dir, exist_ok=True)
         work_dir = Path(resolve_output_path(request.output_dir, _WORK_DIR_NAME))
         clean_abs = resolve_output_path(request.output_dir, DEFAULT_OUTPUT_NAME)
+        erased_abs = clean_abs if base_path is None else str(work_dir / "erased_source.mp4")
         heartbeat_stop = threading.Event()
         heartbeat = _start_heartbeat(log, heartbeat_stop)
         client: ManagedFlashCliProcess | None = None
@@ -776,10 +866,22 @@ class SubtitleEraseAdapter:
                 ffprobe_bin=tools.ffprobe,
                 frames_dir=erased_dir,
                 source_video=input_path,
-                output_path=clean_abs,
+                output_path=erased_abs,
                 fps=fps,
                 timeout_s=float(timeout_s),
             )
+            if base_path is not None:
+                if log is not None:
+                    log("runner", "擦除补丁回填纯净版")
+                _composite_erased_patch(
+                    ffmpeg_bin=tools.ffmpeg,
+                    base_video=base_path,
+                    erased_video=erased_abs,
+                    positions_path=positions_path,
+                    fps=fps,
+                    output_path=clean_abs,
+                    timeout_s=float(timeout_s),
+                )
             if log is not None:
                 log("runner", "擦除完成，干净视频已生成")
 

@@ -143,6 +143,15 @@ func sliceReferenceAudio(ctx context.Context, src, dst string, startMs, endMs in
 	return ffmpegSlice(ctx, src, dst, startMs, endMs)
 }
 
+func isLikelyAudioFile(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".wav", ".mp3", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".aiff", ".aif":
+		return true
+	default:
+		return isWAVFile(path)
+	}
+}
+
 func isWAVFile(path string) bool {
 	f, err := os.Open(path)
 	if err != nil {
@@ -154,6 +163,32 @@ func isWAVFile(path string) bool {
 		return false
 	}
 	return string(header[0:4]) == "RIFF" && string(header[8:12]) == "WAVE"
+}
+
+// extractAudio 把视频/任意媒体中的音轨转成 16-bit PCM WAV，供 OmniVoice
+// 在“整段参考”回退时使用。直接传视频给 reference_audio 会被网关判定不可解码。
+func extractAudio(ctx context.Context, src, dst string) error {
+	binary := strings.TrimSpace(os.Getenv("FFMPEG_BIN"))
+	if binary == "" {
+		found, err := exec.LookPath("ffmpeg")
+		if err != nil || found == "" {
+			return fmt.Errorf("openai: ffmpeg unavailable for reference conversion")
+		}
+		binary = found
+	}
+	cmd := exec.CommandContext(ctx, binary,
+		"-y",
+		"-i", src,
+		"-vn",
+		"-c:a", "pcm_s16le",
+		dst,
+	)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("openai: ffmpeg extract audio failed: %v", err)
+	} else if len(output) == 0 && !fileExists(dst) {
+		return fmt.Errorf("openai: ffmpeg extract audio produced no output")
+	}
+	return nil
 }
 
 func ffmpegSlice(ctx context.Context, src, dst string, startMs, endMs int64) error {

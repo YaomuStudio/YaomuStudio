@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { t, tCount } from "@/i18n";
 import { fallbackErrorNotice, messageNotice, renderNotice, type SafeNotice } from "@/i18n/notice";
@@ -156,18 +156,6 @@ const hasFacetFilters = computed(
 );
 const hasFilters = computed(() => hasSearch.value || hasFacetFilters.value);
 
-const visibleProjects = computed<ProjectSummary[]>(() =>
-  filteredProjects.value.slice(0, visibleLimit.value),
-);
-const hasMoreProjects = computed(() => filteredProjects.value.length > visibleLimit.value);
-
-function showMoreProjects(): void {
-  visibleLimit.value += PAGE_SIZE;
-}
-
-const PAGE_SIZE = 24;
-const visibleLimit = ref(PAGE_SIZE);
-
 const filteredProjects = computed<ProjectSummary[]>(() => {
   const query = normalizeSearch(searchQuery.value);
   return sortedProjects.value.filter((project) => {
@@ -195,9 +183,62 @@ const filteredProjects = computed<ProjectSummary[]>(() => {
   });
 });
 
-watch(sortMode, (value) => saveSortMode(value));
+const PAGE_SIZE = 12;
+const currentPage = ref(1);
+const jumpInput = ref("");
+const listTop = ref<HTMLElement | null>(null);
+
+const totalPages = computed(() =>
+  Math.max(1, Math.ceil(filteredProjects.value.length / PAGE_SIZE)),
+);
+
+const visibleProjects = computed<ProjectSummary[]>(() => {
+  const start = (currentPage.value - 1) * PAGE_SIZE;
+  return filteredProjects.value.slice(start, start + PAGE_SIZE);
+});
+
+/** 页码窗口：页数少时全展示，多时显示首尾与当前页附近。 */
+const pageItems = computed<Array<number | "left-ellipsis" | "right-ellipsis">>(() => {
+  const total = totalPages.value;
+  const current = currentPage.value;
+  if (total <= 7) {
+    return Array.from({ length: total }, (_, index) => index + 1);
+  }
+  const pages: Array<number | "left-ellipsis" | "right-ellipsis"> = [1];
+  if (current > 3) pages.push("left-ellipsis");
+  const start = Math.max(2, current - 1);
+  const end = Math.min(total - 1, current + 1);
+  for (let page = start; page <= end; page += 1) pages.push(page);
+  if (current < total - 2) pages.push("right-ellipsis");
+  pages.push(total);
+  return pages;
+});
+
+function goToPage(page: number): void {
+  const next = Math.min(Math.max(1, page), totalPages.value);
+  if (next === currentPage.value) return;
+  currentPage.value = next;
+  void nextTick(() => {
+    listTop.value?.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+}
+
+function jumpToPage(): void {
+  const parsed = Number.parseInt(jumpInput.value, 10);
+  jumpInput.value = "";
+  if (!Number.isFinite(parsed)) return;
+  goToPage(parsed);
+}
+
+watch(sortMode, (value) => {
+  saveSortMode(value);
+  currentPage.value = 1;
+});
 watch([searchQuery, typeFilter, statusFilter], () => {
-  visibleLimit.value = PAGE_SIZE;
+  currentPage.value = 1;
+});
+watch(totalPages, (total) => {
+  if (currentPage.value > total) currentPage.value = total;
 });
 
 function applySearch(): void {
@@ -444,7 +485,7 @@ function openFolder(name: string): void {
 
 
 
-    <div class="section-head">
+    <div ref="listTop" class="section-head">
       <h2 class="section-title">{{ t("projects.list.title") }}</h2>
       <span class="muted">
         <bdi v-if="hasFilters">{{
@@ -571,16 +612,74 @@ function openFolder(name: string): void {
         @delete="requestDelete(project)"
       />
     </div>
-    <div v-if="hasMoreProjects" class="list-more">
+    <nav
+      v-if="totalPages > 1"
+      class="pager"
+      data-testid="project-pagination"
+      :aria-label="t('projects.list.title')"
+    >
       <YmButton
         variant="secondary"
-        size="sm"
-        data-testid="project-show-more"
-        @click="showMoreProjects"
-      >
-        {{ t("projects.showMore") }}
-      </YmButton>
-    </div>
+        size="md"
+        icon="chevron-left"
+        :disabled="currentPage <= 1"
+        :aria-label="t('projects.pagination.previous')"
+        data-testid="project-page-prev"
+        @click="goToPage(currentPage - 1)"
+      />
+      <div class="pager__pages">
+        <template v-for="item in pageItems" :key="item">
+          <span v-if="typeof item !== 'number'" class="pager__ellipsis">…</span>
+          <button
+            v-else
+            type="button"
+            class="pager__page"
+            :class="{ 'is-active': item === currentPage }"
+            :aria-current="item === currentPage ? 'page' : undefined"
+            :aria-label="t('projects.pagination.page', { page: item, total: totalPages })"
+            :data-testid="`project-page-${item}`"
+            @click="goToPage(item)"
+          >
+            {{ item }}
+          </button>
+        </template>
+      </div>
+      <YmButton
+        variant="secondary"
+        size="md"
+        icon="chevron-right"
+        :disabled="currentPage >= totalPages"
+        :aria-label="t('projects.pagination.next')"
+        data-testid="project-page-next"
+        @click="goToPage(currentPage + 1)"
+      />
+      <span class="pager__status">
+        {{ t("projects.pagination.page", { page: currentPage, total: totalPages }) }}
+      </span>
+      <div class="pager__jump">
+        <input
+          v-model="jumpInput"
+          type="number"
+          min="1"
+          :max="totalPages"
+          inputmode="numeric"
+          class="pager__jump-input"
+          :aria-label="t('projects.pagination.jumpAria')"
+          :placeholder="t('projects.pagination.jumpPlaceholder')"
+          data-testid="project-page-jump"
+          @keydown.enter.prevent="jumpToPage"
+        />
+        <YmButton
+          size="md"
+          variant="secondary"
+          data-testid="project-page-go"
+          :aria-label="t('projects.pagination.jumpAria')"
+          @click="jumpToPage"
+        >
+          {{ t("projects.pagination.jump") }}
+        </YmButton>
+      </div>
+    </nav>
 
     <YmDialog
       :model-value="createOpen"
@@ -728,10 +827,10 @@ function openFolder(name: string): void {
   align-items: center;
   gap: 6px;
   width: 260px;
-  height: 34px;
+  height: var(--control-height-md);
   padding: 0 8px 0 10px;
   border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
+  border-radius: var(--control-radius);
   background: var(--color-surface);
   color: var(--color-text-faint);
 }
@@ -745,11 +844,13 @@ function openFolder(name: string): void {
 .project-search__input {
   flex: 1;
   min-width: 0;
+  height: 100%;
   border: 0;
   outline: none;
   background: transparent;
   color: var(--color-text);
   font: inherit;
+  font-size: var(--control-font-size);
 }
 .project-search__input:focus-visible,
 .project-search__clear:focus-visible {
@@ -923,5 +1024,87 @@ function openFolder(name: string): void {
   display: flex;
   justify-content: center;
   margin-top: var(--space-3);
+}
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  width: 100%;
+  box-sizing: border-box;
+  padding: var(--space-3) var(--space-4);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+}
+.pager__pages {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.pager__page {
+  min-width: var(--control-height-md);
+  height: var(--control-height-md);
+  padding: 0 8px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--control-radius);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--control-font-size);
+  cursor: pointer;
+  transition:
+    background var(--motion-duration-base) var(--motion-ease-out),
+    border-color var(--motion-duration-base) var(--motion-ease-out),
+    color var(--motion-duration-base) var(--motion-ease-out);
+}
+.pager__page:hover {
+  background: var(--color-surface-2);
+}
+.pager__page.is-active {
+  border-color: var(--color-primary);
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+  font-weight: 600;
+  cursor: default;
+}
+.pager__ellipsis {
+  padding: 0 2px;
+  color: var(--color-text-faint);
+}
+.pager__status {
+  margin-left: var(--space-2);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+.pager__jump {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-left: var(--space-1);
+}
+.pager__jump-input {
+  width: 56px;
+  height: var(--control-height-md);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--control-radius);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--control-font-size);
+  text-align: center;
+  appearance: textfield;
+}
+.pager__jump-input:focus {
+  outline: 2px solid var(--color-primary-soft);
+  outline-offset: 1px;
+  border-color: var(--color-primary);
+}
+.pager__jump-input::-webkit-inner-spin-button,
+.pager__jump-input::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
 }
 </style>

@@ -50,7 +50,8 @@ func TestProjectCardsCoreFields(t *testing.T) {
 	if run.ModeType != "full_pipeline" {
 		t.Fatalf("mode_type = %q, want full_pipeline", run.ModeType)
 	}
-	if run.Params == nil || run.Params.ExtractMode != domain.ExtractModeASR || run.Params.ASRLanguage != "zh" {
+	if run.Params == nil || run.Params.ExtractMode != domain.ExtractModeASROCR ||
+		run.Params.OCRLanguage != domain.OCRLanguageChinese || run.Params.ASRLanguage != "zh" {
 		t.Fatalf("params = %+v", run.Params)
 	}
 

@@ -309,7 +309,7 @@ onBeforeUnmount(() => {
             v-else-if="slot.jobState === 'failed'"
             size="sm"
             :loading="busySlot === slot.slot"
-            :disabled="!view.reachable || (busySlot !== null && busySlot !== slot.slot)"
+            :disabled="!view.reachable"
             @click="runSlot(slot.slot, 'preload')"
           >
             {{ t("common.retry") }}
@@ -319,7 +319,7 @@ onBeforeUnmount(() => {
             variant="secondary"
             size="sm"
             :loading="busySlot === slot.slot"
-            :disabled="!view.reachable || (busySlot !== null && busySlot !== slot.slot)"
+            :disabled="!view.reachable"
             @click="runSlot(slot.slot, 'unload')"
           >
             {{ t("models.gateway.unload") }}
@@ -328,7 +328,7 @@ onBeforeUnmount(() => {
             v-else
             size="sm"
             :loading="busySlot === slot.slot"
-            :disabled="!view.reachable || (busySlot !== null && busySlot !== slot.slot)"
+            :disabled="!view.reachable"
             @click="runSlot(slot.slot, 'preload')"
           >
             {{ t("models.gateway.preload") }}

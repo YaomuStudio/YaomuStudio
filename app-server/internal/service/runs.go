@@ -80,6 +80,43 @@ func normalizeRunSourceLanguage(in CreateWorkflowRunInput) CreateWorkflowRunInpu
 	return in
 }
 
+// normalizeFullPipelineExtract 让全流程固定为 OCR+ASR：05 擦除必须依赖 OCR 定位，
+// 仅 ASR 或复用字幕都不会产生 subtitle_positions。产品流程也已固定为 OCR+ASR。
+func normalizeFullPipelineExtract(in CreateWorkflowRunInput) CreateWorkflowRunInput {
+	if canonicalTemplateID(in.template()) != templateFullPipeline {
+		return in
+	}
+	ocrLanguage := defaultOCRLanguage(in.SourceLanguage)
+	quality := domain.OCRQualityStandard
+	if in.Extract != nil {
+		if in.Extract.OCRLanguage != "" && in.Extract.OCRLanguage.Valid() {
+			ocrLanguage = in.Extract.OCRLanguage
+		}
+		if in.Extract.OCRQuality != "" && in.Extract.OCRQuality.Valid() {
+			quality = in.Extract.OCRQuality
+		}
+	}
+	in.Extract = &domain.ExtractOptions{
+		Mode:        domain.ExtractModeASROCR,
+		OCRLanguage: ocrLanguage,
+		OCRQuality:  quality,
+	}
+	return in
+}
+
+func defaultOCRLanguage(source string) domain.OCRLanguage {
+	switch strings.ToLower(strings.TrimSpace(source)) {
+	case "en", "english":
+		return domain.OCRLanguageEnglish
+	case "ja", "japanese":
+		return domain.OCRLanguageJapanese
+	case "zh-tw", "zh-hant", "chinese_traditional":
+		return domain.OCRLanguageChineseTraditional
+	default:
+		return domain.OCRLanguageChinese
+	}
+}
+
 func validateRunInput(in CreateWorkflowRunInput) error {
 	if strings.TrimSpace(in.ProjectID) == "" {
 		return invalidRequestf("project_id required")
@@ -197,6 +234,7 @@ type preflightQuerier interface {
 // Preflight 评估任务/运行计划（只读，200）。
 func (s *Service) Preflight(ctx context.Context, in CreateWorkflowRunInput) (domain.PreflightResult, error) {
 	in = normalizeRunSourceLanguage(in)
+	in = normalizeFullPipelineExtract(in)
 	if err := validateRunInput(in); err != nil {
 		return domain.PreflightResult{}, err
 	}
@@ -206,6 +244,7 @@ func (s *Service) Preflight(ctx context.Context, in CreateWorkflowRunInput) (dom
 // preflightWith 在指定仓储上评估；includeBusy 决定是否检查动态资源占用。
 func (s *Service) preflightWith(ctx context.Context, q preflightQuerier, in CreateWorkflowRunInput, includeBusy bool) (domain.PreflightResult, error) {
 	in = normalizeRunSourceLanguage(in)
+	in = normalizeFullPipelineExtract(in)
 	if err := validateRunInput(in); err != nil {
 		return domain.PreflightResult{}, err
 	}
@@ -725,6 +764,7 @@ func (s *Service) GetWorkflowRun(ctx context.Context, id string) (domain.Workflo
 // CreateWorkflowRun 创建业务计划（201）；提交时重新预检，条件变化返回 PREFLIGHT_STALE。
 func (s *Service) CreateWorkflowRun(ctx context.Context, idem Idem, in CreateWorkflowRunInput) (Response, error) {
 	in = normalizeRunSourceLanguage(in)
+	in = normalizeFullPipelineExtract(in)
 	if err := validateRunInput(in); err != nil {
 		return Response{}, err
 	}

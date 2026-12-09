@@ -12,7 +12,7 @@ import type {
   RunStatus,
   WorkflowRun,
 } from "@/domain/types";
-import { targetLanguageName } from "@/domain/languages";
+import { displayLanguageName } from "@/domain/languages";
 import { runOptionValueText } from "@/domain/runOptions";
 import { projectTypeKeyFromMode } from "@/domain/projects";
 import {
@@ -55,7 +55,12 @@ const detail = ref<Project | undefined>();
 const nowTick = ref(Date.now());
 let tickTimer: number | undefined;
 
-const ACTIVE_RUN_STATUSES: RunStatus[] = ["QUEUED", "RUNNING", "PAUSE_REQUESTED"];
+const ACTIVE_RUN_STATUSES: RunStatus[] = [
+  "QUEUED",
+  "RUNNING",
+  "PAUSE_REQUESTED",
+  "WAITING_REVIEW",
+];
 
 onMounted(() => {
   tickTimer = window.setInterval(() => {
@@ -68,6 +73,12 @@ onBeforeUnmount(() => {
 });
 
 const run = computed(() => latestRun(detail.value));
+/** 原文字幕命名需要每个 Run 冻结的提取方式。 */
+const extractModeByRunId = computed<Record<string, string>>(() =>
+  Object.fromEntries(
+    (detail.value?.runs ?? []).map((item) => [item.id, item.params?.extractMode ?? ""]),
+  ),
+);
 
 /** 摘要缺失最近运行状态时回退到详情里的最新 Run，旧 Core 也能显示右上角状态。 */
 const statusValue = computed(() => props.project.latestRunStatus ?? run.value?.status);
@@ -80,6 +91,7 @@ const STATUS_BUCKET_TONES: Record<ProjectStatusBucket, Tone> = {
   failed: "error",
 };
 const statusBucket = computed(() => projectStatusBucket(statusValue.value));
+// 项目只有四态；WAITING_REVIEW 归入制作中，并显示 loading，避免“制作中但没进度”的矛盾。
 const statusTone = computed(() => STATUS_BUCKET_TONES[statusBucket.value]);
 const statusLabel = computed(() => t(`projects.filter.status.${statusBucket.value}`));
 
@@ -147,7 +159,7 @@ const waitMinutes = computed(() => {
 /** 目标语言 chips：只用 Run 语言/多次 Run 语言并集，不退回项目轨道。 */
 const targetLangChips = computed(() => {
   const langs = run.value?.languages.length ? run.value.languages : mergedLanguages.value;
-  return langs.map((code) => ({ code, label: targetLanguageName(code, getLocale()) }));
+  return langs.map((code) => ({ code, label: displayLanguageName(code, getLocale()) }));
 });
 
 /** und/auto 等是“未判定”占位，不是可展示语言；分离、擦除等无语言任务不应出现语言行。 */
@@ -431,7 +443,7 @@ watch(
 
 function langName(code: string): string {
   // 跟随界面语言并做别名解析：zh → 简体中文，绝不回退成裸码。
-  return targetLanguageName(code, getLocale());
+  return displayLanguageName(code, getLocale());
 }
 
 function latestRun(project?: Project): WorkflowRun | undefined {
@@ -486,6 +498,7 @@ const downloadItems = computed(() =>
     assets: detail.value?.assets ?? [],
     simpleType: simpleType.value,
     allowedGroups: allowedDownloadGroups.value,
+    extractModeByRunId: extractModeByRunId.value,
   }),
 );
 
@@ -494,15 +507,31 @@ const activeProductId = ref("");
 const productText = ref("");
 const productError = ref<SafeNotice | null>(null);
 const productErrorText = computed(() => renderNotice(productError.value));
+/**
+ * 预览与下载解耦：下载按能力分组收敛，预览必须覆盖项目里所有已就绪素材。
+ * 失败/未完成项目也常只有原片、人声或半成品，不能因为下载门控而失去预览入口。
+ */
+const previewItems = computed(() =>
+  buildProjectDownloadItems({
+    projectName: props.project.name,
+    assets: detail.value?.assets ?? [],
+    simpleType: "",
+    allowedGroups: ["video", "audio", "subtitle"] as DownloadGroup[],
+    extractModeByRunId: extractModeByRunId.value,
+  }),
+);
 const previewTabs = computed(() =>
-  downloadItems.value.filter((item) => canPreview(item.asset)),
+  previewItems.value.filter((item) => canPreview(item.asset)),
 );
 const activeProduct = computed(
   () => previewTabs.value.find((item) => item.asset.id === activeProductId.value),
 );
 const productPreviewTitle = computed(() => {
-  if (primaryTypeKey.value === "clone") return t("workbench.card.previewAudio");
-  if (primaryTypeKey.value === "translate") return t("workbench.card.previewSubtitle");
+  const first = previewTabs.value[0]?.asset;
+  if (first?.type === "audio" || first?.type === "audio_track") {
+    return t("workbench.card.previewAudio");
+  }
+  if (first?.type === "subtitle") return t("workbench.card.previewSubtitle");
   return t("workbench.card.previewVideo");
 });
 
@@ -600,7 +629,6 @@ async function downloadAsset(asset: Asset, filename?: string): Promise<void> {
         v-if="!isProducing && previewTabs.length"
         type="button"
         class="recent-card__play"
-        :class="{ 'is-always': statusBucket === 'completed' }"
         :aria-label="productPreviewTitle"
         @click.stop="openProductPreview"
       >
@@ -1141,7 +1169,7 @@ async function downloadAsset(asset: Asset, filename?: string): Promise<void> {
   position: absolute;
   top: 50%;
   left: 50%;
-  z-index: 3;
+  z-index: 4;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1151,14 +1179,13 @@ async function downloadAsset(asset: Asset, filename?: string): Promise<void> {
   background: rgba(0, 0, 0, 0.55);
   color: #fff;
   backdrop-filter: blur(4px);
-  opacity: 0;
-  transform: translate(-50%, -50%) scale(0.9);
-  transition: opacity var(--motion-duration-base) var(--motion-ease-out), transform var(--motion-duration-base) var(--motion-ease-out);
-}
-.recent-card:hover .recent-card__play,
-.recent-card__play.is-always {
   opacity: 1;
   transform: translate(-50%, -50%) scale(1);
+  transition: transform var(--motion-duration-base) var(--motion-ease-out), background var(--motion-duration-base) var(--motion-ease-out);
+}
+.recent-card__play:hover {
+  background: rgba(0, 0, 0, 0.72);
+  transform: translate(-50%, -50%) scale(1.06);
 }
 .recent-card__producing {
   position: absolute;

@@ -320,6 +320,13 @@ const ROUTES: Record<string, ApiRoute> = {
     body: (args) => objectArg(args, 1, "revision"),
     idempotent: true,
   },
+  executeEraseBlocks: {
+    method: "POST",
+    path: (args) => `/api/v1/projects/${idArg(args, 0, "projectId")}/erase-blocks/execute`,
+    body: (args) => objectArg(args, 1, "eraseBlocks"),
+    idempotent: true,
+    timeoutMs: SUBMIT_TIMEOUT_MS,
+  },
   importSubtitleTrack: {
     method: "POST",
     path: () => "/api/v1/subtitle-tracks/imports",

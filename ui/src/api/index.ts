@@ -52,6 +52,7 @@ const BRIDGE_METHODS = {
   getSnapshot: true,
   getExecutionLog: true,
   saveSubtitle: true,
+  executeEraseBlocks: true,
   generateCandidates: true,
   listCandidates: true,
   selectCandidate: true,

@@ -688,6 +688,12 @@ function createRuntimeController(dataDir: string): RuntimeController {
           voiceCloneScript,
         }),
       };
+      // Linux 本地网关兼容：系统 flashserver 常以独立用户运行，应用数据目录对其
+      // 不可访问。把临时 work 目录放到系统临时目录，网关与 Core 共同可见。
+      if (process.platform === "linux" && !runtimeEnv.YAOMU_WORK_DIR) {
+        runtimeEnv.YAOMU_WORK_DIR =
+          process.env.YAOMU_WORK_DIR ?? path.join(app.getPath("temp"), "yaomu-work");
+      }
       if (runtimeEnv.YAOMU_WSL_RUNNER_COMMAND) {
         // 只记录来源类别与能力执行器选择；不输出完整 argv/env（可能含本机路径与配置）。
         log(

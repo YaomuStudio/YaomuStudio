@@ -189,7 +189,7 @@ func (s *Service) materializeFrozenSubtitle(
 		return "", changedAssetError()
 	}
 	directory := filepath.Join(s.workDir(), task.ID, "inputs")
-	if err := os.MkdirAll(directory, 0o700); err != nil {
+	if err := os.MkdirAll(directory, 0o755); err != nil {
 		return "", fmt.Errorf("create frozen staged input directory: %w", err)
 	}
 	if err := rejectSymlinkPath(s.workDir(), directory); err != nil {
@@ -245,7 +245,7 @@ func (s *Service) prepareInputAsset(ctx context.Context, taskID domain.ID, asset
 		return "", invalidRequestf("invalid execution input identity")
 	}
 	directory := filepath.Join(s.workDir(), taskID, "inputs")
-	if err := os.MkdirAll(directory, 0o700); err != nil {
+	if err := os.MkdirAll(directory, 0o755); err != nil {
 		return "", fmt.Errorf("create frozen input directory: %w", err)
 	}
 	if err := rejectSymlinkPath(s.workDir(), directory); err != nil {

@@ -9,9 +9,10 @@ import (
 
 // SeparatedStem 是 /v1/audio/separations 返回的一个 stem 产物。
 type SeparatedStem struct {
-	Type   string // voice / ambience
-	Format string // wav / mp3
-	Path   string // 服务端本地路径
+	Type       string // voice / ambience
+	Format     string // wav / mp3
+	Path       string // 服务端本地路径
+	DurationMs int64  // 输入/输出音频时长（毫秒），供产物 meta 使用
 }
 
 // Separate 调用音频分离，返回各 stem 的服务端本地路径。
@@ -26,7 +27,19 @@ func (c *Client) Separate(ctx context.Context, adapter modeladapter.Adapter, aud
 	if err != nil {
 		return nil, err
 	}
-	return parseStems(result.Object["stems"])
+	stems, err := parseStems(result.Object["stems"])
+	if err != nil {
+		return nil, err
+	}
+	if input, ok := result.Object["input"].(map[string]any); ok {
+		if duration, ok := input["duration"].(float64); ok && duration > 0 {
+			ms := int64(duration*1000 + 0.5)
+			for i := range stems {
+				stems[i].DurationMs = ms
+			}
+		}
+	}
+	return stems, nil
 }
 
 func parseStems(raw any) ([]SeparatedStem, error) {

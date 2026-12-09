@@ -603,7 +603,7 @@ func TestPipelineExtractRetryKeepsParams(t *testing.T) {
 			if item.InputDigest != task.InputDigest {
 				t.Fatalf("extract input digest changed across retry: %s -> %s", task.InputDigest, item.InputDigest)
 			}
-			assertExtractParams(t, item, "en", "asr", "")
+			assertExtractParams(t, item, "en", "asr_ocr", "english")
 		}
 	}
 	if extractTasks != 1 {
@@ -793,11 +793,16 @@ func TestPipelineReusesProvidedTracks(t *testing.T) {
 		t.Fatalf("GetWorkflowRun: %v", err)
 	}
 	for _, node := range current.Nodes {
-		if node.Key != domain.NodeKeySeparate && node.Key != domain.NodeKeyExtract {
-			continue
-		}
-		if node.Status != domain.NodeStatusReused {
-			t.Fatalf("node %s status = %s, want reused", node.Key, node.Status)
+		switch node.Key {
+		case domain.NodeKeySeparate:
+			if node.Status != domain.NodeStatusReused {
+				t.Fatalf("node %s status = %s, want reused", node.Key, node.Status)
+			}
+		case domain.NodeKeyExtract:
+			// 全流程含擦除：即使复用原文轨，04 仍必须产出 OCR positions。
+			if node.Status != domain.NodeStatusDone {
+				t.Fatalf("node %s status = %s, want done", node.Key, node.Status)
+			}
 		}
 	}
 	tasks, err := e.st.ListRunTasks(ctx, run.ID)
@@ -805,13 +810,20 @@ func TestPipelineReusesProvidedTracks(t *testing.T) {
 		t.Fatalf("ListRunTasks: %v", err)
 	}
 	var translate domain.Task
+	extractTasks := 0
 	for _, task := range tasks {
 		switch task.NodeKey {
-		case domain.NodeKeySeparate, domain.NodeKeyExtract:
-			t.Fatalf("node %s dispatched a task although the track is reused", task.NodeKey)
+		case domain.NodeKeySeparate:
+			t.Fatalf("node %s dispatched a task although the audio track is reused", task.NodeKey)
+		case domain.NodeKeyExtract:
+			extractTasks++
+			assertExtractParams(t, task, "en", "asr_ocr", "english")
 		case domain.NodeKeyTranslate:
 			translate = task
 		}
+	}
+	if extractTasks != 1 {
+		t.Fatalf("extract tasks = %d, want 1 for erase OCR", extractTasks)
 	}
 	if translate.ID == "" {
 		t.Fatal("translate task was not created from the reused transcription track")

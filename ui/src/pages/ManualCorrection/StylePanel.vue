@@ -4,21 +4,14 @@ import { t } from "@/i18n";
 import type { SubtitleStyle } from "@/domain/types";
 import YmSelect from "@/components/ui/YmSelect.vue";
 
-const props = withDefaults(
-  defineProps<{
-    modelValue: SubtitleStyle;
-    enabled: boolean;
-    /** 创建页只编辑自定义样式，不展示“沿用任务样式”开关；Boolean prop 缺省会被 Vue 转成 false，必须显式默认 true。 */
-    showInherit?: boolean;
-    /** 覆盖标题文案；默认是人工校正的“当前版本的字幕样式”。 */
-    title?: string;
-  }>(),
-  { showInherit: true },
-);
+const props = defineProps<{
+  modelValue: SubtitleStyle;
+  /** 覆盖标题文案；默认是人工校正的“当前版本的字幕样式”。 */
+  title?: string;
+}>();
 
 const emit = defineEmits<{
   "update:modelValue": [value: SubtitleStyle];
-  "update:enabled": [value: boolean];
 }>();
 
 function update(patch: Partial<SubtitleStyle>): void {
@@ -66,19 +59,8 @@ function updateShadow(patch: { color?: string; blur?: number; x?: number; y?: nu
 </script>
 
 <template>
-  <section class="style-panel" :class="{ 'is-disabled': !enabled }">
+  <section class="style-panel">
     <h2 class="style-panel__title">{{ title ?? t("mcs.style.title") }}</h2>
-    <label v-if="showInherit !== false" class="style-panel__toggle">
-      <input
-        type="checkbox"
-        :checked="enabled"
-        @change="emit('update:enabled', ($event.target as HTMLInputElement).checked)"
-      />
-      <span>{{ t("mcs.style.inherit") }}</span>
-    </label>
-    <p v-if="showInherit !== false && !enabled" class="style-panel__hint">
-      {{ t("mcs.style.inherited") }}
-    </p>
 
     <div class="style-grid">
       <label>
@@ -87,7 +69,6 @@ function updateShadow(patch: { color?: string; blur?: number; x?: number; y?: nu
           type="number"
           step="0.01"
           min="0"
-          :disabled="!enabled"
           :value="modelValue.x ?? ''"
           @input="onNumber('x', $event)"
         />
@@ -98,7 +79,6 @@ function updateShadow(patch: { color?: string; blur?: number; x?: number; y?: nu
           type="number"
           step="0.01"
           min="0"
-          :disabled="!enabled"
           :value="modelValue.y ?? ''"
           @input="onNumber('y', $event)"
         />
@@ -110,7 +90,6 @@ function updateShadow(patch: { color?: string; blur?: number; x?: number; y?: nu
           step="1"
           min="6"
           max="200"
-          :disabled="!enabled"
           :value="modelValue.fontSize ?? ''"
           @input="onNumber('fontSize', $event)"
         />
@@ -121,7 +100,6 @@ function updateShadow(patch: { color?: string; blur?: number; x?: number; y?: nu
           type="number"
           step="0.01"
           min="0"
-          :disabled="!enabled"
           :value="modelValue.lineSpacing ?? ''"
           @input="onNumber('lineSpacing', $event)"
         />
@@ -131,7 +109,6 @@ function updateShadow(patch: { color?: string; blur?: number; x?: number; y?: nu
         <input
           type="text"
           maxlength="64"
-          :disabled="!enabled"
           :value="modelValue.font ?? ''"
           @input="onText('font', $event)"
         />
@@ -139,7 +116,6 @@ function updateShadow(patch: { color?: string; blur?: number; x?: number; y?: nu
       <label>
         <span>{{ t("mcs.style.align") }}</span>
         <YmSelect
-          :disabled="!enabled"
           :model-value="modelValue.align ?? ''"
           :options="alignOptions"
           @update:model-value="onAlign"
@@ -148,7 +124,6 @@ function updateShadow(patch: { color?: string; blur?: number; x?: number; y?: nu
       <label class="style-panel__check">
         <input
           type="checkbox"
-          :disabled="!enabled"
           :checked="Boolean(modelValue.bold)"
           @change="onBoolean('bold', $event)"
         />
@@ -158,21 +133,8 @@ function updateShadow(patch: { color?: string; blur?: number; x?: number; y?: nu
         <span>{{ t("mcs.style.background") }}</span>
         <input
           type="text"
-          :disabled="!enabled"
           :value="modelValue.background ?? ''"
           @input="onText('background', $event)"
-        />
-      </label>
-      <label>
-        <span>{{ t("mcs.style.maxLines") }}</span>
-        <input
-          type="number"
-          step="1"
-          min="1"
-          max="4"
-          :disabled="!enabled"
-          :value="modelValue.maxTranslationLines ?? ''"
-          @input="onNumber('maxTranslationLines', $event)"
         />
       </label>
     </div>
@@ -183,7 +145,6 @@ function updateShadow(patch: { color?: string; blur?: number; x?: number; y?: nu
         <span>{{ t("mcs.style.outlineColor") }}</span>
         <input
           type="text"
-          :disabled="!enabled"
           :value="modelValue.outline?.color ?? ''"
           @input="updateOutline({ color: ($event.target as HTMLInputElement).value || undefined })"
         />
@@ -194,7 +155,6 @@ function updateShadow(patch: { color?: string; blur?: number; x?: number; y?: nu
           type="number"
           step="0.01"
           min="0"
-          :disabled="!enabled"
           :value="modelValue.outline?.width ?? ''"
           @input="updateOutline({ width: numberValue($event) })"
         />
@@ -207,7 +167,6 @@ function updateShadow(patch: { color?: string; blur?: number; x?: number; y?: nu
         <span>{{ t("mcs.style.shadowColor") }}</span>
         <input
           type="text"
-          :disabled="!enabled"
           :value="modelValue.shadow?.color ?? ''"
           @input="updateShadow({ color: ($event.target as HTMLInputElement).value || undefined })"
         />
@@ -218,7 +177,6 @@ function updateShadow(patch: { color?: string; blur?: number; x?: number; y?: nu
           type="number"
           step="0.01"
           min="0"
-          :disabled="!enabled"
           :value="modelValue.shadow?.blur ?? ''"
           @input="updateShadow({ blur: numberValue($event) })"
         />
@@ -228,7 +186,6 @@ function updateShadow(patch: { color?: string; blur?: number; x?: number; y?: nu
         <input
           type="number"
           step="0.01"
-          :disabled="!enabled"
           :value="modelValue.shadow?.x ?? ''"
           @input="updateShadow({ x: numberValue($event) })"
         />
@@ -238,7 +195,6 @@ function updateShadow(patch: { color?: string; blur?: number; x?: number; y?: nu
         <input
           type="number"
           step="0.01"
-          :disabled="!enabled"
           :value="modelValue.shadow?.y ?? ''"
           @input="updateShadow({ y: numberValue($event) })"
         />
@@ -257,24 +213,10 @@ function updateShadow(patch: { color?: string; blur?: number; x?: number; y?: nu
   border-radius: var(--radius-lg);
   background: var(--color-surface);
 }
-.style-panel.is-disabled {
-  opacity: 0.72;
-}
 .style-panel__title {
   margin: 0;
   font-size: var(--font-size-md);
   color: var(--color-text);
-}
-.style-panel__toggle {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  font-size: var(--font-size-sm);
-}
-.style-panel__hint {
-  margin: 0;
-  color: var(--color-text-faint);
-  font-size: var(--font-size-xs);
 }
 .style-panel__heading {
   margin: var(--space-2) 0 0;
@@ -298,12 +240,13 @@ function updateShadow(patch: { color?: string; blur?: number; x?: number; y?: nu
 }
 .style-grid input {
   min-width: 0;
-  padding: 6px 8px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-bg);
+  height: var(--control-height-md);
+  padding: 0 10px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--control-radius);
+  background: var(--color-surface);
   color: var(--color-text);
-  font-size: var(--font-size-sm);
+  font-size: var(--control-font-size);
 }
 .style-panel__check {
   flex-direction: row !important;

@@ -23,6 +23,8 @@ export type TrackChoice = "original" | "preview";
 export interface EditorRow {
   translation: Segment;
   original?: Segment;
+  /** 原文由多句合并展示（只读），避免编辑时覆盖单句来源。 */
+  originalMerged?: boolean;
 }
 
 /** 合并/拆分按钮的禁用原因（已翻译文案；存在即禁用）。 */

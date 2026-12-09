@@ -171,9 +171,9 @@ function toggleMaximize(): void {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
+  width: var(--control-height-md);
+  height: var(--control-height-md);
+  border-radius: var(--control-radius);
   color: var(--color-text-muted);
   transition:
     background var(--motion-duration-snap) var(--motion-ease-snap),

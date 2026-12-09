@@ -2,9 +2,7 @@
 import { computed } from "vue";
 import { t } from "@/i18n";
 import type { NodeStatus } from "@/domain/types";
-import { nodeStatusLabelKey, nodeStatusTone } from "@/domain/status";
 import type { SelectOption, TrackChoice } from "./types";
-import YmBadge from "@/components/ui/YmBadge.vue";
 import YmButton from "@/components/ui/YmButton.vue";
 import YmCheckbox from "@/components/ui/YmCheckbox.vue";
 import YmIcon from "@/components/ui/YmIcon.vue";
@@ -37,9 +35,6 @@ const trackOptions = computed<SelectOption[]>(() => [
   { value: "preview", label: t("pipeline.delivery.trackPreview") },
 ]);
 
-const reviewLabel = computed(() => t(nodeStatusLabelKey(props.reviewStatus)));
-const reviewTone = computed(() => nodeStatusTone(props.reviewStatus));
-
 const playLabel = computed(() => {
   if (props.playing) return t("pipeline.playback.pause");
   return t(
@@ -70,17 +65,6 @@ function onPreview(): void {
       <div class="delivery__titles">
         <h2 class="delivery__title">{{ t("pipeline.delivery.title") }}</h2>
         <p class="delivery__desc">{{ t("pipeline.delivery.desc") }}</p>
-      </div>
-      <div class="delivery__review">
-        <span class="delivery__review-label">{{ t("pipeline.delivery.reviewStatus") }}</span>
-        <YmBadge :tone="reviewTone">{{ reviewLabel }}</YmBadge>
-        <span
-          v-if="reviewHint"
-          class="delivery__review-hint"
-          data-testid="delivery-review-hint"
-        >
-          {{ reviewHint }}
-        </span>
       </div>
     </header>
 

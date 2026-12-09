@@ -250,6 +250,7 @@ func (s *Server) routeTable() []routeEntry {
 		{http.MethodGet, "/api/v1/workflow-runs/{id}", s.handleGetWorkflowRun},
 		{http.MethodPost, "/api/v1/workflow-runs/{id}/pause", s.handlePauseWorkflowRun},
 		{http.MethodPost, "/api/v1/workflow-runs/{id}/resume", s.handleResumeWorkflowRun},
+		{http.MethodPost, "/api/v1/projects/{id}/erase-blocks/execute", s.handleExecuteEraseBlocks},
 		{http.MethodGet, "/api/v1/tasks", s.handleListTasks},
 		{http.MethodPost, "/api/v1/tasks", s.handleCreateTask},
 		{http.MethodGet, "/api/v1/tasks/{id}", s.handleGetTask},

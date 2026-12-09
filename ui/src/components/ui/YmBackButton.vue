@@ -32,11 +32,11 @@ const accessibleLabel = computed(() => props.label || t("common.back"));
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 36px;
-  height: 36px;
+  width: var(--control-height-md);
+  height: var(--control-height-md);
   flex: none;
   border: 1px solid var(--color-border);
-  border-radius: 10px;
+  border-radius: var(--control-radius);
   background: var(--color-surface);
   color: var(--color-text-muted);
   transition:
@@ -48,7 +48,7 @@ const accessibleLabel = computed(() => props.label || t("common.back"));
   width: auto;
   padding-inline: 12px;
   gap: 6px;
-  font-size: var(--font-size-md);
+  font-size: var(--control-font-size);
   font-weight: 500;
 }
 .ym-back-button__text {

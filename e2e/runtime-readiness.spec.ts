@@ -256,9 +256,7 @@ test("keeps a held save and does not auto-submit when the host reconnects", asyn
   expect(await readLastSavedRevision(page)).toBeNull();
 
   await releaseSaveSubtitle(page);
-  await expect(
-    page.getByRole("status").filter({ hasText: "Correction saved." }),
-  ).toBeVisible();
+  await expect(page.locator(".mcs-status.mcs-top__save")).toContainText(/Saved/);
   expect(await readLastSavedRevision(page)).not.toBeNull();
   await expect(page.getByTestId("runtime-recovery-notice")).toHaveCount(0);
   // 显式保存成功后仍必须 hydrate 新 revision（force 只绕过 dirty，不绕过代次）。

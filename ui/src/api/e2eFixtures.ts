@@ -120,6 +120,8 @@ interface MockControl {
   environmentFailure?: boolean;
   /** 仅供 e2e 模拟预载 job 失败，返回该具体接口错误。 */
   modelPreloadError?: string;
+  /** 仅供 e2e 拉长预载请求，断言请求期间的按钮状态。 */
+  modelPreloadDelayMs?: number;
   /** 仅供 e2e 直接覆盖模型网关视图（如「已下载但残留失败 job」）。 */
   modelGatewayOverride?: ModelGatewayView;
   /** 仅供 e2e 断言 SRT 导入轨入参。 */
@@ -1861,6 +1863,10 @@ export const fixtureApi: YaoMuApi = {
     return clone(modelGatewayState);
   },
   async preloadModelSlot(slot) {
+    const delay = mockControl()?.modelPreloadDelayMs;
+    if (typeof delay === "number" && delay > 0) {
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
     const item = modelGatewayState.slots.find((entry) => entry.slot === slot);
     if (!item) throw invalidRequest();
     const failure = mockControl()?.modelPreloadError;
@@ -2933,6 +2939,10 @@ export const fixtureApi: YaoMuApi = {
         .map((gate) => ({ ...gate }));
     }
     return structuredClone(rev);
+  },
+
+  async executeEraseBlocks() {
+    return { taskIds: [], tasks: [] };
   },
 
   async generateCandidates(input): Promise<SegmentCandidateJob> {

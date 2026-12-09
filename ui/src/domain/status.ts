@@ -64,9 +64,8 @@ const RUN_LABEL: Record<RunStatus, string> = {
   RUNNING: "state.running",
   PAUSE_REQUESTED: "state.pauseRequested",
   PAUSED: "state.paused",
-  // 用户界面不展示“待审核”：内部 WAITING_REVIEW 仍用于审核门禁/下游派发，
-  // 显示层统一投影为“已完成”；人工校正作为操作入口，不作为状态。
-  WAITING_REVIEW: "state.succeeded",
+  // 用户界面只保留四态；内部等待审核归入制作中。
+  WAITING_REVIEW: "state.running",
   SUCCEEDED: "state.succeeded",
   PARTIAL: "state.partial",
   FAILED: "state.failed",
@@ -79,7 +78,7 @@ const RUN_TONE: Record<RunStatus, Tone> = {
   RUNNING: "info",
   PAUSE_REQUESTED: "warning",
   PAUSED: "warning",
-  WAITING_REVIEW: "success",
+  WAITING_REVIEW: "info",
   SUCCEEDED: "success",
   PARTIAL: "warning",
   FAILED: "error",
@@ -135,7 +134,7 @@ const PROJECT_STATUS_LABEL: Record<RunStatus, string> = {
   RUNNING: "state.running",
   PAUSE_REQUESTED: "state.running",
   PAUSED: "state.running",
-  WAITING_REVIEW: "state.succeeded",
+  WAITING_REVIEW: "state.running",
   SUCCEEDED: "state.succeeded",
   PARTIAL: "state.failed",
   FAILED: "state.failed",
@@ -148,7 +147,7 @@ const PROJECT_STATUS_TONE: Record<RunStatus, Tone> = {
   RUNNING: "info",
   PAUSE_REQUESTED: "info",
   PAUSED: "info",
-  WAITING_REVIEW: "success",
+  WAITING_REVIEW: "info",
   SUCCEEDED: "success",
   PARTIAL: "error",
   FAILED: "error",

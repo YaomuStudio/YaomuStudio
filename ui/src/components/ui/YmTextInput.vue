@@ -34,12 +34,13 @@ function onInput(e: Event): void {
 <style scoped>
 .ym-input {
   width: 100%;
-  height: 32px;
+  height: var(--control-height-md);
   padding: 0 10px;
   background: var(--color-surface);
   border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
+  border-radius: var(--control-radius);
   color: var(--color-text);
+  font-size: var(--control-font-size);
 }
 .ym-input::placeholder {
   color: var(--color-text-faint);

@@ -5,7 +5,7 @@ import { formatBytes, getLocale, t } from "@/i18n";
 import { errorText, preflightIssueKey } from "@/i18n/errorDisplay";
 import { revealFirstFieldError } from "@/domain/formFeedback";
 import { messageNotice, renderNotice, type SafeNotice } from "@/i18n/notice";
-import { TARGET_LANGUAGES, targetLanguageName } from "@/domain/languages";
+import { TARGET_LANGUAGES, displayLanguageName } from "@/domain/languages";
 import { detectFileLanguage } from "@/domain/subtitleLanguage";
 import type {
   Asset,
@@ -211,7 +211,7 @@ const translatedError = computed(() => {
 
 function languageLabel(code: string): string {
   // 统一语言口径：历史 english/chinese 也解析成界面语言的“英语/简体中文”。
-  return targetLanguageName(code, getLocale());
+  return displayLanguageName(code, getLocale());
 }
 
 function translatedLanguageLabel(file: TranslatedFile, index: number): string {

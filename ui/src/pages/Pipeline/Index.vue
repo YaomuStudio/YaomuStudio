@@ -28,12 +28,13 @@ import type {
   ReviewGate,
   Segment,
   SubtitleRevision,
+  SubtitleStyle,
   SubtitleTrack,
   Task,
   WorkflowRun,
 } from "@/domain/types";
 import { PIPELINE_NODE_KEYS } from "@/domain/capabilities";
-import { ASR_LANGUAGES, OCR_LANGUAGES, TARGET_LANGUAGES, targetLanguageName } from "@/domain/languages";
+import { ASR_LANGUAGES, OCR_LANGUAGES, TARGET_LANGUAGES, displayLanguageName } from "@/domain/languages";
 import {
   nodeStatusLabelKey,
   nodeStatusTone,
@@ -63,7 +64,6 @@ import YmButton from "@/components/ui/YmButton.vue";
 import YmEmpty from "@/components/ui/YmEmpty.vue";
 import YmIcon from "@/components/ui/YmIcon.vue";
 import YmNotice from "@/components/ui/YmNotice.vue";
-import YmSelect from "@/components/ui/YmSelect.vue";
 import YmSpinner from "@/components/ui/YmSpinner.vue";
 import YmStepper from "@/components/ui/YmStepper.vue";
 import YmTabs from "@/components/ui/YmTabs.vue";
@@ -131,6 +131,18 @@ const activeRunId = ref<string | null>(null);
 // ---- 步骤一：导入/提取 ----
 const sourceLanguage = ref("zh");
 const extractMode = ref<ExtractMode>("asr");
+const subtitleStyle = ref<SubtitleStyle>({
+  x: 0.5,
+  y: 0.85,
+  font: "Arial",
+  fontSize: 48,
+  lineSpacing: 0.2,
+  bold: false,
+  align: "center",
+  outline: { color: "#000000", width: 2 },
+  shadow: { color: "#000000", blur: 0, x: 0, y: 0 },
+  background: "",
+});
 const ocrLanguage = ref("chinese");
 const copyToProject = ref(true);
 
@@ -254,7 +266,7 @@ const candidateLanguage = computed(
 
 const translationLanguageLabel = computed(() =>
   translationTrack.value
-    ? targetLanguageName(translationTrack.value.language, getLocale())
+    ? displayLanguageName(translationTrack.value.language, getLocale())
     : targetLanguage.value,
 );
 
@@ -300,13 +312,30 @@ const mediaDurationMs = computed(() => {
 
 const durationLabel = computed(() => formatDuration(mediaDurationMs.value));
 
-const nodeStates = computed<PipelineNodeState[]>(() =>
-  PIPELINE_NODE_KEYS.map((key) => {
-    const node = currentRun.value?.nodes.find((candidate) => candidate.key === key);
-    if (node) return { ...node };
-    return { key, status: "pending", progress: 0 };
-  }),
+/** 全流程对外只展示六个业务阶段；01/02 是内部准备节点，不占用户流程。 */
+const FULL_PIPELINE_DISPLAY_KEYS: PipelineNodeKey[] = [
+  "03_separate",
+  "04_extract",
+  "05_erase",
+  "06_translate",
+  "07_clone",
+  "08_mix",
+];
+const isFullPipeline = computed(
+  () => !currentRun.value?.template || currentRun.value.template === "full_pipeline",
 );
+const nodeStates = computed<PipelineNodeState[]>(() => {
+  const runNodes = currentRun.value?.nodes;
+  const keys = isFullPipeline.value
+    ? FULL_PIPELINE_DISPLAY_KEYS
+    : runNodes && runNodes.length > 0
+      ? runNodes.map((node) => node.key)
+      : PIPELINE_NODE_KEYS;
+  return keys.map((key) => {
+    const node = runNodes?.find((candidate) => candidate.key === key);
+    return node ? { ...node } : { key, status: "pending", progress: 0 };
+  });
+});
 
 const currentNodeKey = computed<PipelineNodeKey | null>(() => {
   const running = nodeStates.value.find((node) => node.status === "running");
@@ -344,10 +373,10 @@ const runTone = computed<Tone>(() =>
 const sourceLanguageLabel = computed(() => {
   // 与素材/轨道同一口径：历史 english/chinese 也解析成界面语言的“英语/简体中文”。
   const code = currentRun.value?.sourceLanguage ?? sourceLanguage.value;
-  return code ? targetLanguageName(code, getLocale()) : "";
+  return code ? displayLanguageName(code, getLocale()) : "";
 });
 const targetLanguageLabels = computed(() =>
-  targetLanguages.value.map((code) => targetLanguageName(code, getLocale())).join(", "),
+  targetLanguages.value.map((code) => displayLanguageName(code, getLocale())).join(", "),
 );
 
 /** 导出语种候选：Run 的目标语种（缺省以第一个为准）。 */
@@ -356,7 +385,7 @@ const exportLanguageOptions = computed<SelectOption[]>(() => {
     currentRun.value?.languages && currentRun.value.languages.length > 0
       ? currentRun.value.languages
       : targetLanguages.value;
-  return codes.map((code) => ({ value: code, label: targetLanguageName(code, getLocale()) }));
+  return codes.map((code) => ({ value: code, label: displayLanguageName(code, getLocale()) }));
 });
 
 /** 字幕导出绑定导出语种的 translation 轨（Core 必须拿到冻结的 revision ID）。 */
@@ -374,9 +403,6 @@ const storageWarning = computed(() =>
   ),
 );
 
-const projectSelectOptions = computed<SelectOption[]>(() =>
-  projectOptions.value.map((item) => ({ value: item.id, label: item.name })),
-);
 
 /**
  * 06 翻译审核门槛：只认 Core 的 current_bindings 中与当前 Run、可见语种和
@@ -450,17 +476,11 @@ const steps = computed(() => [
   { key: "export", label: t("pipeline.step.export") },
 ]);
 
-const primaryLabel = computed(() => {
-  if (step.value === "import") return t("pipeline.primary.transcribe");
-  if (step.value === "config") return t("pipeline.primary.produce");
-  return t("pipeline.primary.export");
-});
+const primaryLabel = computed(() =>
+  currentRun.value ? t("mcs.title") : t("pipeline.primary.produce"),
+);
 
-const primaryIcon = computed(() => {
-  if (step.value === "import") return "wave";
-  if (step.value === "config") return "play";
-  return "download";
-});
+const primaryIcon = computed(() => (currentRun.value ? "subtitles" : "play"));
 
 const primaryDisabled = computed(
   () => loading.value || busy.value || importing.value || exporting.value || !project.value,
@@ -1405,9 +1425,8 @@ function applyRunQuery(): boolean {
           .filter((code) => TARGET_LANGUAGES.some((item) => item.code === code))
       : [];
   if (langs.length > 0) targetLanguages.value = langs;
-  if (query.erase === "dialog_only" || query.erase === "dialog_and_art") {
-    eraseMode.value = query.erase;
-  }
+  // 艺术字擦除暂不开放；旧链接带来的 dialog_and_art 也归一到仅对白字幕。
+  eraseMode.value = "dialog_only";
   const boolQuery = (value: unknown): boolean | undefined => {
     if (value === "1") return true;
     if (value === "0") return false;
@@ -1631,12 +1650,6 @@ async function refreshProject(options: { force?: boolean } = {}): Promise<Refres
 }
 
 /** 项目切换时清理旧审核/候选状态，避免把上一个项目的放行结果带过去。 */
-async function onProjectSelect(id: string): Promise<void> {
-  if (!id || id === projectId.value) return;
-  reviews.value = [];
-  deliveryConfirmed.value = false;
-  await selectProject(id);
-}
 
 async function createProjectFromEmpty(): Promise<void> {
   const name = newProjectName.value.trim();
@@ -1819,25 +1832,11 @@ function onPrimary(): void {
     setNotice(messageNotice("pipeline.project.none"), "error");
     return;
   }
-  if (step.value === "import") {
-    if (!sourceAsset.value) {
-      setNotice(
-        assets.value.length === 0
-          ? messageNotice("pipeline.notice.noAssets")
-          : messageNotice("pipeline.notice.noSource"),
-        "error",
-      );
-      return;
-    }
-    step.value = "config";
+  if (currentRun.value) {
+    void router.push(`/manual-correction/${projectId.value}`);
     return;
   }
-  if (step.value === "config") {
-    void startProduction();
-    return;
-  }
-  switchResultTab("delivery");
-  void startExport();
+  void startProduction();
 }
 
 async function importPaths(paths: string[]): Promise<boolean> {
@@ -2011,7 +2010,8 @@ function setReuseSubtitle(value: boolean): void {
   reuseSubtitle.value = value;
 }
 function setEraseMode(value: string): void {
-  if (value === "dialog_only" || value === "dialog_and_art") eraseMode.value = value;
+  // 艺术字擦除暂不开放。
+  if (value === "dialog_only") eraseMode.value = value;
 }
 function setValidateTimestamps(value: boolean): void {
   validateTimestamps.value = value;
@@ -2022,6 +2022,26 @@ function setAdjustDuration(value: boolean): void {
 function setBilingual(value: boolean): void {
   bilingual.value = value;
 }
+
+// 新建页把本次设置的字幕样式暂存到 sessionStorage，项目流水线首启时接管一次。
+watch(
+  projectId,
+  (id) => {
+    if (!id) return;
+    try {
+      const raw = sessionStorage.getItem(`yaomu.pipeline.style.${id}`);
+      if (!raw) return;
+      sessionStorage.removeItem(`yaomu.pipeline.style.${id}`);
+      const parsed = JSON.parse(raw) as SubtitleStyle;
+      if (parsed && typeof parsed === "object") {
+        subtitleStyle.value = { ...subtitleStyle.value, ...parsed };
+      }
+    } catch {
+      // 损坏/不可用时不阻断首启，保留默认样式。
+    }
+  },
+  { immediate: true },
+);
 
 async function startProduction(): Promise<void> {
   if (!project.value || !projectId.value) return;
@@ -2055,7 +2075,7 @@ async function startProduction(): Promise<void> {
     validateTimestamps: validateTimestamps.value,
     adjustDuration: adjustDuration.value,
     bilingual: bilingual.value,
-    // subtitleStyle：字幕样式字段契约待定，暂不提交，避免编造字段。
+    subtitleStyle: subtitleStyle.value,
   };
   busy.value = true;
   preflightWarnings.value = [];
@@ -2430,24 +2450,6 @@ onBeforeUnmount(() => {
     scaffold
     @primary="onPrimary"
   >
-    <template #actions>
-      <YmSelect
-        v-if="projectOptions.length"
-        class="project-select"
-        :aria-label="t('pipeline.project.emptyTitle')"
-        :model-value="projectId"
-        :options="projectSelectOptions"
-        :disabled="loading || projectsLoading"
-        @update:model-value="onProjectSelect"
-      />
-    </template>
-
-    <template #subheader>
-      <div class="flow-bar">
-        <YmStepper :steps="steps" :current="step" @update:current="onStepChange" />
-      </div>
-    </template>
-
     <template #config>
       <div class="config-col">
         <CapabilityAccessNotice access-key="pipeline" />
@@ -2543,7 +2545,6 @@ onBeforeUnmount(() => {
 
         <template v-else>
           <ImportStep
-            v-if="step === 'import'"
             :assets="assets"
             :source-asset-id="sourceAssetId"
             :source-asset-ids="sourceAssetIds"
@@ -2568,7 +2569,6 @@ onBeforeUnmount(() => {
           />
 
           <ConfigStep
-            v-else-if="step === 'config'"
             :project-name="projectName"
             :target-languages="targetLanguages"
             :target-options="TARGET_LANGUAGES"
@@ -2580,6 +2580,7 @@ onBeforeUnmount(() => {
             :validate-timestamps="validateTimestamps"
             :adjust-duration="adjustDuration"
             :bilingual="bilingual"
+            :subtitle-style="subtitleStyle"
             @update:project-name="onProjectName"
             @toggle-target="toggleTarget"
             @select-all-targets="selectAllTargets"
@@ -2590,200 +2591,9 @@ onBeforeUnmount(() => {
             @update:validate-timestamps="setValidateTimestamps"
             @update:adjust-duration="setAdjustDuration"
             @update:bilingual="setBilingual"
+            @update:subtitle-style="subtitleStyle = $event"
           />
 
-          <div v-else class="summary">
-            <div class="summary__head">
-              <h2 class="summary__title">{{ t("pipeline.summary.title") }}</h2>
-              <YmBadge :tone="runTone">{{ runLabel }}</YmBadge>
-            </div>
-            <dl class="summary__list">
-              <div class="summary__row">
-                <dt>{{ t("pipeline.summary.languages") }}</dt>
-                <dd>{{ sourceLanguageLabel }} → {{ targetLanguageLabels || "—" }}</dd>
-              </div>
-              <div class="summary__row">
-                <dt>{{ t("pipeline.summary.nodes") }}</dt>
-                <dd>
-                  {{ t("pipeline.summary.nodeCount", { done: doneNodeCount, total: nodeStates.length }) }}
-                </dd>
-              </div>
-              <div class="summary__row">
-                <dt>{{ t("pipeline.summary.segments") }}</dt>
-                <dd><bdi>{{ tCount("pipeline.editor.segmentCount", editorRows.length) }}</bdi></dd>
-              </div>
-              <div class="summary__row">
-                <dt>{{ t("pipeline.summary.translationReview") }}</dt>
-                <dd>
-                  <YmBadge :tone="nodeStateTone('06_translate')">
-                    {{ nodeStateLabel("06_translate") }}
-                  </YmBadge>
-                </dd>
-              </div>
-              <div class="summary__row">
-                <dt>{{ t("pipeline.summary.deliveryReview") }}</dt>
-                <dd>
-                  <YmBadge :tone="nodeStateTone('08_mix')">{{ nodeStateLabel("08_mix") }}</YmBadge>
-                </dd>
-              </div>
-            </dl>
-
-            <RunOptionsSummary :params="currentRun?.params" />
-
-            <YmBadge :tone="dirty ? 'warning' : 'success'">
-              {{ dirty ? t("pipeline.summary.unsaved") : t("pipeline.summary.saved") }}
-            </YmBadge>
-
-            <div
-              v-if="
-                translationCurrent ||
-                translationView.projectionUnknown ||
-                translationView.historicalGates.length > 0 ||
-                deliveryRows.length > 0 ||
-                deliveryView.projectionUnknown ||
-                deliveryView.historicalGates.length > 0 ||
-                reviewBlocked ||
-                reviewTerminalBlocked
-              "
-              class="review-gates"
-            >
-              <div
-                v-if="translationCurrent || translationView.projectionUnknown"
-                class="review-gate"
-                :data-testid="translationCurrent ? 'review-gate' : 'review-gate-unavailable'"
-                :data-review-id="translationCurrent?.gate.id"
-                data-source-kind="translation_revision"
-                :data-language="translationCurrent?.binding.language ?? candidateLanguage"
-              >
-                <span class="review-gate__label">{{ t("pipeline.summary.translationReview") }}</span>
-                <template v-if="translationCurrent">
-                  <YmBadge :tone="translationApproved ? 'success' : 'warning'">
-                    {{ t(translationApproved ? "state.approved" : "state.pending") }}
-                  </YmBadge>
-                  <YmButton
-                    v-if="!translationApproved"
-                    size="sm"
-                    variant="secondary"
-                    data-testid="review-approve"
-                    :data-review-id="translationCurrent.gate.id"
-                    :loading="reviewBusy"
-                    :disabled="reviewActionBlocked"
-                    :title="reviewActionTitle || undefined"
-                    @click="approveGate(translationCurrent.gate, translationCurrent.binding)"
-                  >
-                    {{ t("pipeline.review.approve") }}
-                  </YmButton>
-                </template>
-                <YmBadge v-else tone="warning">
-                  {{ t("pipeline.review.unavailable") }}
-                </YmBadge>
-              </div>
-
-              <div
-                v-for="row in deliveryRows"
-                :key="`${row.binding.sourceKind}:${row.binding.sourceId}`"
-                class="review-gate"
-                data-testid="review-gate"
-                :data-review-id="row.gate.id"
-                :data-source-kind="row.binding.sourceKind"
-                :data-language="row.binding.language"
-              >
-                <span class="review-gate__label">
-                  {{
-                    row.binding.sourceKind === "delivery_mix"
-                      ? t("pipeline.review.kindMix")
-                      : t("pipeline.review.kindSubtitle")
-                  }}
-                </span>
-                <YmBadge :tone="row.status === 'approved' ? 'success' : 'warning'">
-                  {{ t(row.status === "approved" ? "state.approved" : "state.pending") }}
-                </YmBadge>
-                <YmButton
-                  v-if="row.status === 'pending'"
-                  size="sm"
-                  variant="secondary"
-                  data-testid="review-approve"
-                  :data-review-id="row.gate.id"
-                  :loading="reviewBusy"
-                  :disabled="reviewActionBlocked"
-                  :title="reviewActionTitle || undefined"
-                  @click="approveGate(row.gate, row.binding)"
-                >
-                  {{ t("pipeline.review.approve") }}
-                </YmButton>
-              </div>
-
-              <div v-if="deliveryView.projectionUnknown" class="review-gate">
-                <span class="review-gate__label">{{ t("pipeline.summary.deliveryReview") }}</span>
-                <YmBadge tone="warning">{{ t("pipeline.review.unavailable") }}</YmBadge>
-              </div>
-
-              <p
-                v-if="deliveryRows.length > 1"
-                class="review-gate__hint"
-                data-testid="delivery-review-aggregate"
-                :data-aggregate="deliveryView.aggregate"
-                :data-relevant-aggregate="deliveryView.relevantAggregate"
-              >
-                {{
-                  deliveryView.aggregate === "approved"
-                    ? t("pipeline.review.allApproved")
-                    : deliveryView.relevantAggregate === "approved"
-                      ? t("pipeline.review.otherPending")
-                      : t("pipeline.review.somePending")
-                }}
-              </p>
-              <p
-                v-if="translationView.projectionUnknown || deliveryView.projectionUnknown"
-                class="review-gate__hint"
-                data-testid="review-projection-unknown"
-              >
-                {{ t("pipeline.review.projectionUnknown") }}
-              </p>
-              <p
-                v-else-if="
-                  translationView.historicalGates.length > 0 ||
-                  deliveryView.historicalGates.length > 0
-                "
-                class="review-gate__hint"
-                data-testid="review-history"
-                :data-history-count="
-                  translationView.historicalGates.length + deliveryView.historicalGates.length
-                "
-              >
-                {{ t("pipeline.review.historyHint") }}
-              </p>
-              <p
-                v-if="deliveryRows.length > 0 && !deliveryView.selectionMatched"
-                class="review-gate__hint"
-                data-testid="delivery-unmatched-hint"
-              >
-                {{ t("pipeline.review.deliveryUnmatched") }}
-              </p>
-              <p v-if="reviewBlocked" class="review-gate__blocked">
-                {{ reviewBlockedHint }}
-              </p>
-              <p v-else-if="reviewTerminalBlocked" class="review-gate__hint">
-                {{ t("pipeline.review.blockedTerminal") }}
-              </p>
-            </div>
-
-            <div class="summary__actions">
-              <YmButton block variant="secondary" icon="edit" @click="goStep('config')">
-                {{ t("pipeline.summary.editConfig") }}
-              </YmButton>
-              <YmButton block variant="ghost" icon="subtitles" @click="switchResultTab('editor')">
-                {{ t("pipeline.summary.openEditor") }}
-              </YmButton>
-              <YmButton block variant="ghost" icon="mic" @click="switchResultTab('candidates')">
-                {{ t("pipeline.summary.openCandidates") }}
-              </YmButton>
-              <YmButton block variant="ghost" icon="download" @click="switchResultTab('delivery')">
-                {{ t("pipeline.summary.openDelivery") }}
-              </YmButton>
-            </div>
-            <p class="summary__hint">{{ t("pipeline.summary.lockedHint") }}</p>
-          </div>
         </template>
       </div>
     </template>
@@ -2825,79 +2635,13 @@ onBeforeUnmount(() => {
             @select="onNodeSelect"
           />
 
-          <div v-if="step !== 'export'" class="guide">
+          <div v-if="!currentRun" class="guide">
             <YmEmpty icon="film" :title="guideTitle" :description="guideDesc" />
           </div>
 
           <template v-else>
-            <YmTabs
-              :model-value="resultTab"
-              :tabs="resultTabs"
-              id-prefix="pipeline-result"
-              @update:model-value="setResultTab"
-            />
-
-            <div
-              id="pipeline-result-panel-editor"
-              role="tabpanel"
-              aria-labelledby="pipeline-result-tab-editor"
-              :hidden="resultTab !== 'editor'"
-            >
-              <SubtitleEditor
-                v-if="resultTab === 'editor'"
-                :rows="editorRows"
-                :drafts="drafts"
-                :errors="rowErrors"
-                :selected-id="selectedSegmentId"
-                :dirty="dirty"
-                :saving="busy"
-                :has-track="translationTrack !== undefined"
-                :language-label="translationLanguageLabel"
-                :duration-label="durationLabel"
-                :playing-id="playingSegmentId"
-                :auditionable="auditionableSegments"
-                :actions="segmentActions"
-                @update:text="onSegmentText"
-                @update:time="onSegmentTime"
-                @select="selectSegment"
-                @audition="auditionSegment"
-                @merge="onMergeSegment"
-                @split="onSplitSegment"
-                @save="saveCorrections"
-              />
-            </div>
-
-            <div
-              id="pipeline-result-panel-candidates"
-              role="tabpanel"
-              aria-labelledby="pipeline-result-tab-candidates"
-              :hidden="resultTab !== 'candidates'"
-            >
-              <CandidatePanel
-                v-if="resultTab === 'candidates'"
-                :rows="editorRows"
-                :selected-id="selectedSegmentId"
-                :candidates="selectedCandidateList"
-                :loading="candidateLoading"
-                :selected-candidate-id="selectedCandidateId"
-                :language-label="translationLanguageLabel"
-                :error="candidateErrorText"
-                :generation-blocked="candidateGenerationBlockedHint"
-                :playing-candidate-id="playingCandidateId"
-                @select-segment="selectSegment"
-                @regenerate="regenerateCandidates"
-                @choose="chooseCandidate"
-                @audition="auditionCandidate"
-              />
-            </div>
-
-            <div
-              id="pipeline-result-panel-delivery"
-              role="tabpanel"
-              aria-labelledby="pipeline-result-tab-delivery"
-              :hidden="resultTab !== 'delivery'"
-            >
-              <div v-if="resultTab === 'delivery'" class="delivery-stack">
+            <div id="pipeline-result-panel-delivery">
+              <div class="delivery-stack">
                 <DeliveryPanel
                   :track-choice="trackChoice"
                   :confirmed="deliveryConfirmedValue"
@@ -2952,16 +2696,6 @@ onBeforeUnmount(() => {
               </div>
             </div>
 
-            <!-- 06/07 只出声不展示控件；交付页签在 DeliveryPanel 内展示可见播放器。 -->
-            <AssetPlayer
-              v-if="resultTab !== 'delivery' && playerSource"
-              :source="playerSource"
-              :playing="playback.playing"
-              :visible="false"
-              @update:playing="playback.playing = $event"
-              @update:current-ms="playback.currentMs = $event"
-              @error="onPlaybackError"
-            />
           </template>
         </template>
       </div>

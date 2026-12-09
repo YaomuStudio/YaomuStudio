@@ -109,6 +109,20 @@ func mergeOCRWithASR(ocrSrt, asrSrt string) string {
 	for i := range corrected {
 		corrected[i] = ocr[i].text
 	}
+	// 预计算每条 ASR 句覆盖了多少条 OCR 行：ASR 整段往往是一条长句，
+	// 若把它塞进第一条 OCR 行，会把后面 OCR 行的内容重复到第一行。
+	asrCoverCount := make([]int, len(asr))
+	for _, o := range ocr {
+		ocrDur := o.end - o.start
+		if ocrDur <= 0 {
+			continue
+		}
+		for ai, a := range asr {
+			if cueOverlap(o, a)/ocrDur >= 0.8 {
+				asrCoverCount[ai]++
+			}
+		}
+	}
 	used := make([]bool, len(asr))
 	for oi, o := range ocr {
 		ocrDur := o.end - o.start
@@ -123,11 +137,18 @@ func mergeOCRWithASR(ocrSrt, asrSrt string) string {
 				best = ai
 			}
 		}
-		if best >= 0 && ocrDur > 0 && bestOverlap/ocrDur >= 0.5 {
-			used[best] = true
-			if text := strings.TrimSpace(asr[best].text); text != "" {
-				corrected[oi] = text
-			}
+		if best < 0 || ocrDur <= 0 || bestOverlap/ocrDur < 0.8 {
+			continue
+		}
+		// 只接受 1:1 对齐：ASR 句不能同时覆盖多条 OCR 行，且 ASR 句本身也要
+		// 基本落在这一行内。否则保留 OCR 原文，避免整段 ASR 文本重复落到首行。
+		asrDur := asr[best].end - asr[best].start
+		if asrCoverCount[best] != 1 || asrDur <= 0 || bestOverlap/asrDur < 0.8 {
+			continue
+		}
+		used[best] = true
+		if text := strings.TrimSpace(asr[best].text); text != "" {
+			corrected[oi] = text
 		}
 	}
 	cues := make([]subtitleCue, 0, len(ocr))

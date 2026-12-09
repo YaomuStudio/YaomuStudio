@@ -448,6 +448,8 @@ func copyWithDigest(source, destination string) (string, string, error) {
 	if err != nil {
 		return "", "", fmt.Errorf("create temp file: %w", err)
 	}
+	// 本地网关（Linux）可能以独立用户读取/写入工作文件；默认 0600 会拒绝跨用户访问。
+	_ = tmp.Chmod(0o644)
 	tmpPath := tmp.Name()
 	cleanup := func() {
 		_ = tmp.Close()
