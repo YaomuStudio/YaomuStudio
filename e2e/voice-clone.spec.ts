@@ -158,13 +158,13 @@ test("shows a readable no-candidate state", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Save audio" })).toHaveCount(0);
 });
 
-test("keeps duration adjustment unavailable and shows frozen run options", async ({ page }) => {
+test("keeps duration adjustment off by default and shows frozen run options", async ({ page }) => {
   await openClone(page);
 
   const adjust = page.getByRole("checkbox", { name: "Dynamic duration adjustment" });
   const validate = page.getByRole("checkbox", { name: "Validate subtitle timestamps" });
   await expect(adjust).not.toBeChecked();
-  await expect(adjust).toBeDisabled();
+  await expect(adjust).toBeEnabled();
   await expect(validate).not.toBeChecked();
 
   // 时间戳校验仍可切换，并传入实际选择。
