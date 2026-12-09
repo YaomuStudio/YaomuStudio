@@ -124,8 +124,17 @@ export function resolveHostRuntimeEnv(input: HostRuntimeInput): HostRuntimeResul
     injected.YAOMU_VOICE_CLONE_SCRIPT = voiceClone;
   }
 
-  // Linux 模型执行 best-effort：显式路径优先，其次 PATH；不下载、不猜参数。
+  // Linux 模型执行 best-effort：显式路径优先，其次随包 mlstools，最后 PATH；
+  // 不下载、不猜参数。随包 mlstools 位于 resources/core/mlstools/mlstools，
+  // 由 build-core.sh 在显式传入 MLSTOOLS_LINUX 时暂存。
+  // mlstools 内部按名字 spawn ffmpeg/ffprobe（也支持 FFMPEG_PATH/FFPROBE_PATH），
+  // 因此把随包 core 目录前置到 PATH，并补齐两个路径变量，避免依赖系统安装。
   if (input.platform === "linux") {
+    if (!existingEnv(env, "FFMPEG_PATH")) injected.FFMPEG_PATH = ffmpeg;
+    if (!existingEnv(env, "FFPROBE_PATH")) injected.FFPROBE_PATH = ffprobe;
+    const currentPath = existingEnv(env, "PATH");
+    injected.PATH = currentPath ? `${input.coreDir}${path.delimiter}${currentPath}` : input.coreDir;
+
     const flashcli = resolveTool(env, "FLASHCLI_BIN", "flashcli");
     if (flashcli) {
       if (!existingEnv(env, "FLASHCLI_BIN")) injected.FLASHCLI_BIN = flashcli;
@@ -133,7 +142,12 @@ export function resolveHostRuntimeEnv(input: HostRuntimeInput): HostRuntimeResul
         injected.YAOMU_CAPABILITY_EXECUTOR = "flashcli";
       }
     }
-    const mlstools = resolveTool(env, "MLSTOOLS_BIN", "mlstools");
+    const bundledMlstools = path.join(input.coreDir, "mlstools", "mlstools");
+    const mlstools = existingEnv(env, "MLSTOOLS_BIN")
+      ? resolveTool(env, "MLSTOOLS_BIN", "mlstools")
+      : isExecutableInside(bundledMlstools, input.coreDir)
+        ? bundledMlstools
+        : findOnPath(env, "mlstools");
     if (mlstools && !existingEnv(env, "MLSTOOLS_BIN")) injected.MLSTOOLS_BIN = mlstools;
   }
 
