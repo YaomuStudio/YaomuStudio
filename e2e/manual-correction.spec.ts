@@ -19,13 +19,17 @@ import {
 const saveActions = (page: Page) =>
   page.getByRole("button", { name: /^Save( corrections)?$/ });
 
-function capabilityRun(projectId: string, nodes: string[]) {
+function capabilityRun(
+  projectId: string,
+  nodes: string[],
+  options: { template?: string; modeType?: string } = {},
+) {
   return {
     id: `run-${projectId}-capability`,
     projectId,
     name: "capability fixture",
-    template: "custom_pipeline",
-    modeType: "custom_pipeline",
+    template: options.template ?? "custom_pipeline",
+    modeType: options.modeType ?? "custom_pipeline",
     status: "SUCCEEDED",
     sourceLanguage: "zh",
     languages: [],
@@ -180,7 +184,12 @@ test("extract-only projects get source content correction without dubbing candid
 }) => {
   await seedProjectCorrectionFixtures(page, {
     "proj-trans": {
-      runs: [capabilityRun("proj-trans", ["01_import", "04_extract"])],
+      runs: [
+        capabilityRun("proj-trans", ["01_import", "04_extract"], {
+          template: "tool_extract",
+          modeType: "subtitle_extract_asr",
+        }),
+      ],
     },
   });
   await page.goto("/#/manual-correction/proj-trans");
@@ -216,12 +225,16 @@ test("erase-only projects expose erase correction without translation features",
   });
   await page.goto("/#/manual-correction/proj-trans");
   await expect(page.getByText("会议录音转写")).toBeVisible();
-  await expect(page.getByRole("tab")).toHaveCount(2);
+  // 擦除工具的 04 只做 OCR 定位，不因此显示内容校正。
+  await expect(page.getByRole("tab")).toHaveCount(1);
+  await expect(page.getByRole("tab", { name: "Content correction" })).toHaveCount(0);
   await expect(page.getByRole("tab", { name: "Subtitle style" })).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: "Erase correction" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
   await expect(page.getByTestId("candidate-toggle")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Remix" })).toHaveCount(0);
-
-  await page.getByRole("tab", { name: "Erase correction" }).click();
   await expect(page.getByRole("heading", { name: "Erase correction" })).toBeVisible();
 });
 
