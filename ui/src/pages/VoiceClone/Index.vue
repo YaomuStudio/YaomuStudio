@@ -6,7 +6,7 @@ import { errorText, preflightIssueKey } from "@/i18n/errorDisplay";
 import { revealFirstFieldError } from "@/domain/formFeedback";
 import { messageNotice, renderNotice, type SafeNotice } from "@/i18n/notice";
 import { TARGET_LANGUAGES, displayLanguageName } from "@/domain/languages";
-import { detectFileLanguage } from "@/domain/subtitleLanguage";
+import { detectFileLanguage, targetLanguageCandidates } from "@/domain/subtitleLanguage";
 import type {
   Asset,
   Capability,
@@ -296,7 +296,9 @@ async function onOriginalSubtitle(files: File[]): Promise<void> {
   const file = files[0];
   if (file) {
     originalSubtitle.value = toPicked(file);
-    const detected = await detectFileLanguage(file);
+    const detected = await detectFileLanguage(file, {
+      candidates: targetLanguageCandidates(targetLanguages.value),
+    });
     sourceLanguage.value = detected ?? "und";
     if (detected) {
       // 原文语种不能同时作为配音目标语言。
@@ -318,7 +320,9 @@ async function onTranslatedSubtitles(files: File[]): Promise<void> {
     const key = fileKey(picked);
     if (keys.has(key)) continue;
     // 只按字幕全文内容识别语种，文件名不参与判断。
-    const detected = await detectFileLanguage(file);
+    const detected = await detectFileLanguage(file, {
+      candidates: targetLanguageCandidates(targetLanguages.value),
+    });
     translatedSubtitles.value.push({ ...picked, language: detected });
     keys.add(key);
     if (
