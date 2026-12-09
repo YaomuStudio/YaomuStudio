@@ -125,19 +125,30 @@ test("project card groups per-sentence dubbing slices into a download folder", a
         role: "dub_audio",
         language: "en",
       }),
+      asset({
+        projectId: "proj-demo",
+        id: "asset-full-dub",
+        name: "full-dub.wav",
+        type: "audio",
+        role: "full_dub_audio",
+        language: "en",
+      }),
     ],
   });
 
   await page.goto("/#/projects");
   const dialog = await openDownloadDialog(page, "星际译制 · 试播集");
+  // 完整配音轨留在主列表，文件夹只收逐句切片。
+  await expect(dialog.getByText("English full dubbing", { exact: true })).toBeVisible();
   const folder = dialog.getByTestId("card-dub-slice-folder");
-  await expect(folder).toContainText("Dubbing audio (2)");
-  await expect(dialog.locator("button.download-row").filter({ hasText: "dubbing slice" })).toHaveCount(0);
+  await expect(folder).toContainText("Dubbing slices (2)");
+  await expect(dialog.getByTestId("card-download-slice-asset-dub-slice-1")).toHaveCount(0);
 
   await folder.click();
-  const sliceDialog = page.getByRole("dialog").filter({ hasText: "Dubbing audio" });
+  const sliceDialog = page.getByRole("dialog").filter({ hasText: "Dubbing slices" });
   await expect(sliceDialog.getByTestId("card-download-slice-asset-dub-slice-1")).toBeVisible();
   await expect(sliceDialog.getByTestId("card-download-slice-asset-dub-slice-2")).toBeVisible();
+  await expect(sliceDialog.getByTestId("card-download-slice-asset-full-dub")).toHaveCount(0);
 });
 
 test("project detail groups per-sentence dubbing slices into a folder", async ({ page }) => {
@@ -171,13 +182,15 @@ test("project detail groups per-sentence dubbing slices into a folder", async ({
 
   await page.goto("/#/projects/proj-demo");
   const folder = page.locator(".asset-row--folder");
-  await expect(folder).toContainText("Dubbing audio (2)");
+  await expect(folder).toContainText("Dubbing slices (2)");
   await expect(
-    page.locator(".asset-list .asset-row").filter({ hasText: "dubbing slice" }),
+    page
+      .locator(".asset-list .asset-row:not(.asset-row--folder)")
+      .filter({ hasText: "dubbing slice" }),
   ).toHaveCount(0);
 
-  await folder.getByRole("button", { name: /Dubbing audio/ }).click();
-  const dialog = page.getByRole("dialog").filter({ hasText: "Dubbing audio" });
+  await folder.getByRole("button", { name: /Dubbing slices/ }).click();
+  const dialog = page.getByRole("dialog").filter({ hasText: "Dubbing slices" });
   await expect(dialog.locator(".dub-slice-list .asset-row")).toHaveCount(2);
   await expect(dialog.locator(".dub-slice-list")).toContainText("dubbing slice");
 });
