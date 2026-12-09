@@ -527,11 +527,19 @@ function productPreviewFailed(): void {
 }
 
 const downloadDialogOpen = ref(false);
+const sliceDialogOpen = ref(false);
+const sliceDownloadItems = computed(() =>
+  downloadItems.value.filter((item) => item.asset.role === "dub_audio"),
+);
+const regularDownloadItems = computed(() =>
+  downloadItems.value.filter((item) => item.asset.role !== "dub_audio"),
+);
 
 function openDownload(): void {
   if (!downloadItems.value.length) return;
-  if (downloadItems.value.length === 1) {
-    void downloadOne(downloadItems.value[0]);
+  // 只有普通产物且仅一项时直接保存；配音切片统一收进文件夹，不逐条铺开。
+  if (!sliceDownloadItems.value.length && regularDownloadItems.value.length === 1) {
+    void downloadOne(regularDownloadItems.value[0]);
     return;
   }
   downloadDialogOpen.value = true;
@@ -539,10 +547,17 @@ function openDownload(): void {
 
 function closeDownloadDialog(): void {
   downloadDialogOpen.value = false;
+  sliceDialogOpen.value = false;
+}
+
+function openSliceDialog(): void {
+  downloadDialogOpen.value = false;
+  sliceDialogOpen.value = true;
 }
 
 async function downloadOne(item: ProjectDownloadItem): Promise<void> {
   downloadDialogOpen.value = false;
+  sliceDialogOpen.value = false;
   await downloadAsset(item.asset, item.filename);
 }
 
@@ -722,7 +737,7 @@ async function downloadAsset(asset: Asset, filename?: string): Promise<void> {
     >
       <div class="download-list">
         <button
-          v-for="item in downloadItems"
+          v-for="item in regularDownloadItems"
           :key="item.asset.id"
           type="button"
           class="download-row"
@@ -732,6 +747,50 @@ async function downloadAsset(asset: Asset, filename?: string): Promise<void> {
             :name="item.group === 'video' ? 'film' : item.group === 'audio' ? 'volume' : 'subtitles'"
             :size="16"
           />
+          <span class="download-row__main">
+            <span class="download-row__label"><bdi dir="auto">{{ item.label }}</bdi></span>
+            <span class="download-row__name" :title="item.filename"><bdi dir="auto">{{ item.filename }}</bdi></span>
+          </span>
+          <span class="download-row__ext mono"><bdi dir="ltr">{{ item.extension }}</bdi></span>
+        </button>
+        <button
+          v-if="sliceDownloadItems.length"
+          type="button"
+          class="download-row download-row--folder"
+          data-testid="card-dub-slice-folder"
+          @click="openSliceDialog"
+        >
+          <YmIcon name="folder" :size="16" />
+          <span class="download-row__main">
+            <span class="download-row__label">
+              {{ t("workbench.card.dl.dubAudioPlain") }} ({{ sliceDownloadItems.length }})
+            </span>
+          </span>
+          <span v-if="sliceDownloadItems[0]" class="download-row__ext mono">
+            <bdi dir="ltr">{{ sliceDownloadItems[0].extension }}</bdi>
+          </span>
+        </button>
+      </div>
+      <template #footer="{ close }">
+        <YmButton variant="secondary" @click="close">{{ t("common.close") }}</YmButton>
+      </template>
+    </YmDialog>
+
+    <YmDialog
+      :model-value="sliceDialogOpen"
+      :title="t('workbench.card.dl.dubAudioPlain')"
+      @update:model-value="sliceDialogOpen = $event"
+    >
+      <div class="download-list">
+        <button
+          v-for="item in sliceDownloadItems"
+          :key="item.asset.id"
+          type="button"
+          class="download-row"
+          :data-testid="`card-download-slice-${item.asset.id}`"
+          @click="downloadOne(item)"
+        >
+          <YmIcon name="volume" :size="16" />
           <span class="download-row__main">
             <span class="download-row__label"><bdi dir="auto">{{ item.label }}</bdi></span>
             <span class="download-row__name" :title="item.filename"><bdi dir="auto">{{ item.filename }}</bdi></span>
@@ -950,6 +1009,12 @@ async function downloadAsset(asset: Asset, filename?: string): Promise<void> {
 }
 .download-row:hover {
   background: var(--color-surface-2);
+}
+.download-row--folder {
+  background: var(--color-surface-2);
+}
+.download-row--folder .download-row__label {
+  font-weight: 600;
 }
 .download-row__main {
   display: flex;

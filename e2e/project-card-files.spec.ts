@@ -97,6 +97,49 @@ test("project preview hides per-sentence dubbing slices", async ({ page }) => {
   await expect(tabs.filter({ hasText: "final" })).toBeVisible();
 });
 
+test("project card groups per-sentence dubbing slices into a download folder", async ({
+  page,
+}) => {
+  await seedAssetFixtures(page, {
+    "proj-demo": [
+      asset({
+        projectId: "proj-demo",
+        id: "asset-final-video",
+        name: "final.mp4",
+        type: "video",
+        role: "final_video",
+      }),
+      asset({
+        projectId: "proj-demo",
+        id: "asset-dub-slice-1",
+        name: "candidate-1.wav",
+        type: "audio",
+        role: "dub_audio",
+        language: "en",
+      }),
+      asset({
+        projectId: "proj-demo",
+        id: "asset-dub-slice-2",
+        name: "candidate-2.wav",
+        type: "audio",
+        role: "dub_audio",
+        language: "en",
+      }),
+    ],
+  });
+
+  await page.goto("/#/projects");
+  const dialog = await openDownloadDialog(page, "星际译制 · 试播集");
+  const folder = dialog.getByTestId("card-dub-slice-folder");
+  await expect(folder).toContainText("Dubbing audio (2)");
+  await expect(dialog.locator("button.download-row").filter({ hasText: "dubbing slice" })).toHaveCount(0);
+
+  await folder.click();
+  const sliceDialog = page.getByRole("dialog").filter({ hasText: "Dubbing audio" });
+  await expect(sliceDialog.getByTestId("card-download-slice-asset-dub-slice-1")).toBeVisible();
+  await expect(sliceDialog.getByTestId("card-download-slice-asset-dub-slice-2")).toBeVisible();
+});
+
 test("project detail groups per-sentence dubbing slices into a folder", async ({ page }) => {
   await seedAssetFixtures(page, {
     "proj-demo": [

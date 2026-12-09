@@ -241,11 +241,14 @@ function versionGroupKey(
   const role = effectiveSubtitleRole(asset, storedRole);
   switch (role) {
     case "original":
-      return "original";
+      // 原片/原始音频是不同文件，不互相覆盖；同类型多份时才按最新版本收敛。
+      return `original|${asset.type}`;
     case "source_subtitle":
-      if (!asset.language && !asset.runId) return null;
+      // 导入字幕可能是同语言的不同文件，只有 Core 生成的产物才按版本组收敛。
+      if (!asset.runId) return null;
       return `source_subtitle|${asset.language ?? ""}|${sourceSubtitleLabel(asset, extractModeByRunId)}`;
     case "translated_subtitle":
+      if (!asset.runId) return null;
       return `translated_subtitle|${asset.language ?? ""}`;
     case "clean_video":
       return "clean_video";
