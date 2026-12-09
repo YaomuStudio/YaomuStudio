@@ -12,7 +12,7 @@
   <img alt="License" src="https://img.shields.io/badge/license-Apache--2.0-blue">
   <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%20x64-1677ff">
   <img alt="Preview" src="https://img.shields.io/badge/preview-Windows%20%2F%20Linux-3ccffa">
-  <img alt="Release" src="https://img.shields.io/static/v1?label=release&amp;message=v0.1.0-beta.16&amp;color=6b7280">
+  <img alt="Release" src="https://img.shields.io/static/v1?label=release&amp;message=v0.1.0-beta.18&amp;color=6b7280">
   <img alt="Status" src="https://img.shields.io/badge/status-control%20plane-6b7280">
 </p>
 
@@ -47,8 +47,8 @@
 
 | 平台 | 安装包 | 说明 |
 |---|---|---|
-| Windows x64 | `YaoMuStudio-0.1.0-beta.16-win-x64.exe` | NSIS；SmartScreen 可能提示。模型执行走 WSL2。 |
-| Linux x64 | `YaoMuStudio-0.1.0-beta.16-linux-x64.AppImage` | preview；需要 GPU 驱动。模型执行 best-effort。 |
+| Windows x64 | `YaoMuStudio-0.1.0-beta.18-win-x64.exe` | NSIS；SmartScreen 可能提示。模型执行走 WSL2。 |
+| Linux x64 | `YaoMuStudio-0.1.0-beta.18-linux-x64.AppImage` | preview；需要 GPU 驱动。模型执行 best-effort。 |
 | macOS | — | 发布构建暂时排除；等 macOS 打包修复且模型就绪后再提供。 |
 
 **前置条件**：Windows 的模型执行需要可用的 WSL2 环境；Linux 为 best-effort；macOS 发布构建暂时排除，等修复打包并确认模型就绪后再提供。Windows 安装包未签名，SmartScreen 可能提示。
@@ -109,11 +109,14 @@ Renderer 不直接访问 Core、文件系统或任意 IPC；所有特权操作�
 npm install
 npm run typecheck
 npm run build
+npm run relaunch    # 本地桌面预览；复用未变化的构建
 npm run test:macos   # macOS 本地自动化基线
 npm run test:e2e     # UI E2E（浏览器夹具）
 ```
 
 要求 Node 22、Go 1.23+、Python 3.11+。桌面端改动需要在真实 Electron 中验证，不以编译通过代替。
+
+`relaunch` 并行构建有变化的 desktop/UI/Core，并让 macOS 开发壳使用正式发布图标。需要完整重建时运行 `npm run relaunch -- --rebuild`。显式设置 `VITE_DEV_SERVER_URL` 时使用已有 Vite 服务；`YAOMU_CORE_BIN` 保留指定的 Core 可执行文件。
 
 提交前请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
