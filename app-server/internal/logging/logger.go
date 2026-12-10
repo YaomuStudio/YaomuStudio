@@ -158,8 +158,9 @@ func (l *Logger) Error(component, event string, err error, fields map[string]any
 }
 
 func (l *Logger) write(level, component, event string, fields map[string]any) {
+	now := l.now()
 	entry := make(map[string]any, len(fields)+4)
-	entry["ts"] = l.now().UTC().Format(time.RFC3339Nano)
+	entry["ts"] = now.UTC().Format(time.RFC3339Nano)
 	entry["level"] = level
 	if component == "" {
 		component = l.component
@@ -171,10 +172,15 @@ func (l *Logger) write(level, component, event string, fields map[string]any) {
 	for key, value := range Sanitize(fields) {
 		entry[key] = value
 	}
-	line, err := json.Marshal(entry)
+	raw, err := json.Marshal(entry)
 	if err != nil {
 		return
 	}
+	// 行首加可读的本地日期时间前缀（后续仍是完整 JSON），便于直接浏览日志。
+	line := make([]byte, 0, len(raw)+32)
+	line = append(line, now.Local().Format("2006/01/02 15:04:05")...)
+	line = append(line, ' ')
+	line = append(line, raw...)
 	line = append(line, '\n')
 
 	l.mu.Lock()
