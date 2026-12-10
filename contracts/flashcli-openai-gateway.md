@@ -8,23 +8,25 @@
 - FlashCLI（flashserver）是独立本地模型网关/守护进程，YaomuStudio 只连接，不负责进程生命周期。
 - 模型运行、权重下载/缓存/升级、调度、WSL 镜像（Windows）由 flashserver 负责。
 - 具体模型适配规则（槽位映射、prompt、参数、结果解析、错误码）在 YaomuStudio 内。
+- **单一模型执行与管理入口**：所有模型能力（`asr`、`ocr`、`translate`、`separation`、`voice-clone`、`subtitle-erase`）均以 `flashserver` `/v1/*` 为唯一模型推理通道，以 `/api/v1/*` 为唯一模型缓存/预载/卸载/任务进度管理通道。Core 与本地复合编排工具（如整轨配音时间轴对齐脚本）统一连接同一网关端点，不在客户端或本地 Runner 内另起私有 `flashcli run` / `flashcli serve` 进程，也不在业务层直接调用特定平台的虚拟化命令行或扫描内部缓存目录。
 
 调用链：
 
 ```text
-YaomuStudio ── HTTP(127.0.0.1) ──> flashserver :8790 ──> 模型 serve 子进程（loopback）
+YaomuStudio Core / 本地复合脚本 ── HTTP(127.0.0.1) ──> flashserver ──> 模型 serve 子进程（loopback）
 ```
 
 ## 2. 传输与端口
 
 - 协议：HTTP，回环地址 `127.0.0.1`。
-- 默认端口 **8790**（flashserver 网关）；flashserver 若端口被占用则启动失败，YaomuStudio 显示“模型服务不可用”。
+- 端口/地址解析：打包态优先通过宿主平台适配层从受控运行时发现信息解析实际回环端点并核验版本准入，不把固定 **8790** 当作唯一硬编码来源；网关不可达或不兼容时，Core 编辑与本地媒体能力保持可用，模型槽位报告不可用。
 - 端口/地址经环境变量覆盖：
 
   ```text
   FLASHCLI_OPENAI_BASE_URL=http://127.0.0.1:8790
   ```
 
+  显式空字符串表示禁用网关连接。
 - flashserver 暴露两个命名空间：
   - `/v1/*`：OpenAI 兼容网关（推理，应用只调用这里）。
   - `/api/v1/*`：管理 API（模型列表/预载/卸载/调度/任务/设备；不承载推理）。
@@ -89,6 +91,7 @@ YaomuStudio ── HTTP(127.0.0.1) ──> flashserver :8790 ──> 模型 serv
 
 - 权重由 flashserver 下载/缓存/升级；`/api/v1/models/preload` 仅磁盘预载，`resident` 启停由调度器内部管理，应用不 start/stop 模型。
 - YaomuStudio 在安装引导页/设置页经 `/api/v1/*` 触发预载并展示进度（轮询 `GET /api/v1/jobs/{id}`）。
+- Windows 与 Linux 共用同一套 `/api/v1/*` HTTP 管理控制面；Core 服务层不按操作系统分支拼装命令行拉取权重或读取网关私有目录。
 - 卸载 YaomuStudio 不卸载 FlashCLI，权重保留。
 
 ## 7. 错误码与重试
@@ -140,8 +143,15 @@ YaomuStudio ── HTTP(127.0.0.1) ──> flashserver :8790 ──> 模型 serv
 - 取消以 HTTP 断开为信号；flashserver 释放租约、取消上游请求。
 - 视频擦除等长任务用 `async` + job 轮询；同步超时返回 504 且任务后台继续。
 
+## 10.1 跨平台文件路径边界（Path Mapping）
+
+- Core 业务数据库、资产表与界面只存储宿主原生路径及资产标识，不存储虚拟化挂载路径。
+- 当调用方与 `flashserver` 共享同一宿主文件系统命名空间（如 Linux 原生部署）时，网关请求与响应中的本地文件路径采用恒等映射。
+- 当调用方运行在 Windows 宿主而 `flashserver` 运行在受管 WSL2 环境时，仅在网关 HTTP 客户端（及回调网关的受控复合脚本）出入口执行宿主盘符路径与 WSL 挂载路径（`/mnt/<drive>/...`）的受控双向转换；参考音频切片等临时输入必须落在可映射的工作区目录内，不得写到网关不可见的临时目录。
+
 ## 11. 非目标
 
 - 不定义 FlashCLI 内部 CLI/安装参数。
 - 不定义 WSL 镜像内容与模型权重清单。
 - 不把模型业务规则写进 FlashCLI 通用协议层。
+- 不允许本地媒体 Runner 维护第二套与 `/v1/*` 平行的长期模型执行适配器。
