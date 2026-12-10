@@ -780,11 +780,19 @@ func (s *Scheduler) execute(parent context.Context, cl *claim) bool {
 	}
 	// separate / voice_clone mock 需要绝对路径 input；从冻结输入资产投影，不猜 FlashCLI argv。
 	// 05 走 flashserver 网关：把槽位当前选中的模型投影为 ?model= 选择器。
+	// 把槽位当前选中的模型投影给 Runner：擦除走网关 ?model=，整轨克隆走 FLASHCLI_MODEL。
+	// 覆盖值为空时 Runner 回退各自规则默认。
 	eraseModel := ""
-	if adapter.ID == subtitleEraseAdapterID && s.modelResolver != nil {
-		eraseModel = s.modelResolver(string(domain.CapabilitySlotSubtitleErase))
+	cloneModel := ""
+	if s.modelResolver != nil {
+		if adapter.ID == subtitleEraseAdapterID {
+			eraseModel = s.modelResolver(string(domain.CapabilitySlotSubtitleErase))
+		}
+		if adapter.ID == voiceCloneAdapterID {
+			cloneModel = s.modelResolver(string(domain.CapabilitySlotVoiceClone))
+		}
 	}
-	params = projectFileInputParam(parent, s.store, cl.task, adapter.ID, params, eraseModel)
+	params = projectFileInputParam(parent, s.store, cl.task, adapter.ID, params, eraseModel, cloneModel)
 	req := execadapter.Request{
 		Workspace:   s.workspace,
 		ServerEpoch: s.epoch,
@@ -1034,13 +1042,11 @@ func projectFileInputParam(
 	adapterID string,
 	params map[string]any,
 	eraseModel string,
+	cloneModel string,
 ) map[string]any {
 	switch adapterID {
 	case separateAdapterID, voiceCloneAdapterID, asrAdapterID, ocrAdapterID, subtitleEraseAdapterID:
 	default:
-		return params
-	}
-	if st == nil || len(task.InputRevisionIDs) == 0 {
 		return params
 	}
 	out := params
@@ -1052,6 +1058,13 @@ func projectFileInputParam(
 			cloned[k] = v
 		}
 		out = cloned
+	}
+	// 克隆覆盖值优先于规则默认，投影给 Runner（voice-clone.py 据此选择 FLASHCLI_MODEL）。
+	if adapterID == voiceCloneAdapterID && strings.TrimSpace(cloneModel) != "" {
+		out["clone_model"] = cloneModel
+	}
+	if st == nil || len(task.InputRevisionIDs) == 0 {
+		return out
 	}
 	if raw, ok := out["input"].(string); ok && strings.TrimSpace(raw) != "" && adapterID != subtitleEraseAdapterID {
 		return out
