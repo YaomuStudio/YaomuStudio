@@ -74,3 +74,42 @@ func TestSliceReferenceWAVRejectsNonWAV(t *testing.T) {
 		t.Fatal("expected error for non-WAV")
 	}
 }
+
+func TestPadReferenceWAVToMin(t *testing.T) {
+	// 0.4s 参考切片 → 补静音到 minReferenceMs（1.5s），保持 16k/单声道。
+	src := makePCMWAV(t, 16000, 1, 0.4)
+	if err := padReferenceWAVToMin(src, minReferenceMs); err != nil {
+		t.Fatalf("padReferenceWAVToMin: %v", err)
+	}
+	data, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, sampleRate, blockAlign, _, pcmStart, pcmEnd, err := parsePCMWAV(data)
+	if err != nil {
+		t.Fatalf("parsePCMWAV: %v", err)
+	}
+	gotFrames := int(pcmEnd-pcmStart) / blockAlign
+	wantFrames := int(float64(sampleRate) * float64(minReferenceMs) / 1000.0)
+	if gotFrames != wantFrames {
+		t.Fatalf("frames = %d, want %d", gotFrames, wantFrames)
+	}
+}
+
+func TestPadReferenceWAVToMinNoopWhenLongEnough(t *testing.T) {
+	src := makePCMWAV(t, 16000, 1, 2.0) // 2s 已超过 1.5s 下限
+	before, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := padReferenceWAVToMin(src, minReferenceMs); err != nil {
+		t.Fatalf("padReferenceWAVToMin: %v", err)
+	}
+	after, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(before) != len(after) {
+		t.Fatalf("long-enough WAV should be unchanged: %d -> %d", len(before), len(after))
+	}
+}

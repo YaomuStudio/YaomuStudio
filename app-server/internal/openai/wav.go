@@ -66,6 +66,50 @@ func sliceReferenceWAV(src, dst string, startMs, endMs int64) error {
 	return nil
 }
 
+// minReferenceMs 是单句参考切片的最小长度：网关 OmniVoice 对极短参考会返回 500，
+// 把单句切片补静音到这个下限即可，绝不放宽成“整轨参考”（那会让单句也发几分钟音频）。
+const minReferenceMs int64 = 1500
+
+// padReferenceWAVToMin 把 PCM WAV 补静音到至少 minMs（保持采样率/声道不变）。
+// 用有界的单句参考替代“整轨参考”来规避网关对极短参考的 500。
+func padReferenceWAVToMin(path string, minMs int64) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	channels, sampleRate, blockAlign, bitsPerSample, pcmStart, pcmEnd, err := parsePCMWAV(data)
+	if err != nil {
+		return err
+	}
+	byteRate := int64(sampleRate * blockAlign)
+	target := minMs * byteRate / 1000
+	if rem := target % int64(blockAlign); rem != 0 {
+		target += int64(blockAlign) - rem
+	}
+	cur := pcmEnd - pcmStart
+	if cur >= target {
+		return nil
+	}
+	pad := target - cur
+	out := make([]byte, 0, 44+int(cur)+int(pad))
+	out = append(out, "RIFF"...)
+	out = binary.LittleEndian.AppendUint32(out, uint32(36+int(cur)+int(pad)))
+	out = append(out, "WAVE"...)
+	out = append(out, "fmt "...)
+	out = binary.LittleEndian.AppendUint32(out, 16)
+	out = binary.LittleEndian.AppendUint16(out, 1) // PCM
+	out = binary.LittleEndian.AppendUint16(out, uint16(channels))
+	out = binary.LittleEndian.AppendUint32(out, uint32(sampleRate))
+	out = binary.LittleEndian.AppendUint32(out, uint32(byteRate))
+	out = binary.LittleEndian.AppendUint16(out, uint16(blockAlign))
+	out = binary.LittleEndian.AppendUint16(out, uint16(bitsPerSample))
+	out = append(out, "data"...)
+	out = binary.LittleEndian.AppendUint32(out, uint32(int(cur)+int(pad)))
+	out = append(out, data[pcmStart:pcmEnd]...)
+	out = append(out, make([]byte, pad)...)
+	return os.WriteFile(path, out, 0o600)
+}
+
 // parsePCMWAV 解析 PCM WAV，返回 channels、sampleRate、blockAlign、bitsPerSample 与 data 区间。
 func parsePCMWAV(data []byte) (channels, sampleRate, blockAlign, bitsPerSample int, pcmStart, pcmEnd int64, err error) {
 	if len(data) < 12 || string(data[0:4]) != "RIFF" || string(data[8:12]) != "WAVE" {
