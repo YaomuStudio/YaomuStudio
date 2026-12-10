@@ -250,29 +250,13 @@ func (e *Executor) executeVoiceClone(ctx context.Context, req execadapter.Reques
 		logf("runner", "voice clone via flashcli gateway", 1)
 	}
 	result, err := e.client.Invoke(ctx, adapter, Input{Values: values})
-	if err != nil && hasStart && hasEnd && referenceAudio != voicePath {
-		// 部分 OmniVoice 版本对某些参考切片长度存在 split-K 形状限制；另一些
-		// 服务端错误会在整段参考上恢复。回退前必须保证 reference_audio 是音频：
-		// 克隆单链路没有分离音轨时 voicePath 可能是视频，直接回退会被网关拒绝。
-		fallbackRef := voicePath
-		fallbackReady := true
-		if !isLikelyAudioFile(voicePath) {
-			fallbackRef = filepath.Join(req.OutputDir, "ref-full.wav")
-			if extractErr := extractAudio(ctx, voicePath, fallbackRef); extractErr != nil {
-				fallbackReady = false
-			} else {
-				_ = os.Chmod(fallbackRef, 0o644)
-			}
-		}
-		if fallbackReady {
-			fallback := make(map[string]string, len(values))
-			for key, value := range values {
-				fallback[key] = value
-			}
-			fallback["voice_path"] = fallbackRef
-			// 保留 original_text，让 adapter 的 {{original_text}} 模板正常展开；
-			// 删除它会留下字面量占位符并被网关当作参考文本。
-			if retried, retryErr := e.client.Invoke(ctx, adapter, Input{Values: fallback}); retryErr == nil {
+	if err != nil && hasStart && hasEnd {
+		// 网关 OmniVoice 对极短参考切片易返回 500：把该句切片补静音到最小参考长度
+		// 后，用同一份单句参考原位重试一次。绝不改用整轨参考——否则单句也要发几
+		// 分钟人声（48k 立体声轻松 >10MB），既违背“按句切参考”的规范，模型返回也
+		// 会异常变大。参考始终是 [start_ms,end_ms] 的单句切片（必要时补静音）。
+		if padErr := padReferenceWAVToMin(referenceAudio, minReferenceMs); padErr == nil {
+			if retried, retryErr := e.client.Invoke(ctx, adapter, Input{Values: values}); retryErr == nil {
 				result, err = retried, nil
 			}
 		}
