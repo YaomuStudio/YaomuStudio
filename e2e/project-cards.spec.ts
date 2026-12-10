@@ -6,12 +6,26 @@ async function chooseFilter(page: Page, filter: Locator, value: string): Promise
   await page.locator(`.ym-select__option[data-value="${value}"]`).click();
 }
 
+/** 列表卡片读项目级状态夹具，详情读 runStatusOverride；两处一起设置避免口径漂移。 */
+async function seedProjectStatus(
+  page: Page,
+  status: "RUNNING" | "SUCCEEDED" | "FAILED",
+): Promise<void> {
+  await page.addInitScript((value) => {
+    const scope = window as Window & { __yaomuMock?: Record<string, unknown> };
+    const control = (scope.__yaomuMock ??= {});
+    control.runStatusOverride = value;
+    control.projectRunStatusFixtures = { "proj-demo": value };
+  }, status);
+}
+
 test.beforeEach(async ({ page }) => {
   await seedOnboardedSettings(page);
   await seedMockControl(page);
 });
 
 test("renders project cards with type, status, preview and download groups", async ({ page }) => {
+  await seedProjectStatus(page, "SUCCEEDED");
   await page.goto("/#/projects");
   const card = page
     .locator("article.recent-card")
@@ -38,11 +52,7 @@ test("renders project cards with type, status, preview and download groups", asy
 });
 
 test("failed project still previews available source assets", async ({ page }) => {
-  await page.addInitScript(() => {
-    const scope = window as Window & { __yaomuMock?: Record<string, unknown> };
-    const control = (scope.__yaomuMock ??= {});
-    control.runStatusOverride = "FAILED";
-  });
+  await seedProjectStatus(page, "FAILED");
   await page.goto("/#/projects");
 
   const card = page
@@ -100,6 +110,7 @@ test("shows a clearable empty state when no project matches", async ({ page }) =
 });
 
 test("filters by type and project-level status without exposing review", async ({ page }) => {
+  await seedProjectStatus(page, "SUCCEEDED");
   await page.goto("/#/projects");
   const cards = page.locator(".project-grid article.recent-card");
   const typeFilter = page.getByTestId("project-type-filter");
@@ -344,6 +355,7 @@ test("target language chips follow the dark theme tokens", async ({ page }) => {
 test("project detail shows type and latest run status badges without dropping main actions", async ({
   page,
 }) => {
+  await seedProjectStatus(page, "SUCCEEDED");
   await page.goto("/#/projects/proj-demo");
 
   const meta = page.locator(".page-header__meta");

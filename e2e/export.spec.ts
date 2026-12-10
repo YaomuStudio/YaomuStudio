@@ -10,7 +10,6 @@ test("confirms delivery review and queues an export record", async ({ page }) =>
   await page.goto("/#/pipeline?project=proj-demo");
   await expect(page.getByRole("heading", { level: 1, name: "Full Pipeline" })).toBeVisible();
 
-  await page.getByRole("tab", { name: "Delivery & export" }).click();
   await expect(page.getByRole("heading", { name: "Delivery review" })).toBeVisible();
 
   // A/B 收敛为“原声 / 最终混音”；没有后端依据的 dubbed/mixed 选项不出现。
@@ -45,12 +44,12 @@ test("confirms delivery review and queues an export record", async ({ page }) =>
 test("exports bilingual subtitles and sends the flag to Core", async ({ page }) => {
   await seedMockControl(page);
   await page.goto("/#/pipeline?project=proj-demo");
-  await page.getByRole("tab", { name: "Delivery & export" }).click();
+  const exportPanel = page.locator(".export");
 
-  // 视频导出不显示双语选项。
-  await expect(page.getByText("Bilingual subtitles", { exact: true })).toHaveCount(0);
+  // 配置区的双语生成选项常驻；导出面板自身的双语选项只在字幕导出时出现。
+  await expect(exportPanel.getByText("Bilingual subtitles", { exact: true })).toHaveCount(0);
 
-  await page.getByRole("radio", { name: "Subtitles" }).click();
+  await page.getByRole("radio", { name: "Subtitles", exact: true }).click();
   const bilingual = page.getByText("Include original + translation lines", { exact: true });
   await expect(bilingual).toBeVisible();
   await bilingual.click();

@@ -5,7 +5,7 @@
 // /reviews、/reviews/{id}/approve、/segments/{id}/candidates 与 selection。
 // 保存仍是唯一显式入口（顶栏 Save / Ctrl+S），成功后权威重读；不做自动保存或离开 flush。
 // 擦除块只随 revision 读写，不派发擦除任务；交付审核始终人工放行。
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { onBeforeRouteLeave, useRoute, useRouter } from "vue-router";
 import { getLocale, t, formatDuration, formatTimestamp } from "@/i18n";
 import { messageNotice, errorNotice, renderNotice, type SafeNotice } from "@/i18n/notice";
@@ -53,6 +53,24 @@ const projectReads = createReadVersion();
 
 type McsTab = "subtitle" | "style" | "erase";
 const TAB_ORDER: readonly McsTab[] = ["subtitle", "style", "erase"];
+
+/** 三页签 roving focus：方向键/Home/End 切换并移动焦点，Tab 只停当前页签。 */
+function onTabKeydown(event: KeyboardEvent): void {
+  if (!["ArrowRight", "ArrowLeft", "Home", "End"].includes(event.key)) return;
+  event.preventDefault();
+  const current = TAB_ORDER.indexOf(activeTab.value);
+  const next =
+    event.key === "Home"
+      ? 0
+      : event.key === "End"
+        ? TAB_ORDER.length - 1
+        : event.key === "ArrowRight"
+          ? (current + 1) % TAB_ORDER.length
+          : (current - 1 + TAB_ORDER.length) % TAB_ORDER.length;
+  const target = TAB_ORDER[next];
+  activeTab.value = target;
+  void nextTick(() => document.getElementById(`mcs-tab-${target}`)?.focus());
+}
 
 const project = ref<Project | null>(null);
 /** 项目列表摘要中的本地序号；用于顶栏显示与项目卡一致的 ID:121。 */
@@ -155,6 +173,9 @@ let applyingSnapshot = false;
 const remixOpen = ref(false);
 const remixBusy = ref(false);
 const remixDone = ref(false);
+/** 打开 Remix 时快照变更量：一键流程会先保存，不能让摘要随 dirty 归零。 */
+const remixChangedSegments = ref(0);
+const remixStyleChanged = ref(false);
 const remixStatus = ref<SafeNotice | null>(null);
 const remixError = ref<SafeNotice | null>(null);
 const remixStatusText = computed(() => renderNotice(remixStatus.value));
@@ -1355,8 +1376,14 @@ async function persistCorrections(
         trackId: track.id,
         baseRevisionId: revision?.id ?? track.currentRevisionId,
         segments: buildTrackSegments(translationSegments.value, baseline.value),
-        // 整轨替换：仅用户实际改动样式时提交；擦除块始终回传已读块。
-        style: styleDirty.value ? plainStyle(styleForm.value) : undefined,
+        // 整轨替换：样式有改动时提交表单；否则回传当前 revision 的样式，
+        // 避免只改文本时丢掉已有自定义样式。无 revision 样式时继续省略，
+        // 保持“回退运行样式”的契约语义。擦除块始终回传已读块。
+        style: styleDirty.value
+          ? plainStyle(styleForm.value)
+          : revision?.style
+            ? plainStyle(revision.style)
+            : undefined,
         eraseBlocks: eraseBlocksForSave(
           eraseBlocks.value,
           translationSegments.value,
@@ -1668,6 +1695,8 @@ function openExport(): void {
 // ---- 重新合成（当前语种） ----
 /** 右上角直接重新合成：打开进度面板并立即提交，不再经过“确认译文”步骤。 */
 function openRemix(): void {
+  remixChangedSegments.value = changedSegmentCount.value;
+  remixStyleChanged.value = styleDirty.value;
   remixOpen.value = true;
   remixBusy.value = false;
   remixDone.value = false;
@@ -2732,38 +2761,54 @@ onBeforeUnmount(() => {
       <aside class="mcs-panel">
         <nav class="mcs-tabs" role="tablist">
           <button
+            id="mcs-tab-subtitle"
             type="button"
             role="tab"
+            aria-controls="mcs-tabpanel-subtitle"
             :aria-selected="activeTab === 'subtitle'"
             :tabindex="activeTab === 'subtitle' ? 0 : -1"
             :class="{ 'is-active': activeTab === 'subtitle' }"
             @click="activeTab = 'subtitle'"
+            @keydown="onTabKeydown"
           >
             {{ t("mcs.tab.subtitle") }}
           </button>
           <button
+            id="mcs-tab-style"
             type="button"
             role="tab"
+            aria-controls="mcs-tabpanel-style"
             :aria-selected="activeTab === 'style'"
             :tabindex="activeTab === 'style' ? 0 : -1"
             :class="{ 'is-active': activeTab === 'style' }"
             @click="activeTab = 'style'"
+            @keydown="onTabKeydown"
           >
             {{ t("mcs.tab.style") }}
           </button>
           <button
+            id="mcs-tab-erase"
             type="button"
             role="tab"
+            aria-controls="mcs-tabpanel-erase"
             :aria-selected="activeTab === 'erase'"
             :tabindex="activeTab === 'erase' ? 0 : -1"
             :class="{ 'is-active': activeTab === 'erase' }"
             @click="activeTab = 'erase'"
+            @keydown="onTabKeydown"
           >
             {{ t("mcs.tab.erase") }}
           </button>
         </nav>
 
-        <div class="mcs-panel__body" :class="{ 'is-erase': activeTab === 'erase' }">
+        <div
+          :id="`mcs-tabpanel-${activeTab}`"
+          class="mcs-panel__body"
+          :class="{ 'is-erase': activeTab === 'erase' }"
+          role="tabpanel"
+          :aria-labelledby="`mcs-tab-${activeTab}`"
+          tabindex="0"
+        >
           <SubtitlePanel
             v-if="activeTab === 'subtitle'"
             :rows="editorRows"
@@ -2894,8 +2939,8 @@ onBeforeUnmount(() => {
       :model-value="remixOpen"
       :remixing="remixBusy"
       :done="remixDone"
-      :subtitle-changes="changedSegmentCount"
-      :style-changed="styleDirty"
+      :subtitle-changes="remixChangedSegments"
+      :style-changed="remixStyleChanged"
       :source-stale="sourceStale"
       :source-unknown="sourceUnknown"
       :language-label="languageLabel"

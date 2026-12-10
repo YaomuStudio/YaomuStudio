@@ -9,7 +9,7 @@ provide("ymFieldId", fieldId);
 
 <template>
   <div class="ym-field">
-    <label v-if="label" class="ym-field__label" :for="fieldId">
+    <label v-if="label" :id="`${fieldId}-label`" class="ym-field__label" :for="fieldId">
       {{ label }}<span v-if="required" class="ym-field__req" aria-hidden="true">*</span>
     </label>
     <slot />

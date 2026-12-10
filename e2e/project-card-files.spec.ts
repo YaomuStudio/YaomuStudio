@@ -191,7 +191,12 @@ test("keeps imported subtitles, same-language files and unknown roles as distinc
   await expect(
     dialog.getByText("Imported subtitles · second.srt", { exact: true }),
   ).toBeVisible();
-  await expect(dialog.getByText("English translated subtitles", { exact: true })).toHaveCount(2);
+  await expect(
+    dialog.getByText("English translated subtitles · Version 2", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    dialog.getByText("English translated subtitles · Version 1", { exact: true }),
+  ).toBeVisible();
   await expect(dialog.getByText("日本語 translated subtitles", { exact: true })).toBeVisible();
   // 无 role 与未知 role 的旧资产不能因同项目存在 role 资产而消失。
   await expect(dialog.getByText("Video · legacy.mp4", { exact: true })).toBeVisible();

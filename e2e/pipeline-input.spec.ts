@@ -49,8 +49,6 @@ test("submits the selected source asset as input_revision_ids", async ({ page })
   expect(secondId).toBeTruthy();
   expect(secondId).not.toBe(firstId);
 
-  await page.getByRole("button", { name: "Start transcription" }).click();
-  await expect(page.getByRole("heading", { name: "Dubbing configuration" })).toBeVisible();
   await page.getByRole("button", { name: "Start dubbing" }).click();
   await expect(
     page.getByRole("status").filter({ hasText: "Workflow created" }),
@@ -69,8 +67,6 @@ test("selects target languages from the grouped language picker", async ({ page 
   const projectId = await createProject(page, "E2E language project");
   await openPipelineForProject(page, projectId);
   await importSampleMedia(page);
-  await page.getByRole("button", { name: "Start transcription" }).click();
-  await expect(page.getByRole("heading", { name: "Dubbing configuration" })).toBeVisible();
 
   await page.getByTestId("language-picker-trigger").click();
   await expect(page.getByText("More languages", { exact: true })).toBeVisible();
@@ -95,8 +91,6 @@ test("keeps duration adjustment default-off and submits the timestamp choice", a
   const projectId = await createProject(page, "E2E options project");
   await openPipelineForProject(page, projectId);
   await importSampleMedia(page);
-  await page.getByRole("button", { name: "Start transcription" }).click();
-  await expect(page.getByRole("heading", { name: "Dubbing configuration" })).toBeVisible();
 
   const adjust = page.getByRole("checkbox", { name: "Dynamically adjust video duration" });
   const validate = page.getByRole("checkbox", { name: "Validate subtitle timestamps" });

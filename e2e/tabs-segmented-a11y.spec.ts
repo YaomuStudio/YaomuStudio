@@ -35,11 +35,11 @@ test("renders segmented controls as radio groups with roving focus", async ({ pa
   await expect(system).toBeFocused();
 });
 
-test("links pipeline result tabs to their tabpanels and supports arrow keys", async ({ page }) => {
-  await page.goto("/#/pipeline?project=proj-demo");
-  await expect(page.getByRole("heading", { level: 1, name: "Full Pipeline" })).toBeVisible();
+test("links correction tabs to their tabpanels and supports arrow keys", async ({ page }) => {
+  await page.goto("/#/projects/proj-demo/correction");
+  await expect(page.getByRole("heading", { level: 2, name: "Content correction" })).toBeVisible();
 
-  const editorTab = page.getByRole("tab", { name: "Subtitle correction" });
+  const editorTab = page.getByRole("tab", { name: "Content correction" });
   const tabId = await editorTab.getAttribute("id");
   expect(tabId).toBeTruthy();
   const controls = await editorTab.getAttribute("aria-controls");
@@ -51,11 +51,14 @@ test("links pipeline result tabs to their tabpanels and supports arrow keys", as
   await expect(panel).not.toHaveAttribute("hidden");
 
   // 未激活页签不可聚焦，方向键切换并移动焦点。
-  const candidates = page.getByRole("tab", { name: "Dubbing candidates" });
-  await expect(candidates).toHaveAttribute("tabindex", "-1");
+  const styleTab = page.getByRole("tab", { name: "Subtitle style" });
+  await expect(styleTab).toHaveAttribute("tabindex", "-1");
   await editorTab.focus();
   await page.keyboard.press("ArrowRight");
-  await expect(candidates).toHaveAttribute("aria-selected", "true");
-  await expect(candidates).toBeFocused();
-  await expect(page.locator("#pipeline-result-panel-candidates")).not.toHaveAttribute("hidden");
+  await expect(styleTab).toHaveAttribute("aria-selected", "true");
+  await expect(styleTab).toBeFocused();
+  const stylePanel = page.locator("#mcs-tabpanel-style");
+  await expect(stylePanel).toBeVisible();
+  await expect(stylePanel).not.toHaveAttribute("hidden");
+  await expect(stylePanel).toHaveAttribute("aria-labelledby", "mcs-tab-style");
 });

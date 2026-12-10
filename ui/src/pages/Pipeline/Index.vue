@@ -1827,6 +1827,20 @@ function switchResultTab(next: ResultTabKey): void {
   resultTab.value = next;
 }
 
+function scrollToConfig(): void {
+  document.querySelector(".config-col")?.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function openManualCorrection(): void {
+  if (projectId.value) void router.push(`/manual-correction/${projectId.value}`);
+}
+
+function scrollToDelivery(): void {
+  document
+    .getElementById("pipeline-result-panel-delivery")
+    ?.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
 function onPrimary(): void {
   if (!project.value) {
     setNotice(messageNotice("pipeline.project.none"), "error");
@@ -2628,6 +2642,200 @@ onBeforeUnmount(() => {
         </div>
 
         <template v-else>
+          <div v-if="currentRun" class="summary">
+            <div class="summary__head">
+              <h2 class="summary__title">{{ t("pipeline.summary.title") }}</h2>
+              <YmBadge :tone="runTone">{{ runLabel }}</YmBadge>
+            </div>
+            <dl class="summary__list">
+              <div class="summary__row">
+                <dt>{{ t("pipeline.summary.languages") }}</dt>
+                <dd>{{ sourceLanguageLabel }} → {{ targetLanguageLabels || "—" }}</dd>
+              </div>
+              <div class="summary__row">
+                <dt>{{ t("pipeline.summary.nodes") }}</dt>
+                <dd>
+                  {{
+                    t("pipeline.summary.nodeCount", {
+                      done: doneNodeCount,
+                      total: nodeStates.length,
+                    })
+                  }}
+                </dd>
+              </div>
+              <div class="summary__row">
+                <dt>{{ t("pipeline.summary.segments") }}</dt>
+                <dd><bdi>{{ tCount("pipeline.editor.segmentCount", editorRows.length) }}</bdi></dd>
+              </div>
+              <div class="summary__row">
+                <dt>{{ t("pipeline.summary.translationReview") }}</dt>
+                <dd>
+                  <YmBadge :tone="nodeStateTone('06_translate')">
+                    {{ nodeStateLabel("06_translate") }}
+                  </YmBadge>
+                </dd>
+              </div>
+              <div class="summary__row">
+                <dt>{{ t("pipeline.summary.deliveryReview") }}</dt>
+                <dd>
+                  <YmBadge :tone="nodeStateTone('08_mix')">{{ nodeStateLabel("08_mix") }}</YmBadge>
+                </dd>
+              </div>
+            </dl>
+
+            <RunOptionsSummary :params="currentRun?.params" />
+
+            <YmBadge :tone="dirty ? 'warning' : 'success'">
+              {{ dirty ? t("pipeline.summary.unsaved") : t("pipeline.summary.saved") }}
+            </YmBadge>
+
+            <div
+              v-if="
+                translationCurrent ||
+                translationView.projectionUnknown ||
+                translationView.historicalGates.length > 0 ||
+                deliveryRows.length > 0 ||
+                deliveryView.projectionUnknown ||
+                deliveryView.historicalGates.length > 0 ||
+                reviewBlocked ||
+                reviewTerminalBlocked
+              "
+              class="review-gates"
+            >
+              <div
+                v-if="translationCurrent || translationView.projectionUnknown"
+                class="review-gate"
+                :data-testid="translationCurrent ? 'review-gate' : 'review-gate-unavailable'"
+                :data-review-id="translationCurrent?.gate.id"
+                data-source-kind="translation_revision"
+                :data-language="translationCurrent?.binding.language ?? candidateLanguage"
+              >
+                <span class="review-gate__label">{{ t("pipeline.summary.translationReview") }}</span>
+                <template v-if="translationCurrent">
+                  <YmBadge :tone="translationApproved ? 'success' : 'warning'">
+                    {{ t(translationApproved ? "state.approved" : "state.pending") }}
+                  </YmBadge>
+                  <YmButton
+                    v-if="!translationApproved"
+                    size="sm"
+                    variant="secondary"
+                    data-testid="review-approve"
+                    :data-review-id="translationCurrent.gate.id"
+                    :loading="reviewBusy"
+                    :disabled="reviewActionBlocked"
+                    :title="reviewActionTitle || undefined"
+                    @click="approveGate(translationCurrent.gate, translationCurrent.binding)"
+                  >
+                    {{ t("pipeline.review.approve") }}
+                  </YmButton>
+                </template>
+                <YmBadge v-else tone="warning">
+                  {{ t("pipeline.review.unavailable") }}
+                </YmBadge>
+              </div>
+
+              <div
+                v-for="row in deliveryRows"
+                :key="`${row.binding.sourceKind}:${row.binding.sourceId}`"
+                class="review-gate"
+                data-testid="review-gate"
+                :data-review-id="row.gate.id"
+                :data-source-kind="row.binding.sourceKind"
+                :data-language="row.binding.language"
+              >
+                <span class="review-gate__label">
+                  {{
+                    row.binding.sourceKind === "delivery_mix"
+                      ? t("pipeline.review.kindMix")
+                      : t("pipeline.review.kindSubtitle")
+                  }}
+                </span>
+                <YmBadge :tone="row.status === 'approved' ? 'success' : 'warning'">
+                  {{ t(row.status === "approved" ? "state.approved" : "state.pending") }}
+                </YmBadge>
+                <YmButton
+                  v-if="row.status === 'pending'"
+                  size="sm"
+                  variant="secondary"
+                  data-testid="review-approve"
+                  :data-review-id="row.gate.id"
+                  :loading="reviewBusy"
+                  :disabled="reviewActionBlocked"
+                  :title="reviewActionTitle || undefined"
+                  @click="approveGate(row.gate, row.binding)"
+                >
+                  {{ t("pipeline.review.approve") }}
+                </YmButton>
+              </div>
+
+              <div v-if="deliveryView.projectionUnknown" class="review-gate">
+                <span class="review-gate__label">{{ t("pipeline.summary.deliveryReview") }}</span>
+                <YmBadge tone="warning">{{ t("pipeline.review.unavailable") }}</YmBadge>
+              </div>
+
+              <p
+                v-if="deliveryRows.length > 1"
+                class="review-gate__hint"
+                data-testid="delivery-review-aggregate"
+                :data-aggregate="deliveryView.aggregate"
+                :data-relevant-aggregate="deliveryView.relevantAggregate"
+              >
+                {{
+                  deliveryView.aggregate === "approved"
+                    ? t("pipeline.review.allApproved")
+                    : deliveryView.relevantAggregate === "approved"
+                      ? t("pipeline.review.otherPending")
+                      : t("pipeline.review.somePending")
+                }}
+              </p>
+              <p
+                v-if="translationView.projectionUnknown || deliveryView.projectionUnknown"
+                class="review-gate__hint"
+                data-testid="review-projection-unknown"
+              >
+                {{ t("pipeline.review.projectionUnknown") }}
+              </p>
+              <p
+                v-else-if="
+                  translationView.historicalGates.length > 0 ||
+                  deliveryView.historicalGates.length > 0
+                "
+                class="review-gate__hint"
+                data-testid="review-history"
+                :data-history-count="
+                  translationView.historicalGates.length + deliveryView.historicalGates.length
+                "
+              >
+                {{ t("pipeline.review.historyHint") }}
+              </p>
+              <p
+                v-if="deliveryRows.length > 0 && !deliveryView.selectionMatched"
+                class="review-gate__hint"
+                data-testid="delivery-unmatched-hint"
+              >
+                {{ t("pipeline.review.deliveryUnmatched") }}
+              </p>
+              <p v-if="reviewBlocked" class="review-gate__blocked">
+                {{ reviewBlockedHint }}
+              </p>
+              <p v-else-if="reviewTerminalBlocked" class="review-gate__hint">
+                {{ t("pipeline.review.blockedTerminal") }}
+              </p>
+            </div>
+
+            <div class="summary__actions">
+              <YmButton block variant="secondary" icon="edit" @click="scrollToConfig">
+                {{ t("pipeline.summary.editConfig") }}
+              </YmButton>
+              <YmButton block variant="ghost" icon="subtitles" @click="openManualCorrection">
+                {{ t("pipeline.summary.openEditor") }}
+              </YmButton>
+              <YmButton block variant="ghost" icon="download" @click="scrollToDelivery">
+                {{ t("pipeline.summary.openDelivery") }}
+              </YmButton>
+            </div>
+          </div>
+
           <PipelineNodes
             :nodes="nodeStates"
             :run="currentRun ?? null"
