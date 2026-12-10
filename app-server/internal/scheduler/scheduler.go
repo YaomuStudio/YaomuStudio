@@ -1276,6 +1276,28 @@ func (s *Scheduler) complete(cl *claim, result execadapter.Result, prepared Prep
 		case result.Error != nil || result.TransportErr != nil:
 			target = domain.TaskStatusFailed
 			info = errorInfoFor(result)
+			// 任务失败事件只带安全 code；这里额外把执行侧真实错误码+消息（已脱敏）
+			// 落到诊断日志，避免“全流程报错”却看不到原因（Runner stderr 默认被过滤）。
+			if s.log != nil {
+				code, msg := "", ""
+				if result.Error != nil {
+					code = result.Error.Code
+					msg = result.Error.Message
+				}
+				if msg == "" && result.TransportErr != nil {
+					msg = result.TransportErr.Error()
+				}
+				if len(msg) > 500 {
+					msg = msg[:500]
+				}
+				s.log.Warn("scheduler", "scheduler.exec_failed", map[string]any{
+					"task_id": string(cl.task.ID),
+					"kind":    string(task.Kind),
+					"node":    string(task.NodeKey),
+					"code":    code,
+					"message": msg,
+				})
+			}
 		default:
 			target = domain.TaskStatusSucceeded
 			artifacts = artifactIDs
