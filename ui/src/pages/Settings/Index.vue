@@ -18,6 +18,7 @@ const items: NavItem[] = [
   { to: "/settings/privacy", key: "settings.nav.privacy", icon: "shield" },
   { to: "/settings/local-api", key: "settings.nav.localApi", icon: "external" },
   { to: "/settings/notifications", key: "settings.nav.notifications", icon: "bell" },
+  { to: "/settings/logs", key: "settings.nav.logs", icon: "list" },
   { to: "/settings/about", key: "settings.nav.about", icon: "info" },
 ];
 </script>
