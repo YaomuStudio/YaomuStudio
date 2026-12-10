@@ -184,6 +184,10 @@ func (c *Client) emitResponse(reqID string, adapter modeladapter.Adapter, status
 	if textLike {
 		fields["body"] = truncateLog(string(body))
 	}
+	// 错误返回即便不是 json/text（如代理返回的 HTML 502），也记下可读正文，方便定位。
+	if isErr && fields["body"] == nil && len(body) > 0 && !bytes.Contains(body, []byte{0}) {
+		fields["body"] = truncateLog(string(body))
+	}
 	if isErr {
 		c.log.Warn("flashcli", "flashcli.error", fields)
 	} else {
