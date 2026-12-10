@@ -120,7 +120,23 @@ func (c *Client) emitRequest(reqID string, adapter modeladapter.Adapter, method,
 		"url":          fullURL,
 		"content_type": contentType,
 	}
-	if strings.Contains(contentType, "multipart") || isBinaryContentType(contentType) {
+	if strings.Contains(contentType, "multipart") {
+		fields["body_bytes"] = len(payload)
+		// multipart 正文是二进制，额外把可读表单字段（model/language/参数）单独记出来，
+		// 否则 ASR 等上传类调用在日志里只剩字节数，看不到“传参”。
+		form := map[string]any{"model": adapter.ModelID}
+		if adapter.Request.Audio != nil && adapter.Request.Audio.Language != "" {
+			form["language"] = expand(adapter.Request.Audio.Language, in.Values)
+		}
+		for k, v := range adapter.Request.Parameters {
+			if s, ok := v.(string); ok {
+				form[k] = expand(s, in.Values)
+			} else {
+				form[k] = v
+			}
+		}
+		fields["form"] = form
+	} else if isBinaryContentType(contentType) {
 		fields["body_bytes"] = len(payload)
 	} else if len(payload) > 0 {
 		fields["body"] = truncateLog(string(payload))
