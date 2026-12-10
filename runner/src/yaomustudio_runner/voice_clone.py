@@ -553,6 +553,8 @@ class VoiceCloneAdapter:
         }
         child_env = os.environ.copy()
         child_env.update(env)
+        # 模型页选择的克隆模型优先于规则默认（Core 经 clone_model 投影）；为空回退常量。
+        clone_override = str(request.params.get("clone_model") or "").strip()
         # 时长动态调整：运行选项 adjust_duration 映射到脚本的逐句限速伸缩开关
         # CONSOLE_ADAPTIVE_TIME_LEN（0.80–1.35x 舒适区）。显式选项优先于父环境。
         if "adjust_duration" in request.params:
@@ -564,7 +566,7 @@ class VoiceCloneAdapter:
         if gateway:
             child_env["TTS_OPENAI"] = "1"
             child_env["TTS_URL"] = gateway.rstrip("/") + "/v1"
-            child_env["FLASHCLI_MODEL"] = _SCRIPT_MODEL_OPENAI
+            child_env["FLASHCLI_MODEL"] = clone_override or _SCRIPT_MODEL_OPENAI
             # 网关是独立的 WSL/Windows 环境，只能读 /mnt/c 挂载路径；脚本默认把
             # 参考音频 split 写到 WSL /tmp，网关读不到（reference_audio not found）。
             # 因此走网关时把脚本临时目录放到任务输出目录（/mnt/c/...）下。
@@ -572,7 +574,7 @@ class VoiceCloneAdapter:
                 request.output_dir, ".voice_clone_tmp"
             )
         else:
-            child_env["FLASHCLI_MODEL"] = _SCRIPT_MODEL
+            child_env["FLASHCLI_MODEL"] = clone_override or _SCRIPT_MODEL
         child_env.setdefault("TTS_TYPE", "omnivoice")
         flashcli = child_env.get("FLASHCLI_BIN", "")
         if flashcli:
