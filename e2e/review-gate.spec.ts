@@ -3,6 +3,7 @@ import {
   holdApproveReview,
   readApproveCalls,
   readApproveInputs,
+  readExportCalls,
   releaseApproveReview,
   releaseSaveSubtitle,
   seedHeldSaveSubtitle,
@@ -26,9 +27,6 @@ test.beforeEach(async ({ page }) => {
 const approveButtons = (page: Page) =>
   page.getByRole("button", { name: "Approve", exact: true });
 
-const saveButton = (page: Page) =>
-  page.getByRole("button", { name: "Save corrections", exact: true });
-
 const confirmLabel =
   "I confirm the translation, voice selection and subtitle style";
 
@@ -37,6 +35,44 @@ const confirmCheckbox = (page: Page) =>
 
 const DEMO_RUN = "run-demo-1";
 const DEMO_REVISION = "rev-demo-en-1";
+
+/** 人工校正页导出面板默认选中字幕；mix 已放行让 dirty/invalid 成为唯一阻断原因。 */
+const approvedMixDeliveryFixture: ReviewGateFixture = {
+  id: "fixture-delivery-mix",
+  runId: DEMO_RUN,
+  type: "delivery",
+  language: "en",
+  revisionDigest: "mix:run-demo-1:en",
+  status: "approved",
+  currentBindings: [
+    {
+      language: "en",
+      sourceKind: "delivery_mix",
+      sourceId: "task-mix:run-demo-1:en",
+    },
+  ],
+};
+
+const approvedSubtitleDeliveryFixture: ReviewGateFixture = {
+  id: "fixture-delivery-subtitle",
+  runId: DEMO_RUN,
+  type: "delivery",
+  language: "en",
+  revisionDigest: "delivery:rev-demo-en-1",
+  status: "approved",
+  currentBindings: [
+    {
+      language: "en",
+      sourceKind: "delivery_revision",
+      sourceId: "rev-demo-en-1",
+    },
+  ],
+};
+
+const approvedDeliveryFixtures = [
+  approvedMixDeliveryFixture,
+  approvedSubtitleDeliveryFixture,
+];
 
 const gateCard = (page: Page, reviewId: string) =>
   page.locator(`[data-testid="review-gate"][data-review-id="${reviewId}"]`);
@@ -47,14 +83,35 @@ const deliveryAggregate = (page: Page) =>
 async function openDelivery(page: Page): Promise<void> {
   await page.goto("/#/pipeline?project=proj-demo");
   await expect(page.getByRole("heading", { level: 1, name: "Full Pipeline" })).toBeVisible();
-  await page.getByRole("tab", { name: "Delivery & export" }).click();
   await expect(page.getByRole("heading", { name: "Delivery review" })).toBeVisible();
 }
 
-async function editFirstSegment(page: Page, text: string): Promise<void> {
-  const first = page.getByTestId("segment-row").first();
-  await first.locator("textarea").fill(text);
-  await expect(page.getByText("Unsaved changes", { exact: true })).toBeVisible();
+async function openCorrection(page: Page): Promise<void> {
+  await page.goto("/#/projects/proj-demo/correction");
+  await expect(page.getByTestId("segment-row").first()).toBeVisible();
+}
+
+async function openCorrectionExport(page: Page) {
+  await page.getByTestId("mcs-export-open").click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("heading", { name: "Export" })).toBeVisible();
+  return dialog.getByTestId("mcs-export-panel");
+}
+
+async function closeCorrectionExport(page: Page): Promise<void> {
+  await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
+}
+
+const saveCorrectionsButton = (page: Page) =>
+  page.getByRole("button", { name: /^Save( corrections)?$/ });
+
+async function editFirstTranslation(page: Page, text: string): Promise<void> {
+  await page
+    .getByTestId("segment-row")
+    .first()
+    .getByTestId("segment-translation")
+    .fill(text);
+  await expect(page.getByText("Unsaved changes", { exact: true })).toHaveCount(1);
 }
 
 async function selectExportLanguage(page: Page, language: string): Promise<void> {
@@ -63,160 +120,141 @@ async function selectExportLanguage(page: Page, language: string): Promise<void>
   await page.locator(`.ym-select__option[data-value="${language}"]`).click();
 }
 
-/** 默认 demo：1 个 translation + mix/字幕 revision 两个 delivery 当前门槛。 */
-test("blocks approval and delivery confirmation while corrections are unsaved", async ({
-  page,
-}) => {
-  await openDelivery(page);
-  // 基线：proj-demo 预置 translation + 两个 delivery 当前 pending 门槛，可正常放行。
-  await expect(approveButtons(page)).toHaveCount(3);
-  await expect(approveButtons(page).first()).toBeEnabled();
-
-  await page.getByRole("tab", { name: "Subtitle correction", exact: true }).click();
-  await editFirstSegment(page, "Unsaved draft line");
-  await page.getByRole("tab", { name: "Delivery & export" }).click();
-
-  // dirty：全部审核按钮、交付确认与导出都被同一原因阻断，且不发批准请求。
-  await expect(approveButtons(page)).toHaveCount(3);
-  for (const index of [0, 1, 2]) {
-    await expect(approveButtons(page).nth(index)).toBeDisabled();
-  }
-  await expect(page.locator(".review-gate__blocked")).toHaveText(
+/**
+ * 字幕编辑已迁到人工校正页；流水线只保留审核/交付/导出门禁。
+ * 未保存、保存中、非法草稿与修订冲突的阻断语义由人工校正页复用同一文案验证。
+ */
+test("blocks correction export while corrections are unsaved", async ({ page }) => {
+  await openCorrection(page);
+  await editFirstTranslation(page, "Unsaved draft line");
+  let panel = await openCorrectionExport(page);
+  await expect(panel.getByTestId("mcs-export-blocked")).toHaveText(
     "Save subtitle corrections before review or export",
   );
-  await expect(page.locator(".delivery__blocked-reason")).toHaveText(
-    "Save subtitle corrections before review or export",
-  );
-  await expect(page.locator(".export__blocked")).toHaveText(
-    "Save subtitle corrections before review or export",
-  );
-  const confirm = confirmCheckbox(page);
-  await expect(confirm).toHaveCount(1);
-  await expect(confirm).toBeDisabled();
-  await expect(page.getByRole("button", { name: "Start export" })).toBeDisabled();
-  expect(await readApproveCalls(page)).toBe(0);
-
-  // 保存成功后解除阻断；视频导出确认仍只放行 final mix 这一条当前交付门槛。
-  await page.getByRole("tab", { name: "Subtitle correction", exact: true }).click();
-  await saveButton(page).click();
+  await expect(panel.getByTestId("mcs-export-start")).toBeDisabled();
+  // 未选中的导出类型也保持禁用；阻断不制造可越过的入口。
   await expect(
-    page.getByRole("status").filter({ hasText: "Corrections saved" }),
-  ).toBeVisible();
-  await page.getByRole("tab", { name: "Delivery & export" }).click();
-  await expect(approveButtons(page).first()).toBeEnabled();
-  await expect(confirm).toBeEnabled();
-  await page.getByText(confirmLabel, { exact: true }).click();
-  // 视频导出只要求 final mix 已放行；字幕 revision 门槛仍 pending，但不阻塞视频导出。
-  await expect(confirm).toBeChecked();
-  await expect(page.getByRole("button", { name: "Start export" })).toBeEnabled();
-  await expect.poll(() => readApproveCalls(page)).toBe(1);
-  const sent = await readApproveInputs(page);
-  expect(sent[0]?.currentBinding).toEqual({
-    language: "en",
-    sourceKind: "delivery_mix",
-    sourceId: `task-mix:${DEMO_RUN}:en`,
-  });
+    panel.getByRole("checkbox", { name: "Composed video", exact: true }),
+  ).toBeDisabled();
+  expect(await readExportCalls(page)).toBe(0);
+  expect(await readApproveCalls(page)).toBe(0);
+
+  // 保存成功后解除阻断；导出仍由当前交付审核状态决定。
+  await closeCorrectionExport(page);
+  await saveCorrectionsButton(page).click();
+  await expect(page.locator(".mcs-status")).toHaveText(/Saved/);
+  panel = await openCorrectionExport(page);
+  // 保存产生新 revision，必须重新生成当前交付门槛；不能把“已保存”当作“已放行”。
+  await expect(panel.getByTestId("mcs-export-blocked")).toHaveText(
+    "Some current delivery reviews are still pending.",
+  );
+  await expect(panel.getByTestId("mcs-export-start")).toBeDisabled();
 });
 
-test("blocks approval while a timestamp draft is invalid", async ({ page }) => {
-  await page.goto("/#/pipeline?project=proj-demo");
+test("blocks correction export while a timestamp draft is invalid", async ({ page }) => {
+  await seedReviewFixtures(page, approvedDeliveryFixtures);
+  await openCorrection(page);
 
   const first = page.getByTestId("segment-row").first();
   await first.locator("input").first().fill("not-a-timestamp");
   await expect(first.getByText("Invalid timestamp format")).toBeVisible();
+  await expect(saveCorrectionsButton(page)).toBeDisabled();
 
-  await page.getByRole("tab", { name: "Delivery & export" }).click();
-  await expect(approveButtons(page).first()).toBeDisabled();
-  await expect(page.locator(".review-gate__blocked")).toHaveText(
+  const panel = await openCorrectionExport(page);
+  await expect(panel.getByTestId("mcs-export-blocked")).toHaveText(
     "Fix timestamp issues before review or export",
   );
-  await expect(confirmCheckbox(page)).toBeDisabled();
+  await expect(panel.getByTestId("mcs-export-start")).toBeDisabled();
+  expect(await readExportCalls(page)).toBe(0);
   expect(await readApproveCalls(page)).toBe(0);
 });
 
-test("allows revoking a confirmed delivery checkbox while blocked", async ({ page }) => {
-  // 浏览器 mock 只证明 UI 撤销路径：已确认时阻断不锁死取消，且撤销不发批准请求；
-  // Core 的确认/摘要绑定语义由 Go 用例和真实 Electron 夹具另行覆盖。
-  // 单条交付门槛让“确认 = 总体已审”，专注撤销行为。
-  await seedReviewFixtures(page, [
-    {
-      id: "delivery-mix-en",
-      runId: DEMO_RUN,
-      type: "delivery",
-      revisionDigest: "mix-en",
-      status: "pending",
-      currentBindings: [
-        { language: "en", sourceKind: "delivery_mix", sourceId: "task-mix-en" },
-      ],
-    },
-  ]);
-  await openDelivery(page);
-  const confirm = confirmCheckbox(page);
-  await page.getByText(confirmLabel, { exact: true }).click();
-  await expect(confirm).toBeChecked();
-  await expect.poll(() => readApproveCalls(page)).toBe(1);
+test("allows revoking the selected export kind while blocked", async ({ page }) => {
+  // 浏览器 mock 只证明 UI 撤销路径：阻断时已选类型仍可取消，且撤销不发导出请求；
+  // Core 的交付确认与摘要绑定由 Go 用例和真实 Electron 夹具另行覆盖。
+  await seedReviewFixtures(page, approvedDeliveryFixtures);
+  await openCorrection(page);
 
-  // 非法时间戳使审核阻断但不产生 dirty，已确认状态保留，取消必须仍可用。
-  await page.getByRole("tab", { name: "Subtitle correction", exact: true }).click();
   const first = page.getByTestId("segment-row").first();
   await first.locator("input").first().fill("not-a-timestamp");
   await expect(first.getByText("Invalid timestamp format")).toBeVisible();
-  await page.getByRole("tab", { name: "Delivery & export" }).click();
 
-  await expect(page.locator(".delivery__blocked-reason")).toHaveText(
+  const panel = await openCorrectionExport(page);
+  const subtitle = panel.getByRole("checkbox", { name: "Subtitles", exact: true });
+  await expect(panel.getByTestId("mcs-export-blocked")).toHaveText(
     "Fix timestamp issues before review or export",
   );
-  await expect(confirm).toBeChecked();
-  await expect(confirm).toBeEnabled();
-  await page.getByText(confirmLabel, { exact: true }).click();
-  await expect(confirm).not.toBeChecked();
-  expect(await readApproveCalls(page)).toBe(1);
+  await expect(subtitle).toBeChecked();
+  await expect(subtitle).toBeEnabled();
+
+  await panel.locator("label.ym-checkbox").filter({ hasText: "Subtitles" }).click();
+  await expect(subtitle).not.toBeChecked();
+  await expect(panel.getByTestId("mcs-export-blocked")).toHaveText(
+    "Select at least one export kind.",
+  );
+  expect(await readExportCalls(page)).toBe(0);
+  expect(await readApproveCalls(page)).toBe(0);
 });
 
-test("blocks approval while a save is in flight and restores after it completes", async ({
+test("blocks correction export while a save is in flight and restores after it completes", async ({
   page,
 }) => {
   await seedHeldSaveSubtitle(page);
-  await page.goto("/#/pipeline?project=proj-demo");
+  await openCorrection(page);
 
-  await editFirstSegment(page, "Held save draft");
-  await saveButton(page).click();
+  await editFirstTranslation(page, "Held save draft");
+  await saveCorrectionsButton(page).click();
+  await expect(page.getByText("Saving…", { exact: true })).toBeVisible();
 
-  // 保存挂起期间不能放行旧持久 revision，也不能确认交付。
-  await page.getByRole("tab", { name: "Delivery & export" }).click();
-  await expect(page.locator(".review-gate__blocked")).toHaveText(
+  // 保存挂起期间不能导出旧持久 revision，也不能确认重新合成。
+  const panel = await openCorrectionExport(page);
+  await expect(panel.getByTestId("mcs-export-blocked")).toHaveText(
     "Wait for the current operation to finish",
   );
-  await expect(approveButtons(page).first()).toBeDisabled();
-  await expect(confirmCheckbox(page)).toBeDisabled();
+  await expect(panel.getByTestId("mcs-export-start")).toBeDisabled();
+  await expect(
+    page.getByRole("button", { name: "Remix", exact: true }),
+  ).toBeDisabled();
+  expect(await readExportCalls(page)).toBe(0);
   expect(await readApproveCalls(page)).toBe(0);
 
   await releaseSaveSubtitle(page);
-  await expect(
-    page.getByRole("status").filter({ hasText: "Corrections saved" }),
-  ).toBeVisible();
-  await expect(approveButtons(page).first()).toBeEnabled();
+  await expect(page.locator(".mcs-status.mcs-top__save")).toContainText(/Saved/);
+  // 保存结束后不再报“写入中”，但新 revision 仍需重新放行当前交付门槛。
+  await expect(panel.getByTestId("mcs-export-blocked")).toHaveText(
+    "Some current delivery reviews are still pending.",
+  );
+  await expect(panel.getByTestId("mcs-export-start")).toBeDisabled();
 });
 
-test("keeps the draft and approval block when saving hits a revision conflict", async ({
+test("keeps the draft and export block when saving hits a revision conflict", async ({
   page,
 }) => {
+  await seedReviewFixtures(page, approvedDeliveryFixtures);
   await seedSaveSubtitleFailure(page, "conflict");
-  await page.goto("/#/pipeline?project=proj-demo");
+  await openCorrection(page);
 
-  await editFirstSegment(page, "Conflict draft");
-  await saveButton(page).click();
+  await editFirstTranslation(page, "Conflict draft");
+  await saveCorrectionsButton(page).click();
   await expect(
-    page.getByRole("alert").filter({ hasText: "The content changed; reload before saving." }),
+    page.getByRole("alert").filter({
+      hasText: "The content changed; reload before saving.",
+    }),
   ).toBeVisible();
 
-  // 冲突不覆盖草稿；dirty 继续阻断审核与交付确认。
-  await expect(page.getByTestId("segment-row").first().locator("textarea")).toHaveValue(
-    "Conflict draft",
+  // 冲突不覆盖草稿；dirty 继续阻断导出。
+  await expect(
+    page.getByTestId("segment-row").first().getByTestId("segment-translation"),
+  ).toHaveValue("Conflict draft");
+  await expect(page.locator(".mcs-status")).toHaveText(/Content changed/);
+  await expect(saveCorrectionsButton(page)).toBeEnabled();
+
+  const panel = await openCorrectionExport(page);
+  await expect(panel.getByTestId("mcs-export-blocked")).toHaveText(
+    "Save subtitle corrections before review or export",
   );
-  await page.getByRole("tab", { name: "Delivery & export" }).click();
-  await expect(approveButtons(page).first()).toBeDisabled();
-  await expect(confirmCheckbox(page)).toBeDisabled();
+  await expect(panel.getByTestId("mcs-export-start")).toBeDisabled();
+  expect(await readExportCalls(page)).toBe(0);
   expect(await readApproveCalls(page)).toBe(0);
 });
 
@@ -448,7 +486,7 @@ test("keeps a non-primary delivery row approval in the current context", async (
   ];
   await seedReviewFixtures(page, fixtures);
   await openDelivery(page);
-  await page.getByRole("radio", { name: "Subtitles" }).click();
+  await page.getByRole("radio", { name: "Subtitles", exact: true }).click();
 
   const secondary = gateCard(page, "delivery-sub-secondary");
   await secondary.getByRole("button", { name: "Approve" }).click();
@@ -588,7 +626,7 @@ test("does not guess when the selected export has no matching current binding", 
   ];
   await seedReviewFixtures(page, fixtures);
   await openDelivery(page);
-  await page.getByRole("radio", { name: "Subtitles" }).click();
+  await page.getByRole("radio", { name: "Subtitles", exact: true }).click();
 
   await expect(page.getByTestId("delivery-unmatched-hint")).toBeVisible();
   const confirm = confirmCheckbox(page);
@@ -658,30 +696,50 @@ test("denies new approvals on a terminal run but keeps reviewed export available
   await expect(page.getByRole("status").filter({ hasText: "Export queued" })).toBeVisible();
 });
 
-test("does not apply an old approval response after the visible revision changes", async ({
+test("does not apply an old approval response after the export language changes", async ({
   page,
 }) => {
-  await page.goto("/#/pipeline?project=proj-demo");
-  await expect(page.getByRole("heading", { level: 1, name: "Full Pipeline" })).toBeVisible();
-  await expect(approveButtons(page)).toHaveCount(3);
+  const fixtures: ReviewGateFixture[] = [
+    {
+      id: "delivery-mix-en",
+      runId: DEMO_RUN,
+      type: "delivery",
+      revisionDigest: "mix-en",
+      status: "pending",
+      currentBindings: [
+        { language: "en", sourceKind: "delivery_mix", sourceId: "task-mix-en" },
+      ],
+    },
+    {
+      id: "delivery-mix-ja",
+      runId: DEMO_RUN,
+      type: "delivery",
+      revisionDigest: "mix-ja",
+      status: "pending",
+      currentBindings: [
+        { language: "ja", sourceKind: "delivery_mix", sourceId: "task-mix-ja" },
+      ],
+    },
+  ];
+  await seedReviewFixtures(page, fixtures);
+  await seedReviewScenario(page, { languages: ["en", "ja"] });
+  await openDelivery(page);
+  await expect(approveButtons(page)).toHaveCount(1);
 
   await holdApproveReview(page);
-  await approveButtons(page).first().click();
+  await gateCard(page, "delivery-mix-en")
+    .getByRole("button", { name: "Approve" })
+    .click();
   await expect.poll(() => readApproveCalls(page)).toBe(1);
 
-  // 批准回包未到前保存新 revision：旧摘要不再对应当前可见内容。
-  await editFirstSegment(page, "Revision moved before approval");
-  await saveButton(page).click();
-  await expect(
-    page.getByRole("status").filter({ hasText: "Corrections saved" }),
-  ).toBeVisible();
+  // 批准回包未到前切换导出语种：旧上下文不得回写成功提示或交付确认。
+  await selectExportLanguage(page, "ja");
+  await expect(gateCard(page, "delivery-mix-ja")).toBeVisible();
 
   await releaseApproveReview(page);
-  // 旧回包被丢弃：不显示成功提示、不恢复交付确认、不覆盖保存后的门槛列表。
   await expect(
     page.getByRole("status").filter({ hasText: "Review approved" }),
   ).toHaveCount(0);
-  await page.getByRole("tab", { name: "Delivery & export" }).click();
   await expect(confirmCheckbox(page)).not.toBeChecked();
   expect(await readApproveCalls(page)).toBe(1);
 });

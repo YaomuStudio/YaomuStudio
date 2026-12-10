@@ -32,12 +32,15 @@ interface SegmentProbeResult {
 
 /** demo 项目已含 zh transcription + en translation 与 06 审核门禁，直接进入校正器。 */
 async function openDemoEditor(page: Page): Promise<void> {
-  await page.goto("/#/projects/proj-demo/pipeline");
+  await page.goto("/#/projects/proj-demo/correction");
   await expect(
-    page.getByRole("heading", { level: 2, name: "Subtitle correction" }),
+    page.getByRole("heading", { level: 2, name: "Content correction" }),
   ).toBeVisible();
   await expect(page.getByTestId("segment-row")).toHaveCount(8);
 }
+
+const saveButton = (page: Page) =>
+  page.getByRole("button", { name: /^Save( corrections)?$/ });
 
 async function readSavedProbe(page: Page): Promise<SegmentProbeResult> {
   return page.evaluate(() => {
@@ -67,26 +70,26 @@ test("merges two translation rows, saves lineage and rehydrates", async ({ page 
   const firstRow = rows.nth(0);
 
   // 原文列按时间重叠匹配，不再按数组下标。
-  await expect(firstRow.getByText("欢迎来到YaomuStudio。")).toBeVisible();
+  await expect(firstRow.getByTestId("segment-source")).toHaveValue("欢迎来到YaomuStudio。");
   await firstRow.getByRole("button", { name: "Merge next" }).click();
 
   await expect(rows).toHaveCount(7);
   const mergedRow = rows.nth(0);
   // 译文在 textarea 中，用 value 断言（getByText 不匹配表单值）。
-  await expect(mergedRow.locator("textarea")).toHaveValue(
+  await expect(mergedRow.getByTestId("segment-translation")).toHaveValue(
     "Welcome to YaoMu. This is a local dubbing demo.",
   );
-  await expect(
-    mergedRow.getByText("欢迎来到YaomuStudio。 这是一段本地译制的演示。"),
-  ).toBeVisible();
+  await expect(mergedRow.getByTestId("segment-source")).toHaveValue(
+    "欢迎来到YaomuStudio。 这是一段本地译制的演示。",
+  );
 
-  await page.getByRole("button", { name: "Save corrections" }).click();
-  await expect(
-    page.getByRole("status").filter({ hasText: "Corrections saved" }),
-  ).toBeVisible();
+  const save = saveButton(page);
+  await expect(save).toBeEnabled();
+  await save.click();
+  await expect(page.locator(".mcs-status")).toHaveText(/Saved/);
   // 保存后重新 hydrate：新句段使用 Core 分配的 ID，行数保持合并后的结果。
   await expect(rows).toHaveCount(7);
-  await expect(mergedRow.locator("textarea")).toHaveValue(
+  await expect(mergedRow.getByTestId("segment-translation")).toHaveValue(
     "Welcome to YaoMu. This is a local dubbing demo.",
   );
 
@@ -136,10 +139,10 @@ test("splits a translation row at the nearest whitespace and saves both halves",
   await secondRow.getByRole("button", { name: "Split" }).click();
   await expect(rows).toHaveCount(9);
 
-  await page.getByRole("button", { name: "Save corrections" }).click();
-  await expect(
-    page.getByRole("status").filter({ hasText: "Corrections saved" }),
-  ).toBeVisible();
+  const save = saveButton(page);
+  await expect(save).toBeEnabled();
+  await save.click();
+  await expect(page.locator(".mcs-status")).toHaveText(/Saved/);
   await expect(rows).toHaveCount(9);
 
   const { revision } = await readSavedProbe(page);

@@ -137,7 +137,7 @@ function showFirstFrame(): void {
   -webkit-line-clamp: 2;
 }
 .ym-file-row__size {
-  color: var(--color-primary);
+  color: var(--color-primary-ink);
   font-size: var(--font-size-xs);
   white-space: nowrap;
 }

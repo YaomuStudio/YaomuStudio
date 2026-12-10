@@ -46,6 +46,7 @@
   --color-accent: #3ccffa;
   --color-accent-soft: rgba(60, 207, 250, 0.14);
   --color-accent-strong: #0e7490;
+  --color-accent-ink: #155e75;
   --color-success: #22c55e;
   /* 品牌淡色底上的成功文字：浅色底仍用深一档，保证小字号对比度。 */
   --color-success-strong: #166534;
@@ -193,6 +194,7 @@
   --color-accent: #3dd6d0;
   --color-accent-soft: rgba(61, 214, 208, 0.14);
   --color-accent-strong: #3dd6d0;
+  --color-accent-ink: #99f6e4;
   --color-success: #3ecf7a;
   /* 深色主题的淡色底已经足够暗，沿用默认成功色即可保持对比度。 */
   --color-success-strong: #3ecf7a;

@@ -296,39 +296,6 @@ test("ManualCorrection save refresh invalidated by a new generation ends loading
   expect(await readLastSavedRevisionId(page)).toBe(savedBefore);
 });
 
-test("Pipeline save refresh invalidated by a new generation reports pending refresh", async ({
-  page,
-}) => {
-  await seedRuntimeBridge(page, {
-    initial: runtimeSnapshot({ revision: 1, phase: "ready", generation: 1 }),
-  });
-  await page.goto("/#/projects/proj-demo/pipeline");
-  await expect(
-    page.getByRole("heading", { level: 2, name: "Subtitle correction" }),
-  ).toBeVisible();
-  const firstRow = page.getByTestId("segment-row").first();
-  await firstRow.locator("textarea").fill("Pipeline save then reconnect draft");
-
-  const readsBefore = await readProjectReadCalls(page);
-  await holdNextProjectRead(page);
-  await page.getByRole("button", { name: "Save corrections" }).click();
-  await expect.poll(() => readProjectReadCalls(page)).toBeGreaterThan(readsBefore);
-  const savedBefore = await readLastSavedRevisionId(page);
-  expect(savedBefore).not.toBe("");
-
-  await reconnect(page, 2, 2);
-  await releaseProjectReadGate(page);
-
-  // 不得把未应用的刷新当成完整同步。
-  await expect(page.getByTestId("save-refresh-pending")).toBeVisible();
-  await expect(
-    page.getByRole("status").filter({ hasText: "Corrections saved" }),
-  ).toHaveCount(0);
-  await expect(firstRow.locator("textarea")).toHaveValue("Pipeline save then reconnect draft");
-  await expect(page.getByText("Unsaved corrections", { exact: true })).toBeVisible();
-  expect(await readLastSavedRevisionId(page)).toBe(savedBefore);
-});
-
 test("does not hydrate a stale ManualCorrection recovery read over a new draft", async ({
   page,
 }) => {
@@ -349,30 +316,6 @@ test("does not hydrate a stale ManualCorrection recovery read over a new draft",
   await releaseProjectReadGate(page);
 
   await expect(firstRow.getByTestId("segment-translation")).toHaveValue("Recovered race draft");
-  await expect(page.getByTestId("runtime-recovery-notice")).toBeVisible();
-  expect(await readLastSavedRevision(page)).toBeNull();
-});
-
-test("does not hydrate a stale Pipeline refresh over a new draft", async ({ page }) => {
-  await seedRuntimeBridge(page, {
-    initial: runtimeSnapshot({ revision: 1, phase: "ready", generation: 1 }),
-  });
-  await page.goto("/#/projects/proj-demo/pipeline");
-  await expect(
-    page.getByRole("heading", { level: 2, name: "Subtitle correction" }),
-  ).toBeVisible();
-  const firstRow = page.getByTestId("segment-row").first();
-  await expect(firstRow.locator("textarea")).toBeVisible();
-
-  const readsBefore = await readProjectReadCalls(page);
-  await holdNextProjectRead(page);
-  await reconnect(page, 2, 2);
-  await expect.poll(() => readProjectReadCalls(page)).toBeGreaterThan(readsBefore);
-
-  await firstRow.locator("textarea").fill("Pipeline recovered race draft");
-  await releaseProjectReadGate(page);
-
-  await expect(firstRow.locator("textarea")).toHaveValue("Pipeline recovered race draft");
   await expect(page.getByTestId("runtime-recovery-notice")).toBeVisible();
   expect(await readLastSavedRevision(page)).toBeNull();
 });
@@ -415,12 +358,10 @@ test("discards an initial pre-reconnect Pipeline read after a new generation", a
 
   await setProjectNameFixture(page, "Snapshot B");
   await reconnect(page, 2, 2);
-  await expect(page.locator(".project-select .ym-select__value")).toHaveText("Snapshot B");
-  await expect(page.getByTestId("segment-row")).toHaveCount(8);
+  await expect(page.getByTestId("pipeline-project-name")).toHaveValue("Snapshot B");
 
   await releaseProjectReadGate(page);
-  await expect(page.locator(".project-select .ym-select__value")).toHaveText("Snapshot B");
-  await expect(page.getByTestId("segment-row")).toHaveCount(8);
+  await expect(page.getByTestId("pipeline-project-name")).toHaveValue("Snapshot B");
 });
 
 test("rejects malformed runtime snapshots without touching store state", async ({ page }) => {
@@ -495,28 +436,6 @@ test("refreshes ProjectDetail on a new connection and rejects the stale read", a
   await page.getByTestId("project-rename-input").fill("Local draft");
   await reconnect(page, 4, 3);
   await expect(page.getByTestId("project-rename-input")).toHaveValue("Local draft");
-});
-
-test("keeps dirty Pipeline drafts and refreshes a clean editor without remounting", async ({
-  page,
-}) => {
-  await seedRuntimeBridge(page, {
-    initial: runtimeSnapshot({ revision: 1, phase: "ready", generation: 1 }),
-  });
-
-  await page.goto("/#/projects/proj-demo/pipeline");
-  await expect(
-    page.getByRole("heading", { level: 2, name: "Subtitle correction" }),
-  ).toBeVisible();
-  await expect(page.getByTestId("segment-row")).toHaveCount(8);
-
-  const firstRow = page.getByTestId("segment-row").first();
-  await firstRow.locator("textarea").fill("Pipeline runtime draft");
-  await reconnect(page, 2, 2);
-
-  await expect(page.getByTestId("runtime-recovery-notice")).toBeVisible();
-  await expect(firstRow.locator("textarea")).toHaveValue("Pipeline runtime draft");
-  expect(await readLastSavedRevision(page)).toBeNull();
 });
 
 test("keeps the existing load path for a complete bridge without runtime", async ({ page }) => {

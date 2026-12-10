@@ -42,7 +42,7 @@ withDefaults(defineProps<{ tone?: Tone; solid?: boolean }>(), { tone: "neutral",
 }
 .ym-badge--accent {
   background: var(--color-accent-soft);
-  color: var(--color-accent-strong);
+  color: var(--color-accent-ink);
 }
 .ym-badge.is-solid {
   height: 22px;

@@ -83,6 +83,7 @@ function onBilingual(v: boolean): void {
           <YmTextInput
             :model-value="projectName"
             :placeholder="t('common.projectName')"
+            data-testid="pipeline-project-name"
             @update:model-value="onProjectName"
           />
         </YmField>

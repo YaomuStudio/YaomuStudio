@@ -137,6 +137,7 @@ onBeforeUnmount(() => {
   <div ref="root" class="ym-select" :class="{ 'is-open': open, 'is-disabled': disabled }">
     <button
       ref="trigger"
+      :id="fieldId ?? undefined"
       type="button"
       class="ym-select__trigger"
       :disabled="disabled"
@@ -145,7 +146,7 @@ onBeforeUnmount(() => {
       :aria-controls="`ym-select-menu-${id}`"
       :aria-activedescendant="activeIndex >= 0 ? `ym-select-option-${id}-${activeIndex}` : undefined"
       :aria-label="ariaLabel || undefined"
-      :aria-labelledby="ariaLabel ? undefined : fieldId"
+      :aria-labelledby="ariaLabel ? undefined : fieldId ? `${fieldId}-label` : undefined"
       aria-haspopup="listbox"
       @click="toggle"
       @keydown="onKeydown"

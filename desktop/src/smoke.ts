@@ -689,13 +689,17 @@ export async function runSmoke(
       await evaluate(win, `location.hash = ${JSON.stringify(hash)}`);
       const bound = await waitFor(
         win,
-        `document.querySelector('.project-select .ym-select__value')?.textContent?.trim() === ${JSON.stringify(SMOKE_PROJECT_NAME)}`,
+        `document.querySelector('[data-testid="pipeline-project-name"]')?.value === ${JSON.stringify(SMOKE_PROJECT_NAME)}`,
       );
       const noLoadError = await evaluate<boolean>(
         win,
         "!document.querySelector('.state-box--error') && !!document.querySelector('.wb-page')",
       );
-      check("ui.pipelineProjectBound", bound && noLoadError === true, createdId);
+      check(
+        "ui.pipelineProjectBound",
+        bound && noLoadError === true,
+        `bound=${bound} noLoadError=${noLoadError}`,
+      );
       const pipelineCapture = await capture(win, "pipeline");
       pipelineScreenshot = pipelineCapture.screenshot;
 

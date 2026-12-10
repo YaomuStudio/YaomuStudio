@@ -215,7 +215,7 @@ test("treats missing input revision as unknown, not fresh", async ({ page }) => 
   await openCorrection(page);
   await expect(page.getByTestId("source-unknown-notice")).toBeVisible();
 
-  await page.getByRole("button", { name: "Confirm translation and remix" }).click();
+  await page.getByRole("button", { name: "Remix", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByText(/source transcription version.*unknown/i)).toBeVisible();
 });
@@ -231,7 +231,7 @@ test("applies time edits to both paired source and translation tracks", async ({
   expect(tracks.find((item) => item.trackId === "track-demo-en")?.startMs).toBe(100);
 });
 
-test("warns before remixing after the source transcription changes", async ({ page }) => {
+test("shows the source warning in the remix dialog", async ({ page }) => {
   await openCorrection(page);
   await page
     .getByTestId("segment-row")
@@ -240,10 +240,10 @@ test("warns before remixing after the source transcription changes", async ({ pa
     .fill("Source changed before remix");
   await expect(page.locator(".mcs-status")).toHaveText(/Saved/);
 
-  await page.getByRole("button", { name: "Confirm translation and remix" }).click();
+  await page.getByRole("button", { name: "Remix", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByText(/source transcription changed/i)).toBeVisible();
-  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
   await expect(dialog).toHaveCount(0);
 });
 
@@ -335,7 +335,7 @@ test("renders an explicit empty stage without a desktop bridge", async ({ page }
   ).toBeVisible();
   await expect(page.locator(".stage__viewport video, .stage__viewport audio")).toHaveCount(0);
   // 没有成品资产时成品页签禁用，不把源素材伪装成成品。
-  await expect(stage.getByRole("button", { name: "Final video" })).toBeDisabled();
+  await expect(stage.getByRole("button", { name: "Translated video" })).toBeDisabled();
 });
 
 test("preserves revision style and erase blocks when saving corrections", async ({ page }) => {
@@ -365,7 +365,7 @@ test("keeps the draft when saving hits a revision conflict", async ({ page }) =>
   await saveActions(page).first().click();
 
   await expect(
-    page.getByRole("status").filter({
+    page.getByRole("alert").filter({
       hasText: "The content changed; reload before saving.",
     }),
   ).toBeVisible();
@@ -522,13 +522,13 @@ test("switches tabs and opens shortcut help from the keyboard", async ({ page })
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
 
-  // Ctrl/Cmd+Enter 打开重新合成弹窗；Escape 关闭，不提交任何审核。
+  // Ctrl/Cmd+Enter 直接启动一键重新合成（含当前 revision 放行）；Escape 只关闭状态弹窗。
   await page.keyboard.press("ControlOrMeta+Enter");
   const remixDialog = page.getByRole("dialog");
   await expect(remixDialog).toContainText("Changed segments");
+  await expect.poll(() => readApproveCalls(page)).toBe(1);
   await page.keyboard.press("Escape");
   await expect(remixDialog).toHaveCount(0);
-  expect(await readApproveCalls(page)).toBe(0);
 });
 
 test("loads current subtitle style and saves adjustments without an override checkbox", async ({
@@ -563,7 +563,10 @@ test("loads current subtitle style and saves adjustments without an override che
   // 擦除页签现在支持框选保存；页面内仍不派发真实擦除任务。
   await page.getByRole("tab", { name: "Erase correction" }).click();
   const erasePanel = page.locator(".erase-panel");
-  await expect(erasePanel).toContainText("Drag to select");
+  // 浏览器没有桌面视频桥：擦除页保持只读，但已保存的块仍可审计。
+  await expect(erasePanel).toContainText(
+    "Read-only; editing and running are not available yet.",
+  );
   await expect(erasePanel.getByTestId("erase-block")).toHaveCount(1);
 });
 
@@ -574,7 +577,7 @@ test("confirms the translation and remixes, leaving delivery review manual", asy
   await page.getByTestId("segment-row").first().getByTestId("segment-translation").fill(
     "Edited translation for remix",
   );
-  await page.getByRole("button", { name: "Confirm translation and remix" }).click();
+  await page.getByRole("button", { name: "Remix", exact: true }).click();
 
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText("Language: English");
@@ -582,9 +585,9 @@ test("confirms the translation and remixes, leaving delivery review manual", asy
   // 只确认当前语种：没有多语批量、双语开关或“模拟合成”提示。
   await expect(dialog.getByRole("checkbox")).toHaveCount(0);
   await expect(dialog.getByText(/simulated/i)).toHaveCount(0);
-  await dialog.getByRole("button", { name: "Confirm and remix" }).click();
 
-  // mock 后端在放行译文审核后推进 07/08；08 完成后停在交付审核，不自动放行。
+  // 一键 Remix 先保存草稿并放行当前 revision，再由 mock 推进 07/08；
+  // 08 完成后停在交付审核，不自动放行。
   await expect(
     dialog.getByText("New mix is ready and waiting for delivery review."),
   ).toBeVisible({ timeout: 10_000 });
@@ -621,9 +624,8 @@ test("fails closed when the review service does not report current bindings", as
   ]);
   await openCorrection(page);
   await page.getByTestId("segment-row").first().getByTestId("segment-translation").fill("Legacy binding");
-  await page.getByRole("button", { name: "Confirm translation and remix" }).click();
+  await page.getByRole("button", { name: "Remix", exact: true }).click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByRole("button", { name: "Confirm and remix" }).click();
 
   await expect(dialog.getByText(/cannot read the review information/)).toBeVisible();
   expect(await readApproveCalls(page)).toBe(0);
@@ -633,9 +635,8 @@ test("shows a readable paused reason without approving the review", async ({ pag
   await seedReviewScenario(page, { runStatus: "PAUSED" });
   await openCorrection(page);
   await page.getByTestId("segment-row").first().getByTestId("segment-translation").fill("Paused remix");
-  await page.getByRole("button", { name: "Confirm translation and remix" }).click();
+  await page.getByRole("button", { name: "Remix", exact: true }).click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByRole("button", { name: "Confirm and remix" }).click();
 
   await expect(
     dialog.getByText("The task is paused. Resume it before remixing."),
@@ -647,10 +648,9 @@ test("keeps remix blocked by invalid timestamp drafts", async ({ page }) => {
   await openCorrection(page);
   const firstRow = page.getByTestId("segment-row").first();
   await firstRow.locator("input").first().fill("not-a-timestamp");
-  await page.getByRole("button", { name: "Confirm translation and remix" }).click();
+  await page.getByRole("button", { name: "Remix", exact: true }).click();
 
   const dialog = page.getByRole("dialog");
-  await dialog.getByRole("button", { name: "Confirm and remix" }).click();
   await expect(
     dialog.getByText("Fix the highlighted segment errors before remixing."),
   ).toBeVisible();
@@ -661,7 +661,7 @@ test("disables remix for a terminal run with a readable reason", async ({ page }
   await seedReviewScenario(page, { runStatus: "SUCCEEDED" });
   await openCorrection(page);
 
-  const remix = page.getByRole("button", { name: "Confirm translation and remix" });
+  const remix = page.getByRole("button", { name: "Remix", exact: true });
   await expect(remix).toBeDisabled();
   await expect(remix).toHaveAttribute(
     "title",

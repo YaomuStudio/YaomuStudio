@@ -25,10 +25,12 @@ test("imports a media file through the pipeline and advances to config", async (
   await expect(asset.getByText("Ready", { exact: true })).toBeVisible();
   await expect(page.getByText("No media imported")).toHaveCount(0);
 
-  // 资产存在后，步骤可从导入推进到配置。
-  await page.getByRole("button", { name: "Start transcription" }).click();
-  await expect(page.getByRole("heading", { name: "Dubbing configuration" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Start dubbing" })).toBeVisible();
+  // 新流程在导入/配置同一页直接创建运行。
+  await page.getByRole("button", { name: "Start dubbing" }).click();
+  await expect(page.getByRole("heading", { name: "Current run" })).toBeVisible();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Workflow created" }),
+  ).toBeVisible();
 });
 
 test("offers relocation for a missing source file", async ({ page }) => {

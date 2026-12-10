@@ -116,14 +116,6 @@ function relocateAsset(asset: Asset): void {
   emit("relocate", asset.id);
 }
 
-function onAssetKey(event: KeyboardEvent, asset: Asset): void {
-  if (!isSourceCandidate(asset)) return;
-  if (event.key === "Enter" || event.key === " ") {
-    event.preventDefault();
-    selectSource(asset);
-  }
-}
-
 function assetSubline(asset: Asset): string {
   const parts = [t(ASSET_TYPE_KEYS[asset.type])];
   if (asset.meta?.durationMs) parts.push(formatDuration(asset.meta.durationMs));
@@ -133,7 +125,11 @@ function assetSubline(asset: Asset): string {
 }
 
 function pickFiles(): void {
-  if (props.useShellPicker) emit("pick");
+  if (props.useShellPicker) {
+    emit("pick");
+    return;
+  }
+  fileInput.value?.click();
 }
 
 /** 文件夹入口只在桌面桥可用时出现：目录授权与递归扫描都在主进程完成。 */
@@ -144,6 +140,12 @@ function pickFolder(): void {
 
 function onFiles(files: File[]): void {
   if (files.length > 0) emit("files", files);
+}
+
+function onCompactFiles(event: Event): void {
+  const input = event.target as HTMLInputElement;
+  onFiles(Array.from(input.files ?? []));
+  input.value = "";
 }
 
 function onSource(v: string): void {
@@ -205,6 +207,16 @@ function onCopy(v: boolean): void {
         />
       </div>
       <div v-else class="import-step__compact">
+        <input
+          v-if="!useShellPicker"
+          ref="fileInput"
+          class="import-step__file-input"
+          type="file"
+          multiple
+          :disabled="importing"
+          :aria-label="t('pipeline.import.title')"
+          @change="onCompactFiles"
+        />
         <YmFileRow
           v-if="selectedSource"
           :name="selectedSource.name"
@@ -234,7 +246,7 @@ function onCopy(v: boolean): void {
       </div>
     </YmPanel>
 
-    <YmPanel v-if="assets.length === 0" :title="t('pipeline.import.assets')">
+    <YmPanel :title="t('pipeline.import.assets')">
       <div v-if="assets.length === 0" class="import-step__empty">
         <YmEmpty
           icon="film"
@@ -252,23 +264,26 @@ function onCopy(v: boolean): void {
             'asset--selected': asset.id === sourceAssetId,
           }"
           :data-asset-id="asset.id"
-          :role="isSourceCandidate(asset) ? 'button' : undefined"
-          :tabindex="isSourceCandidate(asset) ? 0 : undefined"
-          :aria-pressed="isSourceCandidate(asset) ? asset.id === sourceAssetId : undefined"
-          @click="selectSource(asset)"
-          @keydown="onAssetKey($event, asset)"
         >
-          <YmIcon class="asset__icon" :name="assetIcon(asset.type)" :size="18" />
-          <div class="asset__main">
-            <span class="asset__name" :title="asset.name">{{ asset.name }}</span>
-            <span class="asset__meta">{{ assetSubline(asset) }}</span>
-          </div>
-          <YmBadge
-            v-if="asset.id === sourceAssetId && isSourceCandidate(asset)"
-            tone="accent"
+          <component
+            :is="isSourceCandidate(asset) ? 'button' : 'div'"
+            class="asset__select"
+            :type="isSourceCandidate(asset) ? 'button' : undefined"
+            :aria-pressed="isSourceCandidate(asset) ? asset.id === sourceAssetId : undefined"
+            @click="selectSource(asset)"
           >
-            {{ t("pipeline.import.sourceBadge") }}
-          </YmBadge>
+            <YmIcon class="asset__icon" :name="assetIcon(asset.type)" :size="18" />
+            <div class="asset__main">
+              <span class="asset__name" :title="asset.name">{{ asset.name }}</span>
+              <span class="asset__meta">{{ assetSubline(asset) }}</span>
+            </div>
+            <YmBadge
+              v-if="asset.id === sourceAssetId && isSourceCandidate(asset)"
+              tone="accent"
+            >
+              {{ t("pipeline.import.sourceBadge") }}
+            </YmBadge>
+          </component>
           <YmButton
             v-if="asset.status === 'missing' && !importing"
             size="sm"
@@ -338,6 +353,13 @@ function onCopy(v: boolean): void {
   flex-direction: column;
   gap: var(--space-2);
 }
+.import-step__file-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
 .import-step__body {
   display: flex;
   flex-direction: column;
@@ -371,15 +393,29 @@ function onCopy(v: boolean): void {
   padding: var(--space-2);
   border-radius: var(--radius-sm);
 }
-.asset:hover {
-  background: var(--color-surface-2);
+.asset__select {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
 }
-.asset--selectable {
+.asset--selectable .asset__select {
   cursor: pointer;
 }
-.asset--selectable:focus-visible {
+.asset__select:focus-visible {
   outline: 2px solid var(--color-primary);
   outline-offset: 1px;
+  border-radius: var(--radius-sm);
+}
+.asset:hover {
+  background: var(--color-surface-2);
 }
 .asset--selected {
   background: var(--color-primary-soft);
@@ -412,6 +448,6 @@ function onCopy(v: boolean): void {
 }
 .asset__meta {
   font-size: var(--font-size-xs);
-  color: var(--color-text-faint);
+  color: var(--color-text-muted);
 }
 </style>

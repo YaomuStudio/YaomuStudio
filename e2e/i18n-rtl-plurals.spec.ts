@@ -248,6 +248,13 @@ test("zh-TW keeps its complete copy and English fallback", async ({ page }) => {
 
 test("RTL keeps values isolated and timecode inputs LTR", async ({ page }) => {
   await seedOnboardedSettings(page);
+  await page.addInitScript(() => {
+    const scope = window as Window & { __yaomuMock?: Record<string, unknown> };
+    const control = (scope.__yaomuMock ??= {});
+    // 完成态才常显预览键；列表摘要与卡片读取的 Run 详情必须同一状态。
+    control.runStatusOverride = "SUCCEEDED";
+    control.projectRunStatusFixtures = { "proj-demo": "SUCCEEDED" };
+  });
   await page.goto("/#/settings/language");
   await page.locator(".ym-select__trigger").click();
   await page.locator('.ym-select__option[data-value="ar"]').click();
