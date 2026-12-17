@@ -240,6 +240,7 @@
   "task.media_tool_timeout": "La herramienta de medios agotó el tiempo de espera. Reintenta la tarea.",
   "task.media_tool_canceled": "La herramienta de medios fue cancelada.",
   "task.media_tool_invalid_params": "La herramienta de medios rechazó sus parámetros. Revisa las opciones de la tarea y reintenta.",
+  "task.erase_positions_missing": "Falta la posición de subtítulos OCR de la extracción para el borrado. Esta tarea conserva sus entradas originales; reintentarla no funcionará. Crea una tarea nueva para volver a extraer.",
   "task.invalid_result_artifacts": "La tarea devolvió archivos de resultado inválidos. Reintenta la tarea.",
   "task.clone_timeline_out_of_range": "Clon detenido: el tiempo de los subtítulos queda fuera de la duración congelada del medio. La tarea conserva sus entradas congeladas, así que reintentar no funcionará; corrige los subtítulos e inicia una nueva ejecución de clonado.",
   "task.clone_timeline_unknown_duration": "Clon detenido: se desconoce la duración congelada del medio. La tarea conserva su entrada congelada, así que reintentar no funcionará; reimporta el medio e inicia una nueva ejecución de clonado.",

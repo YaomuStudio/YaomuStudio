@@ -315,6 +315,8 @@ const base: AreaMessages = {
     "task.media_tool_canceled": "The media tool was canceled.",
     "task.media_tool_invalid_params":
       "The media tool rejected its parameters. Check the task options, then retry.",
+    "task.erase_positions_missing":
+      "Erase is missing OCR subtitle positions from the extract step. This task keeps its original inputs, so retrying cannot pass; create a new task to run extraction again.",
     "task.invalid_result_artifacts": "The task returned invalid result files. Retry the task.",
     "task.clone_timeline_out_of_range":
       "Clone stopped: subtitle timing is outside the media duration. This task keeps the inputs it was created with, so retrying it cannot pass; fix the subtitle timing and start a new clone run.",
@@ -694,6 +696,7 @@ const base: AreaMessages = {
     "task.media_tool_timeout": "媒体工具执行超时，请重试任务。",
     "task.media_tool_canceled": "媒体工具已取消。",
     "task.media_tool_invalid_params": "媒体工具参数无效，请检查任务选项后重试。",
+    "task.erase_positions_missing": "擦除缺少提取步骤的 OCR 字幕位置。该任务沿用创建时的输入，原地重试无法通过；请重新创建任务以重新提取字幕位置。",
     "task.invalid_result_artifacts": "任务返回的结果文件无效，请重试任务。",
     "task.clone_timeline_out_of_range":
       "克隆已停止：字幕时间轴超出素材时长。该任务沿用创建时的素材，原地重试无法通过；请修正字幕后重新创建克隆任务。",

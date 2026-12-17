@@ -240,6 +240,7 @@
   "task.media_tool_timeout": "A ferramenta de média excedeu o tempo. Tente a tarefa novamente.",
   "task.media_tool_canceled": "A ferramenta de média foi cancelada.",
   "task.media_tool_invalid_params": "A ferramenta de média rejeitou os seus parâmetros. Verifique as opções da tarefa e tente novamente.",
+  "task.erase_positions_missing": "A remoção não tem as posições de legendas OCR da extração. Esta tarefa mantém as entradas originais; tentar novamente não vai funcionar. Crie uma nova tarefa para extrair novamente.",
   "task.invalid_result_artifacts": "A tarefa devolveu ficheiros de resultado inválidos. Tente a tarefa novamente.",
   "task.clone_timeline_out_of_range": "Clonagem parada: a temporização das legendas está fora da duração congelada do média. Esta tarefa mantém as entradas congeladas, por isso repeti-la não pode passar; corrija a temporização das legendas e inie uma nova execução de clonagem.",
   "task.clone_timeline_unknown_duration": "Clonagem parada: a duração congelada do média é desconhecida. Esta tarefa mantém a entrada congelada, por isso repeti-la não pode passar; reimporte o média e inie uma nova execução de clonagem.",

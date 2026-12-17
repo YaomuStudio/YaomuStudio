@@ -1275,7 +1275,7 @@ func (s *Scheduler) complete(cl *claim, result execadapter.Result, prepared Prep
 			}
 		case result.Error != nil || result.TransportErr != nil:
 			target = domain.TaskStatusFailed
-			info = errorInfoFor(result)
+			info = errorInfoFor(cl.task, result)
 			// 任务失败事件只带安全 code；这里额外把执行侧真实错误码+消息（已脱敏）
 			// 落到诊断日志，避免“全流程报错”却看不到原因（Runner stderr 默认被过滤）。
 			if s.log != nil {
@@ -1506,7 +1506,7 @@ func nodeStatus(run domain.WorkflowRun, key domain.PipelineNodeKey) domain.NodeS
 	return domain.NodeStatusPending
 }
 
-func errorInfoFor(result execadapter.Result) *domain.ErrorInfo {
+func errorInfoFor(task domain.Task, result execadapter.Result) *domain.ErrorInfo {
 	if result.TransportErr != nil {
 		return &domain.ErrorInfo{
 			Code:       domain.ErrorCodeWorkerExited,
@@ -1532,6 +1532,12 @@ func errorInfoFor(result execadapter.Result) *domain.ErrorInfo {
 		actions = appendActionUnique(actions, "open_model_setup")
 	case "CAPABILITY_INVALID_PARAMS":
 		code = domain.ErrorCodeInvalidRequest
+		// 05 缺少 04 的 OCR 位置时，Runner 只能报通用参数错误；映射成可读的
+		// 具体原因，避免卡片只显示“执行进程失败”。该输入已冻结，重试无法修复。
+		if task.NodeKey == domain.NodeKeyErase &&
+			strings.Contains(strings.ToLower(result.Error.Message), "positions") {
+			messageKey = "task.erase_positions_missing"
+		}
 	case "MEDIA_TOOL_UNAVAILABLE":
 		// 固定版本媒体工具未注入/不可执行：按“需要安装/修复运行时”呈现。
 		code = domain.ErrorCodeModelNotInstalled
@@ -1571,9 +1577,11 @@ func errorInfoFor(result execadapter.Result) *domain.ErrorInfo {
 		code = domain.ErrorCodeResourceExhausted
 	}
 	if len(actions) == 0 {
-		// 冻结输入导致的时间轴失败无法靠原地重试修复，不能默认推荐 retry_task。
-		switch result.Error.Code {
-		case "CLONE_TIMELINE_OUT_OF_RANGE", "CLONE_TIMELINE_UNKNOWN_DURATION":
+		// 冻结输入导致的失败无法靠原地重试修复，不能默认推荐 retry_task。
+		switch {
+		case result.Error.Code == "CLONE_TIMELINE_OUT_OF_RANGE" ||
+			result.Error.Code == "CLONE_TIMELINE_UNKNOWN_DURATION" ||
+			messageKey == "task.erase_positions_missing":
 		default:
 			actions = []domain.ID{"retry_task"}
 		}

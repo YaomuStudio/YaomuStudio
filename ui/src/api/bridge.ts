@@ -44,6 +44,7 @@ import type {
   PipelineNodeState,
   PreflightResult,
   Project,
+  ProjectFailure,
   ProjectSnapshot,
   ProjectSummary,
   ReleaseRef,
@@ -661,6 +662,19 @@ function mapRun(value: unknown): WorkflowRun {
   };
 }
 
+function mapProjectFailure(value: unknown): ProjectFailure | undefined {
+  if (value === undefined || value === null) return undefined;
+  const raw = asRecord(value);
+  const failure: ProjectFailure = {
+    taskId: optStr(raw.task_id),
+    nodeKey: optStr(raw.node_key),
+    language: optStr(raw.language),
+    code: optStr(raw.code),
+    messageKey: optStr(raw.message_key),
+  };
+  return failure.messageKey || failure.code || failure.nodeKey ? failure : undefined;
+}
+
 function mapProjectSummary(value: unknown): ProjectSummary {
   const raw = asRecord(value);
   return {
@@ -681,6 +695,7 @@ function mapProjectSummary(value: unknown): ProjectSummary {
         : oneOf(raw.latest_run_status, RUN_STATUSES, "DRAFT"),
     totalDurationMs: optNum(raw.total_duration_ms),
     waitingResource: raw.waiting_resource === true ? true : undefined,
+    latestRunFailure: mapProjectFailure(raw.latest_run_failure),
     languages: asArray(raw.languages).map((item) => str(item)).filter((item) => item.length > 0),
     materialNames: asArray(raw.material_names).map((item) => str(item)).filter((item) => item.length > 0),
   };

@@ -240,6 +240,7 @@
   "task.media_tool_timeout": "Công cụ phương tiện đã quá thời gian chờ. Thử lại tác vụ.",
   "task.media_tool_canceled": "Công cụ phương tiện đã bị hủy.",
   "task.media_tool_invalid_params": "Công cụ phương tiện từ chối tham số của nó. Kiểm tra tùy chọn tác vụ, rồi thử lại.",
+  "task.erase_positions_missing": "Xóa phụ đề thiếu vị trí OCR từ bước trích xuất. Tác vụ này giữ nguyên đầu vào ban đầu nên thử lại sẽ không thành công; hãy tạo tác vụ mới để trích xuất lại.",
   "task.invalid_result_artifacts": "Tác vụ trả về tệp kết quả không hợp lệ. Thử lại tác vụ.",
   "task.clone_timeline_out_of_range": "Nhân bản dừng lại: thời gian phụ đề ngoài thời lượng phương tiện đã đóng băng. Tác vụ này giữ nguyên đầu vào đã đóng băng nên thử lại không thể qua; sửa thời gian phụ đề và bắt đầu lần nhân bản mới.",
   "task.clone_timeline_unknown_duration": "Nhân bản dừng lại: thời lượng phương tiện đã đóng băng không xác định. Tác vụ này giữ nguyên đầu vào đã đóng băng nên thử lại không thể qua; nhập lại phương tiện và bắt đầu lần nhân bản mới.",

@@ -30,7 +30,7 @@ var errMixPlanUnavailable = errors.New("mix plan preparation unavailable")
 // mixMaxAudioInputs 镜像 Runner video_merge 的 audio_inputs 上限
 // （runner/src/yaomustudio_runner/ffmpeg.py）。超出时在 Core 内直接给出可读
 // 失败，而不是把越界计划下发后收到不透明的 MEDIA_TOOL_INVALID_PARAMS。
-const mixMaxAudioInputs = 32
+const mixMaxAudioInputs = 512
 
 // freezeMixPlan projects this Run's exact revision and selected candidates onto
 // the same controlled FFmpeg operation used by media exports. The returned

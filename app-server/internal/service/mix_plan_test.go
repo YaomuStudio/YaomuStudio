@@ -412,7 +412,7 @@ func TestBuildMixPlanPureAudioInputFails(t *testing.T) {
 
 func TestBuildMixPlanRejectsTooManyVoiceInputs(t *testing.T) {
 	f := newMixPlanFixture(t)
-	// 视频 Meta 报告有音轨，所以最终 audio_inputs = 32 句配音 + 1 环境音。
+	// 视频 Meta 报告有音轨，所以最终 audio_inputs = mixMaxAudioInputs 句配音 + 1 环境音。
 	segments := make([]domain.Segment, 0, mixMaxAudioInputs)
 	for i := 0; i < mixMaxAudioInputs; i++ {
 		id := fmt.Sprintf("seg-many-%d", i)
@@ -426,8 +426,8 @@ func TestBuildMixPlanRejectsTooManyVoiceInputs(t *testing.T) {
 	if err == nil || !errors.Is(err, domain.ErrInvalidRequest) {
 		t.Fatalf("plan above the runner audio-input ceiling must fail readably, got %v", err)
 	}
-	if !strings.Contains(err.Error(), "at most 32") {
-		t.Fatalf("error must explain the runner ceiling: %v", err)
+	if want := fmt.Sprintf("at most %d", mixMaxAudioInputs); !strings.Contains(err.Error(), want) {
+		t.Fatalf("error must explain the runner ceiling (%s): %v", want, err)
 	}
 }
 

@@ -240,6 +240,7 @@
   "task.media_tool_timeout": "Medieværktøjet fik timeout. Prøv opgaven igen.",
   "task.media_tool_canceled": "Medieværktøjet blev annulleret.",
   "task.media_tool_invalid_params": "Medieværktøjet afviste sine parametre. Kontrollér opgaveindstillingerne, og prøv igen.",
+  "task.erase_positions_missing": "Sletning mangler OCR-undertekstpositioner fra udtrækket. Opgaven beholder de oprindelige input, så et nyt forsøg kan ikke lykkes; opret en ny opgave for at udtrække igen.",
   "task.invalid_result_artifacts": "Opgaven returnerede ugyldige resultatfiler. Prøv opgaven igen.",
   "task.clone_timeline_out_of_range": "Kloning stoppet: underteksttiming ligger uden for den frosne medievarighed. Denne opgave bevarer sine frosne input, så et nyt forsøg kan ikke lykkes; ret underteksttimingen, og start en ny kloningskørsel.",
   "task.clone_timeline_unknown_duration": "Kloning stoppet: den frosne medievarighed er ukendt. Denne opgave bevarer sit frosne input, så et nyt forsøg kan ikke lykkes; importér mediet igen, og start en ny kloningskørsel.",

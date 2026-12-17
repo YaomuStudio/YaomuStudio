@@ -183,9 +183,16 @@ func (c *Client) ocrImageSource(path string, useBase64 bool) (string, error) {
 }
 
 // parseOCRBatchResponse 解析 {"results":[...]}；每项成功时读取 ocr.images[0]。
+//
+// 请求固定携带 continue_on_error=true：单帧失败不能拖垮整批 OCR。丢掉失败帧后
+// 仍用其余帧生成字幕/位置；只有整批都失败时才把首个安全错误返回给调用方。
+// 路径不可读的专用错误码仍触发整批 base64 回退，避免把可恢复的传输问题当成
+// 单帧识别失败。
 func parseOCRBatchResponse(adapter modeladapter.Adapter, frames []OCRFrame, raw []byte, useBase64 bool) (map[string]OCRImage, error) {
 	var doc struct {
 		Results []map[string]any `json:"results"`
+		// failed 是服务端声明的失败帧数；结果里可能直接省略这些帧。
+		Failed int `json:"failed"`
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return nil, fmt.Errorf("openai: decode ocr batch response: %w", err)
@@ -198,6 +205,8 @@ func parseOCRBatchResponse(adapter modeladapter.Adapter, frames []OCRFrame, raw 
 		byID[frame.ID] = frame
 	}
 	result := make(map[string]OCRImage, len(frames))
+	failed := make(map[string]struct{})
+	var firstErr error
 	for index, item := range doc.Results {
 		frame, ok := byID[ocrItemID(item)]
 		if !ok && index < len(frames) {
@@ -221,18 +230,38 @@ func parseOCRBatchResponse(adapter modeladapter.Adapter, frames []OCRFrame, raw 
 		if !useBase64 && ocrPathFallbackCodes[code] {
 			return nil, errOCRBatchPathFallback
 		}
-		mapped := ocrMappedCode(adapter, code)
-		return nil, &CallError{
-			Code:       mapped,
-			MessageKey: "error." + strings.ToLower(string(mapped)),
-			Message:    message,
-			Retryable:  ocrRetryableCodes[code],
+		failed[frame.ID] = struct{}{}
+		if firstErr == nil {
+			mapped := ocrMappedCode(adapter, code)
+			firstErr = &CallError{
+				Code:       mapped,
+				MessageKey: "error." + strings.ToLower(string(mapped)),
+				Message:    message,
+				Retryable:  ocrRetryableCodes[code],
+			}
 		}
 	}
+	if len(result) == 0 && firstErr != nil {
+		return nil, firstErr
+	}
+	// 服务端声明了 failed 时允许对应数量的帧被直接省略；未声明却缺帧仍按
+	// 协议错误处理，避免把截断/错序响应当成“本帧无文字”。
+	missing := 0
+	var firstMissing string
 	for _, frame := range frames {
-		if _, ok := result[frame.ID]; !ok {
-			return nil, fmt.Errorf("openai: ocr batch response missing frame %s", frame.ID)
+		if _, ok := result[frame.ID]; ok {
+			continue
 		}
+		if _, ok := failed[frame.ID]; ok {
+			continue
+		}
+		missing++
+		if firstMissing == "" {
+			firstMissing = frame.ID
+		}
+	}
+	if missing > doc.Failed {
+		return nil, fmt.Errorf("openai: ocr batch response missing frame %s", firstMissing)
 	}
 	return result, nil
 }

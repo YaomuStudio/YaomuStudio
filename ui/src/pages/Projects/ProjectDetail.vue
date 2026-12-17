@@ -104,12 +104,19 @@ const STATUS_BUCKET_TONES: Record<ProjectStatusBucket, Tone> = {
 };
 const statusBucket = computed(() => projectStatusBucket(latestRun.value?.status));
 
-/** 终止的失败/部分成功/取消 Run 无法原地重试：提供「重新创建」回到对应工具。 */
-const canRecreate = computed(() =>
-  latestRun.value
-    ? ["FAILED", "PARTIAL", "CANCELED"].includes(latestRun.value.status)
-    : false,
-);
+/**
+ * 失败/部分成功/取消 Run 提供「重新创建」；RUNNING 但已有失败任务且无可用
+ * 原地修复时也提供，避免陈旧冻结输入把项目永久卡在“制作中”。
+ */
+const canRecreate = computed(() => {
+  const status = latestRun.value?.status;
+  if (!status) return false;
+  if (["FAILED", "PARTIAL", "CANCELED"].includes(status)) return true;
+  return (
+    ["RUNNING", "PAUSE_REQUESTED", "PAUSED"].includes(status) &&
+    runTasks.value.some((task) => task.status === "FAILED")
+  );
+});
 const recreateRoute = computed(() => TOOL_ROUTES[runTypeKey(latestRun.value)] ?? "/pipeline/new");
 function recreate(): void {
   void router.push(recreateRoute.value);
@@ -134,9 +141,26 @@ const retryableTask = computed(() =>
   runTasks.value.find(
     (task) =>
       (task.status === "FAILED" || task.status === "INTERRUPTED" || task.status === "PAUSED") &&
-      task.error?.retryable,
+      // action_ids 是 Core 的安全重试提示；clone 时间轴等不可原地重试的失败
+      // 不会带 retry_task，避免 UI 诱导用户做注定失败的点击。
+      (task.error?.retryable || task.error?.actionIds.includes("retry_task")),
   ),
 );
+
+/** FAILED/PARTIAL 且有失败任务时可原地重开最新 Run，只重派失败任务。 */
+const canRetryRun = computed(() => {
+  const status = latestRun.value?.status;
+  return (
+    (status === "FAILED" || status === "PARTIAL") &&
+    runTasks.value.some((task) => task.status === "FAILED")
+  );
+});
+const latestFailedTask = computed(() =>
+  [...runTasks.value]
+    .filter((task) => task.status === "FAILED" && task.error?.messageKey)
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0],
+);
+const retryRunBusy = ref(false);
 
 async function loadRunTasks(runId: string | undefined): Promise<void> {
   if (!runId) {
@@ -171,6 +195,22 @@ async function retryTask(task: Task): Promise<void> {
     retryError.value = fallbackErrorNotice(value, "projectDetail.loadError");
   } finally {
     retryBusy.value = "";
+  }
+}
+
+/** 项目级原地重试：FAILED/PARTIAL 重开最新 Run，只重派失败任务。 */
+async function retryRun(): Promise<void> {
+  if (retryRunBusy.value) return;
+  retryRunBusy.value = true;
+  retryError.value = null;
+  try {
+    await api.retryProject(projectId.value);
+    await loadProject(projectId.value);
+    await loadRunTasks(latestRun.value?.id);
+  } catch (value) {
+    retryError.value = fallbackErrorNotice(value, "projectDetail.loadError");
+  } finally {
+    retryRunBusy.value = false;
   }
 }
 
@@ -747,6 +787,16 @@ function assetStatusTone(status: AssetStatus): Tone {
         </template>
         <template #actions>
           <YmButton
+            v-if="canRetryRun"
+            icon="refresh"
+            data-testid="project-detail-retry"
+            :loading="retryRunBusy"
+            :disabled="retryRunBusy"
+            @click="retryRun"
+          >
+            {{ t("common.retry") }}
+          </YmButton>
+          <YmButton
             v-if="canRecreate"
             icon="refresh"
             data-testid="project-detail-recreate"
@@ -809,6 +859,33 @@ function assetStatusTone(status: AssetStatus): Tone {
             {{ t("common.retry") }}
           </YmButton>
         </template>
+      </YmNotice>
+
+      <YmNotice
+        v-else-if="canRetryRun"
+        tone="error"
+        :title="t('state.failed')"
+      >
+        <p v-if="latestFailedTask?.error" class="muted">
+          {{ t(latestFailedTask.error.messageKey) }}
+        </p>
+        <p v-if="retryErrorText" role="alert"><bdi>{{ retryErrorText }}</bdi></p>
+        <template #actions>
+          <YmButton
+            size="sm"
+            variant="primary"
+            icon="refresh"
+            :loading="retryRunBusy"
+            :disabled="retryRunBusy"
+            @click="retryRun"
+          >
+            {{ t("common.retry") }}
+          </YmButton>
+        </template>
+      </YmNotice>
+
+      <YmNotice v-else-if="retryErrorText" tone="error" :title="t('state.failed')">
+        <p role="alert"><bdi>{{ retryErrorText }}</bdi></p>
       </YmNotice>
 
 

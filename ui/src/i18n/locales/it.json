@@ -240,6 +240,7 @@
   "task.media_tool_timeout": "Timeout dello strumento multimediale. Riprova l'attività.",
   "task.media_tool_canceled": "Lo strumento multimediale è stato annullato.",
   "task.media_tool_invalid_params": "Lo strumento multimediale ha rifiutato i propri parametri. Controlla le opzioni dell'attività, poi riprova.",
+  "task.erase_positions_missing": "Per la cancellazione mancano le posizioni dei sottotitoli OCR dall'estrazione. Questa attività mantiene gli input originali; riprovare non può funzionare. Crea una nuova attività per rieseguire l'estrazione.",
   "task.invalid_result_artifacts": "L'attività ha restituito file risultato non validi. Riprova l'attività.",
   "task.clone_timeline_out_of_range": "Clonazione interrotta: la temporizzazione dei sottotitoli è fuori dalla durata del media congelata. Questa attività mantiene i propri input congelati, quindi riprovarla non può riuscire; correggi la temporizzazione dei sottotitoli e avvia una nuova esecuzione di clonazione.",
   "task.clone_timeline_unknown_duration": "Clonazione interrotta: la durata del media congelata è sconosciuta. Questa attività mantiene il proprio input congelato, quindi riprovarla non può riuscire; reimporta il media e avvia una nuova esecuzione di clonazione.",

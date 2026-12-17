@@ -240,6 +240,7 @@
   "task.media_tool_timeout": "Alat media tamat masa. Cuba tugasan semula.",
   "task.media_tool_canceled": "Alat media telah dibatalkan.",
   "task.media_tool_invalid_params": "Alat media menolak parameternya. Semak pilihan tugasan, kemudian cuba semula.",
+  "task.erase_positions_missing": "Pemadaman tiada kedudukan sari kata OCR daripada langkah pengekstrakan. Tugasan ini mengekalkan input asal, jadi cuba semula tidak akan berjaya; cipta tugasan baharu untuk mengekstrak semula.",
   "task.invalid_result_artifacts": "Tugasan memulangkan fail hasil yang tidak sah. Cuba tugasan semula.",
   "task.clone_timeline_out_of_range": "Klon dihentikan: pemasaan sari kata di luar tempoh media beku. Tugasan ini mengekalkan input bekunya, jadi mencuba semula tidak akan lulus; baiki pemasaan sari kata dan mulakan jalanan klon baharu.",
   "task.clone_timeline_unknown_duration": "Klon dihentikan: tempoh media beku tidak diketahui. Tugasan ini mengekalkan input bekunya, jadi mencuba semula tidak akan lulus; import semula media dan mulakan jalanan klon baharu.",

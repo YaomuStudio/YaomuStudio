@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api } from "@/api";
-import { formatDate, formatDuration, getLocale, t, tCount } from "@/i18n";
+import { formatDate, formatDuration, getLocale, hasMessageKey, t, tCount } from "@/i18n";
 import { messageNotice, renderNotice, type SafeNotice } from "@/i18n/notice";
 import { projectStatusBucket, type ProjectStatusBucket } from "@/domain/projects";
 import {
@@ -59,6 +59,11 @@ const detail = ref<Project | undefined>();
 const nowTick = ref(Date.now());
 let tickTimer: number | undefined;
 
+/** 失败/部分成功卡片多一个“重试”，编辑/删除收进“更多”避免底部按钮过挤。 */
+const moreOpen = ref(false);
+const moreRoot = ref<HTMLElement | null>(null);
+const moreLabel = computed(() => `${t("common.edit")} / ${t("common.delete")}`);
+
 const ACTIVE_RUN_STATUSES: RunStatus[] = [
   "QUEUED",
   "RUNNING",
@@ -66,14 +71,24 @@ const ACTIVE_RUN_STATUSES: RunStatus[] = [
   "WAITING_REVIEW",
 ];
 
+function onDocumentClick(event: MouseEvent): void {
+  if (!moreOpen.value) return;
+  const target = event.target;
+  if (moreRoot.value && target instanceof Node && moreRoot.value.contains(target)) return;
+  moreOpen.value = false;
+}
+
 onMounted(() => {
   tickTimer = window.setInterval(() => {
     nowTick.value = Date.now();
   }, 30000);
+  // 捕获阶段监听：卡片底部按钮会 stopPropagation，冒泡监听收不到，菜单无法收起。
+  document.addEventListener("click", onDocumentClick, true);
 });
 onBeforeUnmount(() => {
   if (tickTimer !== undefined) window.clearInterval(tickTimer);
   if (fileNoticeTimer !== undefined) window.clearTimeout(fileNoticeTimer);
+  document.removeEventListener("click", onDocumentClick, true);
 });
 
 const run = computed(() => latestRun(detail.value));
@@ -98,6 +113,23 @@ const statusBucket = computed(() => projectStatusBucket(statusValue.value));
 // 项目只有四态；WAITING_REVIEW 归入制作中，并显示 loading，避免“制作中但没进度”的矛盾。
 const statusTone = computed(() => STATUS_BUCKET_TONES[statusBucket.value]);
 const statusLabel = computed(() => t(`projects.filter.status.${statusBucket.value}`));
+
+/** 最近失败任务的文案；只显示已注册的安全消息键，未知键回退通用失败文案。 */
+const failureText = computed(() => {
+  const failure = props.project.latestRunFailure;
+  if (!failure) return "";
+  const key = failure.messageKey ?? "";
+  if (key && hasMessageKey(key)) return t(key);
+  return t("task.worker_error");
+});
+
+/** 失败摘要只在“制作中/制作失败/部分成功”时展示；成功或取消后不翻旧账。 */
+const showFailure = computed(() => {
+  if (!failureText.value) return false;
+  return ["RUNNING", "PAUSE_REQUESTED", "PAUSED", "PARTIAL", "FAILED"].includes(
+    statusValue.value ?? "",
+  );
+});
 
 /** 无 Run 且无 modeType 时类型未知：类型位留空，未配置放到右上角状态。 */
 const hasKnownType = computed(() => Boolean(primaryRun.value || props.project.modeType));
@@ -309,12 +341,11 @@ const packedDetails = computed<{
   full: boolean;
 }[]>(() => detailRows.value.map((row) => ({ ...row, full: false })));
 
-/** 仅真正制作中的状态禁止删除；已完成项目仍可删除。 */
-const isDeleteBlocked = computed(
-  () =>
-    !!run.value &&
-    ["QUEUED", "RUNNING", "PAUSE_REQUESTED", "PAUSED"].includes(run.value.status),
-);
+/**
+ * 删除是否可用：前端不再按 Run 状态一刀切禁用，避免卡住的 RUNNING 项目无法删除。
+ * 真正有活动任务时由 Core 的删除事务返回 RESOURCE_BUSY，UI 展示可读错误。
+ */
+const isDeleteBlocked = computed(() => false);
 
 /** 克隆类不显示重试（对齐文档第六节）。 */
 const correctionCaps = computed(() =>
@@ -330,8 +361,15 @@ const showCorrect = computed(
     hasCorrectionEntry(correctionCaps.value),
 );
 
-/** 仅失败的最新 Run 可一键重试（重开 Run，只重派失败节点）。 */
-const showRetry = computed(() => statusValue.value === "FAILED");
+/** 失败/部分成功的最新 Run 都可原地重试（重开 Run，只重派失败任务）。 */
+const showRetry = computed(
+  () => statusValue.value === "FAILED" || statusValue.value === "PARTIAL",
+);
+/** 出现重试按钮时把编辑/删除折叠到“更多”，其他状态保持原布局。 */
+const collapseActions = computed(() => showRetry.value);
+watch(collapseActions, (collapsed) => {
+  if (!collapsed) moreOpen.value = false;
+});
 
 /** 编号优先用本地项目序号（1、2、3…）；旧 Core 无序号时回退尾 4 位短 ID。 */
 const displayId = computed(() => {
@@ -347,6 +385,20 @@ const displayId = computed(() => {
 function requestDelete(): void {
   if (isDeleteBlocked.value) return;
   emit("delete");
+}
+
+function toggleMore(): void {
+  moreOpen.value = !moreOpen.value;
+}
+
+function renameFromMore(): void {
+  moreOpen.value = false;
+  emit("rename");
+}
+
+function deleteFromMore(): void {
+  moreOpen.value = false;
+  requestDelete();
 }
 
 /**
@@ -673,60 +725,144 @@ async function downloadAsset(asset: Asset, filename?: string): Promise<void> {
             </span>
           </span>
         </div>
+        <p v-if="showFailure" class="recent-card__failure" role="status">
+          <YmIcon name="alert" :size="13" />
+          <span class="recent-card__failure-text" :title="failureText">{{ failureText }}</span>
+        </p>
       </div>
 
       <p v-if="fileNoticeText" class="file-notice" role="status"><bdi>{{ fileNoticeText }}</bdi></p>
-      <div class="recent-card__foot" @click.stop @keydown.stop>
-        <YmButton
-          v-if="showRetry"
-          size="sm"
-          variant="ghost"
-          class="recent-card__retry"
-          :title="t('common.retry')"
-          @click="emit('retry')"
-        >
-          {{ t("common.retry") }}
-        </YmButton>
-        <YmButton
-          v-if="showCorrect"
-          size="sm"
-          variant="ghost"
-          class="recent-card__enter"
-          :title="t('projects.correct')"
-          @click="emit('correct')"
-        >
-          {{ t("projects.correct") }}
-        </YmButton>
-        <YmButton
-          v-if="downloadItems.length"
-          size="sm"
-          variant="ghost"
-          class="recent-card__download"
-          :title="t('workbench.card.download')"
-          :aria-label="t('workbench.card.download')"
-          @click="openDownload"
-        >
-          {{ t("workbench.card.download") }}
-        </YmButton>
-        <YmButton
-          size="sm"
-          variant="ghost"
-          class="recent-card__rename"
-          :title="t('projects.rename.action')"
-          @click="emit('rename')"
-        >
-          {{ t("common.edit") }}
-        </YmButton>
-        <YmButton
-          size="sm"
-          variant="ghost"
-          class="recent-card__delete"
-          :title="t('common.delete')"
-          :disabled="isDeleteBlocked"
-          @click="requestDelete"
-        >
-          {{ t("common.delete") }}
-        </YmButton>
+      <div
+        class="recent-card__foot"
+        :class="{ 'recent-card__foot--split': collapseActions }"
+        @click.stop
+        @keydown.stop
+      >
+        <template v-if="collapseActions">
+          <div class="recent-card__foot-main">
+            <YmButton
+              v-if="showRetry"
+              size="sm"
+              variant="ghost"
+              class="recent-card__retry"
+              :title="t('common.retry')"
+              @click="emit('retry')"
+            >
+              {{ t("common.retry") }}
+            </YmButton>
+            <YmButton
+              v-if="showCorrect"
+              size="sm"
+              variant="ghost"
+              class="recent-card__enter"
+              :title="t('projects.correct')"
+              @click="emit('correct')"
+            >
+              {{ t("projects.correct") }}
+            </YmButton>
+            <YmButton
+              v-if="downloadItems.length"
+              size="sm"
+              variant="ghost"
+              class="recent-card__download"
+              :title="t('workbench.card.download')"
+              :aria-label="t('workbench.card.download')"
+              @click="openDownload"
+            >
+              {{ t("workbench.card.download") }}
+            </YmButton>
+          </div>
+          <div
+            ref="moreRoot"
+            class="recent-card__more-wrap"
+            @keydown.esc="moreOpen = false"
+          >
+            <YmButton
+              size="sm"
+              variant="ghost"
+              icon="more"
+              class="recent-card__more"
+              :title="moreLabel"
+              :aria-label="moreLabel"
+              aria-haspopup="menu"
+              :aria-expanded="moreOpen"
+              @click="toggleMore"
+            />
+            <div v-if="moreOpen" class="recent-card__more-menu" role="menu">
+              <button
+                type="button"
+                role="menuitem"
+                class="recent-card__more-item"
+                @click="renameFromMore"
+              >
+                <YmIcon name="edit" :size="14" />
+                <span>{{ t("common.edit") }}</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                class="recent-card__more-item recent-card__more-item--danger"
+                :disabled="isDeleteBlocked"
+                @click="deleteFromMore"
+              >
+                <YmIcon name="trash" :size="14" />
+                <span>{{ t("common.delete") }}</span>
+              </button>
+            </div>
+          </div>
+        </template>
+        <template v-else>
+          <YmButton
+            v-if="showRetry"
+            size="sm"
+            variant="ghost"
+            class="recent-card__retry"
+            :title="t('common.retry')"
+            @click="emit('retry')"
+          >
+            {{ t("common.retry") }}
+          </YmButton>
+          <YmButton
+            v-if="showCorrect"
+            size="sm"
+            variant="ghost"
+            class="recent-card__enter"
+            :title="t('projects.correct')"
+            @click="emit('correct')"
+          >
+            {{ t("projects.correct") }}
+          </YmButton>
+          <YmButton
+            v-if="downloadItems.length"
+            size="sm"
+            variant="ghost"
+            class="recent-card__download"
+            :title="t('workbench.card.download')"
+            :aria-label="t('workbench.card.download')"
+            @click="openDownload"
+          >
+            {{ t("workbench.card.download") }}
+          </YmButton>
+          <YmButton
+            size="sm"
+            variant="ghost"
+            class="recent-card__rename"
+            :title="t('projects.rename.action')"
+            @click="emit('rename')"
+          >
+            {{ t("common.edit") }}
+          </YmButton>
+          <YmButton
+            size="sm"
+            variant="ghost"
+            class="recent-card__delete"
+            :title="t('common.delete')"
+            :disabled="isDeleteBlocked"
+            @click="requestDelete"
+          >
+            {{ t("common.delete") }}
+          </YmButton>
+        </template>
       </div>
     </div>
 
@@ -964,11 +1100,19 @@ async function downloadAsset(asset: Asset, filename?: string): Promise<void> {
   border-top: 1px solid var(--color-border);
   min-width: 0;
 }
+.recent-card__foot--split {
+  justify-content: flex-end;
+  flex-wrap: nowrap;
+}
+.recent-card__foot-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+}
 .recent-card__foot :deep(.ym-btn--sm) {
   padding: 0 4px;
-}
-.recent-card__download {
-  padding: 0 6px;
 }
 .recent-card__rename {
   color: var(--color-text-muted);
@@ -983,6 +1127,50 @@ async function downloadAsset(asset: Asset, filename?: string): Promise<void> {
 .recent-card__delete:hover:not(:disabled) {
   background: var(--color-error-soft);
   color: var(--color-error-strong);
+}
+.recent-card__more-wrap {
+  position: relative;
+  display: inline-flex;
+}
+.recent-card__more {
+  width: var(--control-height-sm);
+  padding: 0;
+}
+.recent-card__more-menu {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  z-index: 30;
+  min-width: 132px;
+  padding: 4px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-popover);
+}
+.recent-card__more-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  color: var(--color-text);
+  font-size: var(--font-size-sm);
+  text-align: left;
+}
+.recent-card__more-item:hover:not(:disabled) {
+  background: var(--color-surface-2);
+}
+.recent-card__more-item--danger {
+  color: var(--color-error-strong);
+}
+.recent-card__more-item--danger:hover:not(:disabled) {
+  background: var(--color-error-soft);
+}
+.recent-card__more-item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 .recent-card__enter {
   color: var(--color-primary-ink);
@@ -1105,6 +1293,15 @@ async function downloadAsset(asset: Asset, filename?: string): Promise<void> {
   margin: var(--space-2) 0 0;
   color: var(--color-text-muted);
   font-size: var(--font-size-xs);
+}
+.recent-card__failure {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+  margin: var(--space-2) 0 0;
+  color: var(--color-error-strong);
+  font-size: var(--font-size-xs);
+  line-height: 1.4;
 }
 .product-preview {
   display: flex;
