@@ -11,6 +11,7 @@ import (
 func TestErrorInfoForCapabilityCodes(t *testing.T) {
 	cases := []struct {
 		name       string
+		task       domain.Task
 		result     execadapter.Result
 		wantCode   domain.ErrorCode
 		wantKey    string
@@ -39,6 +40,14 @@ func TestErrorInfoForCapabilityCodes(t *testing.T) {
 			wantAction: []domain.ID{"retry_task"},
 		},
 		{
+			name:       "erase missing OCR positions gets a specific reason",
+			task:       domain.Task{NodeKey: domain.NodeKeyErase},
+			result:     execadapter.Result{Error: &execadapter.ExecError{Code: "CAPABILITY_INVALID_PARAMS", Message: "positions 必须是非空路径", Retryable: false}},
+			wantCode:   domain.ErrorCodeInvalidRequest,
+			wantKey:    "task.erase_positions_missing",
+			wantAction: []domain.ID{},
+		},
+		{
 			name:       "adapter failure stays worker exited",
 			result:     capabilityResult("CAPABILITY_FAILED", true),
 			wantCode:   domain.ErrorCodeWorkerExited,
@@ -49,7 +58,7 @@ func TestErrorInfoForCapabilityCodes(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			info := errorInfoFor(tc.result)
+			info := errorInfoFor(tc.task, tc.result)
 			if info == nil {
 				t.Fatal("errorInfoFor returned nil")
 			}

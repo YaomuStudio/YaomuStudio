@@ -240,6 +240,7 @@
   "task.media_tool_timeout": "媒體工具執行逾時，請重試任務。",
   "task.media_tool_canceled": "媒體工具已取消。",
   "task.media_tool_invalid_params": "媒體工具參數無效，請檢查任務選項後重試。",
+  "task.erase_positions_missing": "擦除缺少擷取步驟的 OCR 字幕位置。此任務沿用建立時的輸入，原地重試無法通過；請重新建立任務以重新擷取字幕位置。",
   "task.invalid_result_artifacts": "任務傳回的結果檔案無效，請重試任務。",
   "task.clone_timeline_out_of_range": "複製已停止：字幕時間軸超出凍結媒體時長。該任務沿用已凍結輸入，原地重試無法通過；請修正字幕後重新建立複製任務。",
   "task.clone_timeline_unknown_duration": "複製已停止：凍結媒體缺少可靠時長。該任務沿用已凍結輸入，原地重試無法通過；請重新匯入媒體後重新建立複製任務。",

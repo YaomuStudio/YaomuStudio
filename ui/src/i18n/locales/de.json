@@ -240,6 +240,7 @@
   "task.media_tool_timeout": "Das Medientool hat das Zeitlimit überschritten. Versuche die Aufgabe erneut.",
   "task.media_tool_canceled": "Das Medientool wurde abgebrochen.",
   "task.media_tool_invalid_params": "Das Medientool hat die Parameter abgelehnt. Prüfe die Taskoptionen und versuche es erneut.",
+  "task.erase_positions_missing": "Für das Löschen fehlen OCR-Untertitelpositionen aus der Extraktion. Diese Aufgabe behält ihre ursprünglichen Eingaben; ein erneuter Versuch kann nicht erfolgreich sein. Erstellen Sie eine neue Aufgabe, um die Extraktion erneut auszuführen.",
   "task.invalid_result_artifacts": "Die Aufgabe hat ungültige Ergebnisdateien zurückgegeben. Versuche die Aufgabe erneut.",
   "task.clone_timeline_out_of_range": "Klon gestoppt: Untertitel-Timings liegen außerhalb der eingefrorenen Mediendauer. Die Aufgabe behält ihre eingefrorenen Eingaben; ein erneuter Versuch kann nicht gelingen. Korrigiere die Untertitel und starte einen neuen Klon-Run.",
   "task.clone_timeline_unknown_duration": "Klon gestoppt: die eingefrorene Mediendauer ist unbekannt. Die Aufgabe behält ihre eingefrorene Eingabe; ein erneuter Versuch kann nicht gelingen. Importiere die Medien neu und starte einen neuen Klon-Run.",

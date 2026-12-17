@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,9 +13,10 @@ import (
 	"strings"
 )
 
-// sliceReferenceWAV 按 [startMs, endMs] 从 PCM WAV 切出参考音频片段。
+// sliceReferenceWAV 按 [startMs, endMs] 从 WAV 切出参考音频片段。
 // 语义对齐 runner/src/yaomustudio_runner/omnivoice_serve.py slice_reference_wav：
-// 只接受 WAV，时间窗按帧边界取整，输出同参数 WAV。
+// 时间窗按帧边界取整。PCM 源保持原采样参数；分离模型常见的 IEEE float32
+// WAV（fmt=3）在切片时转成 16-bit PCM，避免网关/后续解析拒绝非 PCM 参考。
 func sliceReferenceWAV(src, dst string, startMs, endMs int64) error {
 	if startMs < 0 || endMs <= startMs {
 		return fmt.Errorf("openai: reference time window invalid")
@@ -23,39 +25,36 @@ func sliceReferenceWAV(src, dst string, startMs, endMs int64) error {
 	if err != nil {
 		return fmt.Errorf("openai: read reference audio: %w", err)
 	}
-	channels, sampleRate, blockAlign, bitsPerSample, pcmStart, pcmEnd, err := parsePCMWAV(data)
+	info, err := parseWAVInfo(data)
 	if err != nil {
 		return err
 	}
-	byteRate := sampleRate * blockAlign
-	startByte := startMs * int64(byteRate) / 1000
-	endByte := endMs * int64(byteRate) / 1000
-	startByte -= startByte % int64(blockAlign)
-	endByte -= endByte % int64(blockAlign)
-	pcmLen := pcmEnd - pcmStart
+	byteRate := int64(info.sampleRate * info.blockAlign)
+	startByte := startMs * byteRate / 1000
+	endByte := endMs * byteRate / 1000
+	startByte -= startByte % int64(info.blockAlign)
+	endByte -= endByte % int64(info.blockAlign)
+	pcmLen := info.pcmEnd - info.pcmStart
 	startByte = clamp64(startByte, 0, pcmLen)
-	endByte = clamp64(endByte, startByte+int64(blockAlign), pcmLen)
+	endByte = clamp64(endByte, startByte+int64(info.blockAlign), pcmLen)
 	if endByte <= startByte {
 		return fmt.Errorf("openai: reference audio slice empty")
 	}
-	slice := data[pcmStart+startByte : pcmStart+endByte]
+	slice := data[info.pcmStart+startByte : info.pcmStart+endByte]
 
-	// 重写同参数 WAV（RIFF + fmt + data）。
-	out := make([]byte, 0, 44+len(slice))
-	out = append(out, "RIFF"...)
-	out = binary.LittleEndian.AppendUint32(out, uint32(36+len(slice)))
-	out = append(out, "WAVE"...)
-	out = append(out, "fmt "...)
-	out = binary.LittleEndian.AppendUint32(out, 16)
-	out = binary.LittleEndian.AppendUint16(out, 1) // PCM
-	out = binary.LittleEndian.AppendUint16(out, uint16(channels))
-	out = binary.LittleEndian.AppendUint32(out, uint32(sampleRate))
-	out = binary.LittleEndian.AppendUint32(out, uint32(byteRate))
-	out = binary.LittleEndian.AppendUint16(out, uint16(blockAlign))
-	out = binary.LittleEndian.AppendUint16(out, uint16(bitsPerSample))
-	out = append(out, "data"...)
-	out = binary.LittleEndian.AppendUint32(out, uint32(len(slice)))
-	out = append(out, slice...)
+	var out []byte
+	switch info.format {
+	case 1:
+		// 重写同参数 WAV（RIFF + fmt + data）。
+		out = encodeWAV(info.channels, info.sampleRate, info.blockAlign, info.bitsPerSample, slice)
+	case 3:
+		if info.bitsPerSample != 32 {
+			return fmt.Errorf("openai: unsupported float WAV sample width %d", info.bitsPerSample)
+		}
+		out = encodeWAV(info.channels, info.sampleRate, info.channels*2, 16, float32ToPCM16(slice))
+	default:
+		return fmt.Errorf("openai: unsupported reference WAV format %d", info.format)
+	}
 
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return fmt.Errorf("openai: create reference slice dir: %w", err)
@@ -66,34 +65,12 @@ func sliceReferenceWAV(src, dst string, startMs, endMs int64) error {
 	return nil
 }
 
-// minReferenceMs 是单句参考切片的最小长度：网关 OmniVoice 对极短参考会返回 500，
-// 把单句切片补静音到这个下限即可，绝不放宽成“整轨参考”（那会让单句也发几分钟音频）。
-const minReferenceMs int64 = 1500
-
-// padReferenceWAVToMin 把 PCM WAV 补静音到至少 minMs（保持采样率/声道不变）。
-// 用有界的单句参考替代“整轨参考”来规避网关对极短参考的 500。
-func padReferenceWAVToMin(path string, minMs int64) error {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
-	channels, sampleRate, blockAlign, bitsPerSample, pcmStart, pcmEnd, err := parsePCMWAV(data)
-	if err != nil {
-		return err
-	}
-	byteRate := int64(sampleRate * blockAlign)
-	target := minMs * byteRate / 1000
-	if rem := target % int64(blockAlign); rem != 0 {
-		target += int64(blockAlign) - rem
-	}
-	cur := pcmEnd - pcmStart
-	if cur >= target {
-		return nil
-	}
-	pad := target - cur
-	out := make([]byte, 0, 44+int(cur)+int(pad))
+// encodeWAV 按给定布局写 PCM WAV（fmt=1）。
+func encodeWAV(channels, sampleRate, blockAlign, bitsPerSample int, pcm []byte) []byte {
+	byteRate := sampleRate * blockAlign
+	out := make([]byte, 0, 44+len(pcm))
 	out = append(out, "RIFF"...)
-	out = binary.LittleEndian.AppendUint32(out, uint32(36+int(cur)+int(pad)))
+	out = binary.LittleEndian.AppendUint32(out, uint32(36+len(pcm)))
 	out = append(out, "WAVE"...)
 	out = append(out, "fmt "...)
 	out = binary.LittleEndian.AppendUint32(out, 16)
@@ -104,16 +81,98 @@ func padReferenceWAVToMin(path string, minMs int64) error {
 	out = binary.LittleEndian.AppendUint16(out, uint16(blockAlign))
 	out = binary.LittleEndian.AppendUint16(out, uint16(bitsPerSample))
 	out = append(out, "data"...)
-	out = binary.LittleEndian.AppendUint32(out, uint32(int(cur)+int(pad)))
-	out = append(out, data[pcmStart:pcmEnd]...)
-	out = append(out, make([]byte, pad)...)
-	return os.WriteFile(path, out, 0o600)
+	out = binary.LittleEndian.AppendUint32(out, uint32(len(pcm)))
+	out = append(out, pcm...)
+	return out
 }
 
-// parsePCMWAV 解析 PCM WAV，返回 channels、sampleRate、blockAlign、bitsPerSample 与 data 区间。
-func parsePCMWAV(data []byte) (channels, sampleRate, blockAlign, bitsPerSample int, pcmStart, pcmEnd int64, err error) {
+// float32ToPCM16 把小端 IEEE float32 采样转成 16-bit PCM；NaN 按静音处理并限幅。
+func float32ToPCM16(raw []byte) []byte {
+	out := make([]byte, 0, len(raw)/2)
+	for i := 0; i+4 <= len(raw); i += 4 {
+		f := math.Float32frombits(binary.LittleEndian.Uint32(raw[i : i+4]))
+		switch {
+		case math.IsNaN(float64(f)):
+			f = 0
+		case f > 1:
+			f = 1
+		case f < -1:
+			f = -1
+		}
+		out = binary.LittleEndian.AppendUint16(out, uint16(int16(math.Round(float64(f)*32767))))
+	}
+	return out
+}
+
+// minReferenceMs 是单句参考切片的最小长度：网关 OmniVoice 对极短参考会返回 500，
+// 把单句切片补静音到这个下限即可，绝不放宽成“整轨参考”（那会让单句也发几分钟音频）。
+const minReferenceMs int64 = 1500
+
+// padReferenceWAVToMin 把参考 WAV 补静音到至少 minMs（保持采样率/声道不变）。
+// PCM 源保持原参数；float32 源统一转成 16-bit PCM，避免补静音时写出错误的
+// fmt 标记。用有界的单句参考替代“整轨参考”来规避网关对极短参考的 500。
+func padReferenceWAVToMin(path string, minMs int64) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	info, err := parseWAVInfo(data)
+	if err != nil {
+		return err
+	}
+	channels := info.channels
+	sampleRate := info.sampleRate
+	blockAlign := info.blockAlign
+	bitsPerSample := info.bitsPerSample
+	var pcm []byte
+	switch info.format {
+	case 1:
+		pcm = data[info.pcmStart:info.pcmEnd]
+	case 3:
+		if info.bitsPerSample != 32 {
+			return fmt.Errorf("openai: unsupported float WAV sample width %d", info.bitsPerSample)
+		}
+		bitsPerSample = 16
+		blockAlign = channels * 2
+		pcm = float32ToPCM16(data[info.pcmStart:info.pcmEnd])
+	default:
+		return fmt.Errorf("openai: reference audio must be PCM WAV")
+	}
+	byteRate := int64(sampleRate * blockAlign)
+	target := minMs * byteRate / 1000
+	if rem := target % int64(blockAlign); rem != 0 {
+		target += int64(blockAlign) - rem
+	}
+	cur := int64(len(pcm))
+	if cur >= target {
+		if info.format == 1 {
+			// 已满足长度，保持原文件不变。
+			return nil
+		}
+		return os.WriteFile(path, encodeWAV(channels, sampleRate, blockAlign, bitsPerSample, pcm), 0o600)
+	}
+	pad := target - cur
+	padded := make([]byte, int(cur+pad))
+	copy(padded, pcm)
+	return os.WriteFile(path, encodeWAV(channels, sampleRate, blockAlign, bitsPerSample, padded), 0o600)
+}
+
+// wavInfo 是从 RIFF/WAVE 头解析出的音频布局。
+type wavInfo struct {
+	format        int
+	channels      int
+	sampleRate    int
+	blockAlign    int
+	bitsPerSample int
+	pcmStart      int64
+	pcmEnd        int64
+}
+
+// parseWAVInfo 解析 WAV 头；format 1（PCM）与 3（IEEE float）由调用方按需处理。
+func parseWAVInfo(data []byte) (wavInfo, error) {
+	var info wavInfo
 	if len(data) < 12 || string(data[0:4]) != "RIFF" || string(data[8:12]) != "WAVE" {
-		return 0, 0, 0, 0, 0, 0, fmt.Errorf("openai: reference audio is not a WAV file")
+		return wavInfo{}, fmt.Errorf("openai: reference audio is not a WAV file")
 	}
 	offset := 12
 	var fmtFound bool
@@ -125,47 +184,56 @@ func parsePCMWAV(data []byte) (channels, sampleRate, blockAlign, bitsPerSample i
 		size := int(binary.LittleEndian.Uint32(data[offset+4 : offset+8]))
 		body := offset + 8
 		if body+size > len(data) {
-			return 0, 0, 0, 0, 0, 0, fmt.Errorf("openai: WAV chunk out of range")
+			return wavInfo{}, fmt.Errorf("openai: WAV chunk out of range")
 		}
 		switch chunkID {
 		case "fmt ":
 			if size < 16 {
-				return 0, 0, 0, 0, 0, 0, fmt.Errorf("openai: WAV fmt chunk too short")
+				return wavInfo{}, fmt.Errorf("openai: WAV fmt chunk too short")
 			}
-			audioFormat := binary.LittleEndian.Uint16(data[body : body+2])
-			if audioFormat != 1 {
-				return 0, 0, 0, 0, 0, 0, fmt.Errorf("openai: reference audio must be PCM WAV")
-			}
-			channels = int(binary.LittleEndian.Uint16(data[body+2 : body+4]))
-			sampleRate = int(binary.LittleEndian.Uint32(data[body+4 : body+8]))
+			info.format = int(binary.LittleEndian.Uint16(data[body : body+2]))
+			info.channels = int(binary.LittleEndian.Uint16(data[body+2 : body+4]))
+			info.sampleRate = int(binary.LittleEndian.Uint32(data[body+4 : body+8]))
 			byteRate = binary.LittleEndian.Uint32(data[body+8 : body+12])
 			blockAlignU16 = binary.LittleEndian.Uint16(data[body+12 : body+14])
 			bitsPerSampleU16 = binary.LittleEndian.Uint16(data[body+14 : body+16])
 			fmtFound = true
 		case "data":
-			pcmStart = int64(body)
-			pcmEnd = int64(body + size)
+			info.pcmStart = int64(body)
+			info.pcmEnd = int64(body + size)
 		}
 		offset = body + size
 		if size%2 == 1 {
 			offset++
 		}
 	}
-	if !fmtFound || channels < 1 || sampleRate < 1 {
-		return 0, 0, 0, 0, 0, 0, fmt.Errorf("openai: WAV fmt missing or invalid")
+	if !fmtFound || info.channels < 1 || info.sampleRate < 1 {
+		return wavInfo{}, fmt.Errorf("openai: WAV fmt missing or invalid")
 	}
-	blockAlign = int(blockAlignU16)
-	bitsPerSample = int(bitsPerSampleU16)
-	if blockAlign < 1 {
-		blockAlign = channels * bitsPerSample / 8
+	info.blockAlign = int(blockAlignU16)
+	info.bitsPerSample = int(bitsPerSampleU16)
+	if info.blockAlign < 1 {
+		info.blockAlign = info.channels * info.bitsPerSample / 8
 	}
-	if blockAlign < 1 || byteRate == 0 || bitsPerSample < 1 {
-		return 0, 0, 0, 0, 0, 0, fmt.Errorf("openai: WAV block align invalid")
+	if info.blockAlign < 1 || byteRate == 0 || info.bitsPerSample < 1 {
+		return wavInfo{}, fmt.Errorf("openai: WAV block align invalid")
 	}
-	if pcmEnd <= pcmStart {
-		return 0, 0, 0, 0, 0, 0, fmt.Errorf("openai: WAV data chunk missing")
+	if info.pcmEnd <= info.pcmStart {
+		return wavInfo{}, fmt.Errorf("openai: WAV data chunk missing")
 	}
-	return channels, sampleRate, blockAlign, bitsPerSample, pcmStart, pcmEnd, nil
+	return info, nil
+}
+
+// parsePCMWAV 解析 PCM WAV，返回 channels、sampleRate、blockAlign、bitsPerSample 与 data 区间。
+func parsePCMWAV(data []byte) (channels, sampleRate, blockAlign, bitsPerSample int, pcmStart, pcmEnd int64, err error) {
+	info, err := parseWAVInfo(data)
+	if err != nil {
+		return 0, 0, 0, 0, 0, 0, err
+	}
+	if info.format != 1 {
+		return 0, 0, 0, 0, 0, 0, fmt.Errorf("openai: reference audio must be PCM WAV")
+	}
+	return info.channels, info.sampleRate, info.blockAlign, info.bitsPerSample, info.pcmStart, info.pcmEnd, nil
 }
 
 func clamp64(v, lo, hi int64) int64 {

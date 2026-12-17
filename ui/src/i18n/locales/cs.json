@@ -240,6 +240,7 @@
   "task.media_tool_timeout": "Mediálnímu nástroji vypršel časový limit. Zkuste úlohu znovu.",
   "task.media_tool_canceled": "Mediální nástroj byl zrušen.",
   "task.media_tool_invalid_params": "Mediální nástroj odmítl své parametry. Zkontrolujte volby úlohy a zkuste to znovu.",
+  "task.erase_positions_missing": "Mazání postrádá pozice titulků OCR z kroku extrakce. Úloha si zachovává původní vstupy, takže opakování nemůže uspět; vytvořte novou úlohu a extrakci spusťte znovu.",
   "task.invalid_result_artifacts": "Úloha vrátila neplatné výsledné soubory. Zkuste úlohu znovu.",
   "task.clone_timeline_out_of_range": "Klonování zastaveno: časování titulků leží mimo zamrzlou délku média. Tato úloha zachovává zmrazené vstupy, takže opakování nemůže uspět; opravte časování titulků a spusťte nový běh klonování.",
   "task.clone_timeline_unknown_duration": "Klonování zastaveno: zmrazená délka média není známa. Tato úloha zachovává zmrazený vstup, takže opakování nemůže uspět; znovu importujte médium a spusťte nový běh klonování.",

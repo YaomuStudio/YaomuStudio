@@ -240,6 +240,7 @@
   "task.media_tool_timeout": "Alat media kehabisan waktu. Coba lagi tugasnya.",
   "task.media_tool_canceled": "Alat media dibatalkan.",
   "task.media_tool_invalid_params": "Alat media menolak parameternya. Periksa opsi tugas, lalu coba lagi.",
+  "task.erase_positions_missing": "Penghapusan tidak memiliki posisi subtitle OCR dari langkah ekstraksi. Tugas ini mempertahankan input aslinya; mencoba lagi tidak akan berhasil. Buat tugas baru untuk mengekstrak ulang.",
   "task.invalid_result_artifacts": "Tugas mengembalikan file hasil yang tidak valid. Coba lagi tugasnya.",
   "task.clone_timeline_out_of_range": "Kloning berhenti: pengaturan waktu subtitle di luar durasi media yang dibekukan. Tugas ini menyimpan input bekuannya, sehingga mencoba lagi tidak akan berhasil; perbaiki pengaturan waktu subtitle dan mulai eksekusi kloning baru.",
   "task.clone_timeline_unknown_duration": "Kloning berhenti: durasi media beku tidak diketahui. Tugas ini menyimpan input bekuannya, sehingga mencoba lagi tidak akan berhasil; impor ulang medianya dan mulai eksekusi kloning baru.",

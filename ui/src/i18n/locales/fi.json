@@ -240,6 +240,7 @@
   "task.media_tool_timeout": "Mediatyökalu aikakatkesi. Yritä tehtävä uudelleen.",
   "task.media_tool_canceled": "Mediatyökalu peruutettiin.",
   "task.media_tool_invalid_params": "Mediatyökalu hylkäsi parametrinsa. Tarkista tehtävän valinnat ja yritä uudelleen.",
+  "task.erase_positions_missing": "Poistosta puuttuvat OCR-tekstityksen sijainnit poiminnasta. Tehtävä säilyttää alkuperäiset syötteet, joten uudelleenyritys ei onnistu; luo uusi tehtävä ja poimi uudelleen.",
   "task.invalid_result_artifacts": "Tehtävä palautti virheelliset tulostiedostot. Yritä tehtävä uudelleen.",
   "task.clone_timeline_out_of_range": "Kloonaus pysähtyi: tekstityksen ajoitus on jäädytetyn median keston ulkopuolella. Tämä tehtävä säilyttää jäädytetyt syötteet, joten uudelleenyritys ei voi onnistua; korjaa tekstityksen ajoitus ja aloita uusi klooniajo.",
   "task.clone_timeline_unknown_duration": "Kloonaus pysähtyi: jäädytetyn median kesto on tuntematon. Tämä tehtävä säilyttää jäädytetyn syötteen, joten uudelleenyritys ei voi onnistua; tuo media uudelleen ja aloita uusi klooniajo.",

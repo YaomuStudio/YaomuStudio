@@ -240,6 +240,7 @@
   "task.media_tool_timeout": "Medieverktøyet fikk tidsavbrudd. Prøv oppgaven på nytt.",
   "task.media_tool_canceled": "Medieverktøyet ble avbrutt.",
   "task.media_tool_invalid_params": "Medieverktøyet avviste parameterne. Kontroller oppgavevalgene, og prøv igjen.",
+  "task.erase_positions_missing": "Sletting mangler OCR-undertekstposisjoner fra uttrekket. Oppgaven beholder de opprinnelige inndataene, så et nytt forsøk kan ikke lykkes; opprett en ny oppgave for å trekke ut på nytt.",
   "task.invalid_result_artifacts": "Oppgaven returnerte ugyldige resultatfiler. Prøv oppgaven på nytt.",
   "task.clone_timeline_out_of_range": "Kloning stoppet: underteksttidsføringen ligger utenfor den frosne medievarigheten. Denne oppgaven beholder sine frosne inndata, så et nytt forsøk kan ikke lykkes; rett underteksttidsføringen og start en ny klonekjøring.",
   "task.clone_timeline_unknown_duration": "Kloning stoppet: den frosne medievarigheten er ukjent. Denne oppgaven beholder sitt frosne inndata, så et nytt forsøk kan ikke lykkes; importer mediet på nytt og start en ny klonekjøring.",

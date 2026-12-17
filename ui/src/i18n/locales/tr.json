@@ -240,6 +240,7 @@
   "task.media_tool_timeout": "Medya aracı zaman aşımına uğradı. Görevi yeniden deneyin.",
   "task.media_tool_canceled": "Medya aracı iptal edildi.",
   "task.media_tool_invalid_params": "Medya aracı parametrelerini reddetti. Görev seçeneklerini kontrol edip yeniden deneyin.",
+  "task.erase_positions_missing": "Silme için çıkarma adımından OCR altyazı konumları eksik. Bu görev özgün girdileri korur; yeniden denemek işe yaramaz. Çıkarmayı yeniden çalıştırmak için yeni bir görev oluşturun.",
   "task.invalid_result_artifacts": "Görev geçersiz sonuç dosyaları döndürdü. Görevi yeniden deneyin.",
   "task.clone_timeline_out_of_range": "Klonlama durdu: altyazı zamanlaması dondurulmuş medya süresinin dışında. Bu görev dondurulmuş girdilerini korur, bu yüzden yeniden deneme başarılı olamaz; altyazı zamanlamasını düzeltip yeni bir klon çalışması başlatın.",
   "task.clone_timeline_unknown_duration": "Klonlama durdu: dondurulmuş medya süresi bilinmiyor. Bu görev dondurulmuş girdisini korur, bu yüzden yeniden deneme başarılı olamaz; medyayı yeniden içe aktarıp yeni bir klon çalışması başlatın.",

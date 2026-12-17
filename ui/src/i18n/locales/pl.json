@@ -240,6 +240,7 @@
   "task.media_tool_timeout": "Limit czasu narzędzia multimedialnego został przekroczony. Ponów zadanie.",
   "task.media_tool_canceled": "Narzędzie multimedialne zostało anulowane.",
   "task.media_tool_invalid_params": "Narzędzie multimedialne odrzuciło swoje parametry. Sprawdź opcje zadania i spróbuj ponownie.",
+  "task.erase_positions_missing": "Usuwanie nie ma pozycji napisów OCR z ekstrakcji. To zadanie zachowuje pierwotne dane wejściowe; ponowna próba nie może się udać. Utwórz nowe zadanie, aby ponownie wykonać ekstrakcję.",
   "task.invalid_result_artifacts": "Zadanie zwróciło nieprawidłowe pliki wynikowe. Ponów zadanie.",
   "task.clone_timeline_out_of_range": "Klonowanie zatrzymane: timing napisów wykracza poza zamrożony czas trwania materiału. To zadanie zachowuje zamrożone dane wejściowe, więc jego ponowienie nie powiedzie się; popraw timing napisów i rozpocznij nowe uruchomienie klonowania.",
   "task.clone_timeline_unknown_duration": "Klonowanie zatrzymane: zamrożony czas trwania materiału jest nieznany. To zadanie zachowuje zamrożone dane wejściowe, więc jego ponowienie nie powiedzie się; zaimportuj materiał ponownie i rozpocznij nowe uruchomienie klonowania.",
