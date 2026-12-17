@@ -35,7 +35,19 @@ PY
 mkdir -p "$cache_dir" "$(dirname "$out")"
 if [ ! -f "$zip" ]; then
   echo "[python-runtime] download $url"
-  curl -fL --retry 3 --connect-timeout 20 "$url" -o "$zip"
+  tmp_zip="${zip}.part.$$"
+  trap 'rm -f "$tmp_zip"' EXIT
+  curl -fL \
+    --retry 2 --retry-delay 2 --retry-connrefused \
+    --connect-timeout 20 \
+    --speed-limit 16384 --speed-time 60 \
+    --max-time 300 \
+    -o "$tmp_zip" "$url"
+  if [ "$(hash_file "$tmp_zip")" != "$sha256" ]; then
+    echo "[python-runtime] SHA-256 mismatch: $(hash_file "$tmp_zip") != $sha256" >&2
+    exit 1
+  fi
+  mv -f "$tmp_zip" "$zip"
 fi
 
 actual=$(hash_file "$zip")
