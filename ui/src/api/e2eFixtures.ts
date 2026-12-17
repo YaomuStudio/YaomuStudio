@@ -165,6 +165,10 @@ interface MockControl {
   remixOnApprove?: boolean;
   /** 仅供 e2e 用显式 fixture 替换审核列表（含 currentBindings 原样返回，不重新投影）。 */
   reviewFixtures?: ReviewGate[];
+  /** 仅供 e2e 覆盖项目 Run 列表（验证人工校正按节点能力开页签）。 */
+  runFixtures?: Record<ID, WorkflowRun[]>;
+  /** 仅供 e2e 覆盖项目字幕轨（配合 runFixtures 构造提取/擦除/克隆项目）。 */
+  trackFixtures?: Record<ID, SubtitleTrack[]>;
   /** 仅供 e2e 覆盖 Run 目标语种（多语种交付审核选择）。 */
   reviewRunLanguages?: string[];
   /** 仅供 e2e 覆盖 Run 终态/暂停（验证批准入口与导出例外）。 */
@@ -1929,6 +1933,10 @@ export const fixtureApi: YaoMuApi = {
         for (const revision of track.revisions) revision.inputRevisionId = undefined;
       }
     }
+    const runFixture = control?.runFixtures?.[projectId];
+    if (runFixture) project.runs = structuredClone(runFixture);
+    const trackFixture = control?.trackFixtures?.[projectId];
+    if (trackFixture) project.tracks = structuredClone(trackFixture);
     if (control?.reviewRunLanguages) {
       for (const run of project.runs) run.languages = [...control.reviewRunLanguages];
     }
@@ -2005,7 +2013,7 @@ export const fixtureApi: YaoMuApi = {
     if (!project || project.runs.length === 0) throw notFound();
     const latest = project.runs.reduce((a, b) => (a.createdAt >= b.createdAt ? a : b));
     const status = mockControl()?.runStatusOverride ?? latest.status;
-    if (status !== "FAILED") {
+    if (status !== "FAILED" && status !== "PARTIAL") {
       throw new ApiError({
         code: "REVISION_CONFLICT",
         messageKey: "api.revisionConflict",

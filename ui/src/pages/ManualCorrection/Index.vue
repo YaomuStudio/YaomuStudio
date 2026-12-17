@@ -4,12 +4,17 @@
 // 数据与写操作全部沿用现有 Core 契约：GET /projects/{id}、PUT /subtitle-tracks/{id}/revisions、
 // /reviews、/reviews/{id}/approve、/segments/{id}/candidates 与 selection。
 // 保存仍是唯一显式入口（顶栏 Save / Ctrl+S），成功后权威重读；不做自动保存或离开 flush。
-// 擦除块只随 revision 读写，不派发擦除任务；交付审核始终人工放行。
+// 擦除块随 revision 保存；提交时由 Core 创建本地 05 任务，完成后重读项目并展示最新纯净视频。
+// 交付审核始终人工放行。
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { onBeforeRouteLeave, useRoute, useRouter } from "vue-router";
 import { getLocale, t, formatDuration, formatTimestamp } from "@/i18n";
 import { messageNotice, errorNotice, renderNotice, type SafeNotice } from "@/i18n/notice";
-import { api, ApiError } from "@/api";
+import { api, apiMode, ApiError } from "@/api";
+import {
+  buildProjectCardDownloadItems,
+  type ProjectDownloadItem,
+} from "@/components/projectCardFiles";
 import type {
   Asset,
   AssetRole,
@@ -25,6 +30,7 @@ import type {
   WorkflowRun,
 } from "@/domain/types";
 import { displayLanguageName } from "@/domain/languages";
+import { correctionCapabilities } from "@/domain/correction";
 import type { EditorRow, SegmentActionState } from "@/pages/Pipeline/types";
 import { translationReviewView } from "@/pages/Pipeline/reviewBinding";
 import type { PlayerSource } from "@/components/media/types";
@@ -39,6 +45,7 @@ import YmBackButton from "@/components/ui/YmBackButton.vue";
 import YmButton from "@/components/ui/YmButton.vue";
 import YmDialog from "@/components/ui/YmDialog.vue";
 import YmEmpty from "@/components/ui/YmEmpty.vue";
+import YmIcon from "@/components/ui/YmIcon.vue";
 import YmIconButton from "@/components/ui/YmIconButton.vue";
 import YmNotice from "@/components/ui/YmNotice.vue";
 import YmSpinner from "@/components/ui/YmSpinner.vue";
@@ -52,22 +59,23 @@ const runtime = useRuntimeStore();
 const projectReads = createReadVersion();
 
 type McsTab = "subtitle" | "style" | "erase";
-const TAB_ORDER: readonly McsTab[] = ["subtitle", "style", "erase"];
 
-/** 三页签 roving focus：方向键/Home/End 切换并移动焦点，Tab 只停当前页签。 */
+/** 可用页签 roving focus：方向键/Home/End 在当前可用页签间移动焦点，Tab 只停当前页签。 */
 function onTabKeydown(event: KeyboardEvent): void {
   if (!["ArrowRight", "ArrowLeft", "Home", "End"].includes(event.key)) return;
+  const tabs = availableTabs.value;
+  if (tabs.length === 0) return;
   event.preventDefault();
-  const current = TAB_ORDER.indexOf(activeTab.value);
+  const current = tabs.indexOf(activeTab.value);
   const next =
     event.key === "Home"
       ? 0
       : event.key === "End"
-        ? TAB_ORDER.length - 1
+        ? tabs.length - 1
         : event.key === "ArrowRight"
-          ? (current + 1) % TAB_ORDER.length
-          : (current - 1 + TAB_ORDER.length) % TAB_ORDER.length;
-  const target = TAB_ORDER[next];
+          ? (current + 1) % tabs.length
+          : (current - 1 + tabs.length) % tabs.length;
+  const target = tabs[next];
   activeTab.value = target;
   void nextTick(() => document.getElementById(`mcs-tab-${target}`)?.focus());
 }
@@ -131,7 +139,7 @@ const eraseBlockRunState = ref<Record<string, EraseBlockRunState>>({});
 const eraseBlockBusy = ref<Record<string, boolean>>({});
 const ERASE_STATE_STORAGE_PREFIX = "yaomu.mcs.eraseState.";
 function eraseStateStorageKey(): string {
-  return `${ERASE_STATE_STORAGE_PREFIX}${projectId.value}:${translationRevision.value?.id ?? ""}`;
+  return `${ERASE_STATE_STORAGE_PREFIX}${projectId.value}:${editRevision.value?.id ?? ""}`;
 }
 /** 选框运行态只在前端保存；刷新后恢复“已擦除/失败”，避免成功后又显示未擦除。 */
 function readStoredEraseStates(): Record<string, EraseBlockRunState> {
@@ -151,7 +159,7 @@ function readStoredEraseStates(): Record<string, EraseBlockRunState> {
 }
 function persistEraseRunStates(): void {
   try {
-    if (!projectId.value || !translationRevision.value?.id) return;
+    if (!projectId.value || !editRevision.value?.id) return;
     sessionStorage.setItem(eraseStateStorageKey(), JSON.stringify(eraseBlockRunState.value));
   } catch {
     // sessionStorage 不可用不影响擦除执行。
@@ -283,6 +291,25 @@ const playingCandidateId = computed(() =>
 );
 
 const projectId = computed(() => String(route.params.id ?? ""));
+type CorrectionOrigin = "workbench" | "projects" | "detail";
+/** 从卡片进入时回到卡片所在页；从项目详情/旧链接进入时回到项目详情。 */
+const correctionOrigin = computed<CorrectionOrigin>(() => {
+  const from = typeof route.query.from === "string" ? route.query.from : "";
+  if (from === "workbench") return "workbench";
+  if (from === "projects") return "projects";
+  return "detail";
+});
+const backTarget = computed(() => {
+  if (correctionOrigin.value === "workbench") return "/";
+  if (correctionOrigin.value === "projects") return "/projects";
+  return `/projects/${projectId.value}`;
+});
+const backLabel = computed(() =>
+  correctionOrigin.value === "detail" ? t("mcs.back") : t("common.back"),
+);
+function goBack(): void {
+  void router.push(backTarget.value);
+}
 const projectDisplayId = computed(() => {
   if (projectSeq.value) return String(projectSeq.value);
   return (
@@ -359,7 +386,7 @@ const DEFAULT_SUBTITLE_STYLE: SubtitleStyle = {
 
 /** revision → RunConfig → 默认值逐层回退；与 Core effectiveStyle 同口径并补全可编辑基线。 */
 const effectiveStyle = computed<SubtitleStyle>(() => {
-  const revisionStyle = translationRevision.value?.style;
+  const revisionStyle = editRevision.value?.style;
   const run = runForLanguage.value ?? latestRunForLanguage.value;
   return {
     ...DEFAULT_SUBTITLE_STYLE,
@@ -377,11 +404,49 @@ const sourceTrack = computed<SubtitleTrack | undefined>(() => {
     ) ?? tracks.find((track) => track.type === "transcription")
   );
 });
+/** 项目实际包含的节点（跨 Run 取并集）；skipped 节点不算包含该能力。 */
+const correctionCaps = computed(() =>
+  correctionCapabilities(project.value?.runs, project.value?.tracks),
+);
+/** 内容校正优先编辑译文；只有字幕提取/擦除项目时退回编辑源字幕。 */
+const contentMode = computed<"translation" | "source" | null>(() => {
+  if (translationTracks.value.length > 0) return "translation";
+  if (sourceTrack.value) return "source";
+  return null;
+});
+const sourceOnly = computed(() => contentMode.value === "source");
+const hasClone = computed(() => correctionCaps.value.gacha);
+const showSubtitleTab = computed(
+  () => correctionCaps.value.content && contentMode.value !== null,
+);
+const showStyleTab = computed(() => correctionCaps.value.style);
+const showEraseTab = computed(() => correctionCaps.value.erase);
+const availableTabs = computed<McsTab[]>(() => [
+  ...(showSubtitleTab.value ? (["subtitle"] as const) : []),
+  ...(showStyleTab.value ? (["style"] as const) : []),
+  ...(showEraseTab.value ? (["erase"] as const) : []),
+]);
+watch(
+  availableTabs,
+  (tabs) => {
+    if (tabs.length > 0 && !tabs.includes(activeTab.value)) activeTab.value = tabs[0];
+  },
+  { immediate: true },
+);
+
 const sourceRevision = computed<SubtitleRevision | undefined>(() => {
   const track = sourceTrack.value;
   if (!track) return undefined;
   return track.revisions.find((item) => item.id === track.currentRevisionId) ?? track.revisions.at(-1);
 });
+/** 当前编辑 revision：译文模式是译文轨，源字幕模式退回源轨。 */
+const editRevision = computed<SubtitleRevision | undefined>(
+  () => translationRevision.value ?? (sourceOnly.value ? sourceRevision.value : undefined),
+);
+/** 擦除任务与保存使用同一条可编辑轨：译文模式用译文轨，擦除/提取模式用源轨。 */
+const editTrack = computed(
+  () => translationTrack.value ?? (sourceOnly.value ? sourceTrack.value : undefined),
+);
 
 function assetKind(assetId: string): "audio" | "video" {
   const asset = project.value?.assets.find((item) => item.id === assetId);
@@ -429,6 +494,66 @@ const finalAsset = computed<Asset | undefined>(() => {
   return undefined;
 });
 const finalAssetId = computed(() => finalAsset.value?.id ?? "");
+const extractModeByRunId = computed<Record<string, string>>(() =>
+  Object.fromEntries(
+    (project.value?.runs ?? []).map((run) => [run.id, run.params?.extractMode ?? ""]),
+  ),
+);
+/** 与项目卡片同源：同一构造保证条目数量一致，且每组只保留最新版本。 */
+const downloadItems = computed(() =>
+  buildProjectCardDownloadItems({
+    projectName: project.value?.name ?? "",
+    assets: project.value?.assets ?? [],
+    runs: project.value?.runs ?? [],
+    modeType: project.value?.runs.at(-1)?.modeType,
+    extractModeByRunId: extractModeByRunId.value,
+  }),
+);
+const downloadMenuOpen = ref(false);
+const downloadMenuRoot = ref<HTMLElement | null>(null);
+const sliceDialogOpen = ref(false);
+/** 配音切片统一收进一个下载文件夹，避免下拉菜单被几十条切片撑乱。 */
+const sliceDownloadItems = computed(() =>
+  downloadItems.value.filter((item) => item.asset.role === "dub_audio"),
+);
+const regularDownloadItems = computed(() =>
+  downloadItems.value.filter((item) => item.asset.role !== "dub_audio"),
+);
+
+function toggleDownloadMenu(): void {
+  downloadMenuOpen.value = !downloadMenuOpen.value;
+}
+
+function openSliceDialog(): void {
+  downloadMenuOpen.value = false;
+  sliceDialogOpen.value = true;
+}
+
+function closeDownloadMenu(event: MouseEvent): void {
+  if (downloadMenuRoot.value && !downloadMenuRoot.value.contains(event.target as Node)) {
+    downloadMenuOpen.value = false;
+  }
+}
+
+async function downloadProjectItem(item: ProjectDownloadItem): Promise<void> {
+  downloadMenuOpen.value = false;
+  sliceDialogOpen.value = false;
+  if (apiMode === "unavailable") {
+    notice.value = messageNotice("workbench.card.downloadDesktop");
+    return;
+  }
+  try {
+    const saved = await api.saveAsset({
+      assetId: item.asset.id,
+      suggestedName: item.filename,
+    });
+    if (saved) {
+      notice.value = messageNotice("workbench.card.downloaded", { name: item.filename });
+    }
+  } catch {
+    notice.value = messageNotice("workbench.card.downloadFailed");
+  }
+}
 /** 只有纯净版画面才叠加实时译文字幕；已烧录成片/译文视频不重复叠字。 */
 const stageSubtitleOverlay = computed(() => finalAsset.value?.role === "clean_video");
 
@@ -465,14 +590,29 @@ const languageOptions = computed(() =>
     label: displayLanguageName(track.language, getLocale()),
   })),
 );
-const languageLabel = computed(() =>
-  translationTrack.value
-    ? displayLanguageName(translationTrack.value.language, getLocale())
-    : selectedLanguage.value,
+const languageLabel = computed(() => {
+  if (translationTrack.value) {
+    return displayLanguageName(translationTrack.value.language, getLocale());
+  }
+  if (sourceOnly.value && sourceTrackLanguage.value) {
+    return displayLanguageName(sourceTrackLanguage.value, getLocale());
+  }
+  return selectedLanguage.value;
+});
+/** 源字幕模式展示源语言；优先源轨自身语言，回退 Run 源语言。 */
+const sourceTrackLanguage = computed(
+  () => sourceTrack.value?.language ?? sourceLanguage.value,
 );
 
 /** 译文句段按 lineage 配对原文；缺失时按相同起止、最大重叠回退。 */
 const editorRows = computed<EditorRow[]>(() => {
+  // 源字幕模式没有译文轨：主编辑列就是源句本身，面板只渲染一列。
+  if (sourceOnly.value) {
+    return translationSegments.value.map((segment) => ({
+      translation: segment,
+      original: segment,
+    }));
+  }
   const originals = sourceSegments.value;
   const byId = new Map(originals.map((segment) => [segment.id, segment]));
   return translationSegments.value.map((translation) => {
@@ -595,19 +735,21 @@ function eraseBlockKey(blocks: EraseBlock[]): string {
 const eraseDirty = computed(
   () =>
     eraseBlockKey(eraseBlocks.value) !==
-    eraseBlockKey(translationRevision.value?.eraseBlocks ?? []),
+    eraseBlockKey(editRevision.value?.eraseBlocks ?? []),
 );
 const dirty = computed(
   () => segmentsDirty.value || styleDirty.value || sourceDirty.value || eraseDirty.value,
 );
 /** 译文 revision 记录的源 revision 与当前源轨不一致：可能仍基于旧原文。 */
 const sourceStale = computed(() => {
+  if (!translationTrack.value) return false;
   const currentSourceId = sourceRevision.value?.id ?? "";
   const inputRevisionId = translationRevision.value?.inputRevisionId ?? "";
   return Boolean(currentSourceId && inputRevisionId && inputRevisionId !== currentSourceId);
 });
 /** 旧 revision 没有 input_revision_id：无法确认，不宣称最新。 */
 const sourceUnknown = computed(() => {
+  if (!translationTrack.value) return false;
   const currentSourceId = sourceRevision.value?.id ?? "";
   return Boolean(currentSourceId && !translationRevision.value?.inputRevisionId);
 });
@@ -649,7 +791,7 @@ const saveStatusText = computed(() => {
 /** 顶栏保存按钮与 Ctrl/Cmd+S 共用的可保存条件（同一保存入口）。 */
 const canSave = computed(
   () =>
-    Boolean(translationTrack.value) &&
+    Boolean(translationTrack.value || sourceOnly.value) &&
     dirty.value &&
     !saving.value &&
     !hasErrors.value &&
@@ -709,7 +851,7 @@ function removeEditorRow(id: string): void {
 }
 
 const segmentActions = computed<Record<string, SegmentActionState>>(() => {
-  const hasTrack = Boolean(translationTrack.value);
+  const hasTrack = contentMode.value !== null;
   const result: Record<string, SegmentActionState> = {};
   translationSegments.value.forEach((segment, index) => {
     const next = translationSegments.value[index + 1];
@@ -761,7 +903,7 @@ function onSegmentTime(id: string, field: "start" | "end", value: string): void 
 }
 
 function onMergeSegment(id: string): void {
-  if (!translationTrack.value) return;
+  if (!contentMode.value) return;
   const index = translationSegments.value.findIndex((segment) => segment.id === id);
   const current = translationSegments.value[index];
   const next = translationSegments.value[index + 1];
@@ -778,7 +920,12 @@ function onMergeSegment(id: string): void {
   const rows = editorRows.value;
   const currentOriginal = rows.find((row) => row.translation.id === current.id)?.original;
   const nextOriginal = rows.find((row) => row.translation.id === next.id)?.original;
-  if (currentOriginal && nextOriginal && currentOriginal.id !== nextOriginal.id) {
+  if (
+    translationTrack.value &&
+    currentOriginal &&
+    nextOriginal &&
+    currentOriginal.id !== nextOriginal.id
+  ) {
     const currentSourceIndex = sourceSegments.value.findIndex(
       (segment) => segment.id === currentOriginal.id,
     );
@@ -845,7 +992,7 @@ function splitTextByRatio(text: string, ratio: number): [string, string] {
 }
 
 function onSplitSegment(id: string): void {
-  if (!translationTrack.value) return;
+  if (!contentMode.value) return;
   const index = translationSegments.value.findIndex((segment) => segment.id === id);
   const segment = translationSegments.value[index];
   if (!segment) return;
@@ -861,7 +1008,7 @@ function onSplitSegment(id: string): void {
   // 此时不强行拆单句原文，避免把合并展示误写成一句来源。
   const row = editorRows.value.find((item) => item.translation.id === id);
   const original = row && !row.originalMerged ? row.original : undefined;
-  if (original && !original.text.includes("\n")) {
+  if (translationTrack.value && original && !original.text.includes("\n")) {
     const sourceIndex = sourceSegments.value.findIndex((item) => item.id === original.id);
     const sourceMid = Math.min(
       Math.max(mid, original.startMs + 1),
@@ -1094,7 +1241,7 @@ function redo(): void {
 function hydrateEditor(): void {
   hydrating = true;
   try {
-    const revision = translationRevision.value;
+    const revision = editRevision.value;
     translationSegments.value = revision ? revision.segments.map((segment) => ({ ...segment })) : [];
     for (const key of Object.keys(drafts)) delete drafts[key];
     const nextBaseline: Record<string, string> = {};
@@ -1241,7 +1388,11 @@ async function load(
     project.value = next;
     loadError.value = null;
     const translations = next.tracks.filter((track) => track.type === "translation");
-    if (!translations.length) {
+    const caps = correctionCapabilities(next.runs, next.tracks);
+    const hasSourceTrack = next.tracks.some((track) => track.type === "transcription");
+    // 没有译文轨时，只要项目有源字幕/样式/擦除能力仍可进入对应页签；
+    // 真正没有任何可校正内容时才按“无译文轨”拒绝。
+    if (!translations.length && !hasSourceTrack && !caps.style && !caps.erase) {
       loadError.value = messageNotice("mcs.noTranslation");
       return "failed";
     }
@@ -1342,16 +1493,17 @@ async function persistCorrections(
   options: { notify?: boolean } = {},
 ): Promise<PersistOutcome | null> {
   const track = translationTrack.value;
-  if (!track || saving.value || hasErrors.value) return null;
-  const sourceNeedsSave = sourceDirty.value && Boolean(sourceTrack.value);
-  const translationNeedsSave = segmentsDirty.value || styleDirty.value || eraseDirty.value;
-  if (!sourceNeedsSave && !translationNeedsSave) return null;
+  const source = sourceTrack.value;
+  if ((!track && !sourceOnly.value) || saving.value || hasErrors.value) return null;
+  const sourceNeedsSave = !sourceOnly.value && sourceDirty.value && Boolean(source);
+  const primaryNeedsSave = segmentsDirty.value || styleDirty.value || eraseDirty.value;
+  if (!sourceNeedsSave && !primaryNeedsSave) return null;
   saving.value = true;
   notice.value = null;
   let savedTranslation: SubtitleRevision | undefined;
+  let savedPrimary: SubtitleRevision | undefined;
   try {
-    if (sourceNeedsSave && sourceTrack.value) {
-      const source = sourceTrack.value;
+    if (sourceNeedsSave && source) {
       const sourceRev = sourceRevision.value;
       const savedSource = await api.saveSubtitle({
         trackId: source.id,
@@ -1370,26 +1522,42 @@ async function persistCorrections(
         savedSource.segments.map((segment) => [segment.id, segmentKey(segment)]),
       );
     }
-    if (translationNeedsSave) {
-      const revision = translationRevision.value;
-      savedTranslation = await api.saveSubtitle({
-        trackId: track.id,
-        baseRevisionId: revision?.id ?? track.currentRevisionId,
-        segments: buildTrackSegments(translationSegments.value, baseline.value),
-        // 整轨替换：样式有改动时提交表单；否则回传当前 revision 的样式，
-        // 避免只改文本时丢掉已有自定义样式。无 revision 样式时继续省略，
-        // 保持“回退运行样式”的契约语义。擦除块始终回传已读块。
-        style: styleDirty.value
-          ? plainStyle(styleForm.value)
-          : revision?.style
-            ? plainStyle(revision.style)
-            : undefined,
-        eraseBlocks: eraseBlocksForSave(
-          eraseBlocks.value,
-          translationSegments.value,
-          baseline.value,
-        ),
-      });
+    if (primaryNeedsSave) {
+      if (track) {
+        const revision = translationRevision.value;
+        savedTranslation = await api.saveSubtitle({
+          trackId: track.id,
+          baseRevisionId: revision?.id ?? track.currentRevisionId,
+          segments: buildTrackSegments(translationSegments.value, baseline.value),
+          // 整轨替换：样式有改动时提交表单；否则回传当前 revision 的样式，
+          // 避免只改文本时丢掉已有自定义样式。无 revision 样式时继续省略，
+          // 保持“回退运行样式”的契约语义。擦除块始终回传已读块。
+          style: styleDirty.value
+            ? plainStyle(styleForm.value)
+            : revision?.style
+              ? plainStyle(revision.style)
+              : undefined,
+          eraseBlocks: eraseBlocksForSave(
+            eraseBlocks.value,
+            translationSegments.value,
+            baseline.value,
+          ),
+        });
+      } else if (source) {
+        // 源字幕/擦除工具没有译文轨：主编辑区直接保存到源轨。
+        const sourceRev = sourceRevision.value;
+        savedPrimary = await api.saveSubtitle({
+          trackId: source.id,
+          baseRevisionId: sourceRev?.id ?? source.currentRevisionId,
+          segments: buildTrackSegments(translationSegments.value, baseline.value),
+          style: sourceRev?.style ? plainStyle(sourceRev.style) : undefined,
+          eraseBlocks: eraseBlocksForSave(
+            eraseBlocks.value,
+            translationSegments.value,
+            baseline.value,
+          ),
+        });
+      }
     }
     // 全部成功后才做权威重读；force 只绕过 dirty 检查，不绕过代次校验。
     const outcome = await load({ force: true });
@@ -1404,7 +1572,7 @@ async function persistCorrections(
       saveRefreshPending.value = true;
       saveState.value = "refresh-pending";
     }
-    const savedRevision = translationRevision.value ?? savedTranslation;
+    const savedRevision = translationRevision.value ?? savedTranslation ?? savedPrimary;
     if (!savedRevision) return null;
     return { saved: savedRevision, applied: outcome === "applied" };
   } catch (err) {
@@ -1439,7 +1607,7 @@ async function saveNow(
   if (
     !dirty.value ||
     hasErrors.value ||
-    !translationTrack.value ||
+    (!translationTrack.value && !sourceOnly.value) ||
     saveState.value === "refresh-pending"
   ) {
     return null;
@@ -1943,8 +2111,8 @@ function onPageKeydown(event: KeyboardEvent): void {
     }
     if (!event.shiftKey) {
       const numeric = Number(event.key);
-      if (Number.isInteger(numeric) && numeric >= 1 && numeric <= TAB_ORDER.length) {
-        const tab = TAB_ORDER[numeric - 1];
+      if (Number.isInteger(numeric) && numeric >= 1 && numeric <= availableTabs.value.length) {
+        const tab = availableTabs.value[numeric - 1];
         if (tab) {
           event.preventDefault();
           activeTab.value = tab;
@@ -2060,6 +2228,7 @@ async function loadCandidatesFor(segmentId: string): Promise<void> {
 }
 
 function toggleCandidates(id: string): void {
+  if (!hasClone.value) return;
   if (expandedSegmentId.value === id) {
     expandedSegmentId.value = null;
     return;
@@ -2332,8 +2501,8 @@ async function submitEraseBlocks(): Promise<void> {
         return;
       }
     }
-    const track = translationTrack.value;
-    const revision = translationRevision.value;
+    const track = editTrack.value;
+    const revision = editRevision.value;
     if (!track || !revision) {
       eraseError.value = messageNotice("mcs.erase.failed");
       return;
@@ -2385,8 +2554,8 @@ async function rerunEraseBlock(id: string): Promise<void> {
         return;
       }
     }
-    const track = translationTrack.value;
-    const revision = translationRevision.value;
+    const track = editTrack.value;
+    const revision = editRevision.value;
     if (!track || !revision) {
       eraseError.value = messageNotice("mcs.erase.failed");
       return;
@@ -2562,6 +2731,7 @@ watch(
 
 onMounted(() => {
   document.addEventListener("keydown", onPageKeydown);
+  document.addEventListener("mousedown", closeDownloadMenu);
   window.addEventListener("beforeunload", onBeforeUnload);
   void loadProjectSeq();
   void load();
@@ -2569,6 +2739,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   document.removeEventListener("keydown", onPageKeydown);
+  document.removeEventListener("mousedown", closeDownloadMenu);
   window.removeEventListener("beforeunload", onBeforeUnload);
   clearSaveTimer();
   stopRemixPolling();
@@ -2581,9 +2752,9 @@ onBeforeUnmount(() => {
   <div class="mcs-page">
     <header class="mcs-top">
       <YmBackButton
-        :label="t('mcs.back')"
-        :text="t('mcs.back')"
-        @click="router.push(`/projects/${projectId}`)"
+        :label="backLabel"
+        :text="backLabel"
+        @click="goBack"
       />
       <span class="mcs-top__divider" aria-hidden="true"></span>
       <span v-if="project?.id" class="mcs-top__id mono" :title="project.id">
@@ -2640,9 +2811,74 @@ onBeforeUnmount(() => {
           {{ t("mcs.save") }}
         </YmButton>
       </div>
+      <div ref="downloadMenuRoot" class="mcs-top__download">
+        <YmIconButton
+          v-if="downloadItems.length"
+          name="download"
+          :label="t('workbench.card.download')"
+          :size="15"
+          :disabled="loading || !project"
+          :aria-expanded="downloadMenuOpen"
+          data-testid="mcs-download-open"
+          @click="toggleDownloadMenu"
+        />
+        <div
+          v-if="downloadMenuOpen && downloadItems.length"
+          class="mcs-download-menu"
+          role="menu"
+          data-testid="mcs-download-menu"
+        >
+          <button
+            v-for="item in regularDownloadItems"
+            :key="item.asset.id"
+            type="button"
+            role="menuitem"
+            class="mcs-download-menu__item"
+            :data-testid="`mcs-download-${item.asset.id}`"
+            @click="downloadProjectItem(item)"
+          >
+            <YmIcon
+              :name="
+                item.group === 'video'
+                  ? 'film'
+                  : item.group === 'audio'
+                    ? 'volume'
+                    : 'subtitles'
+              "
+              :size="15"
+            />
+            <span class="mcs-download-menu__main">
+              <span class="mcs-download-menu__label"><bdi dir="auto">{{ item.label }}</bdi></span>
+              <span class="mcs-download-menu__name" :title="item.filename">
+                <bdi dir="auto">{{ item.filename }}</bdi>
+              </span>
+            </span>
+            <span class="mcs-download-menu__ext mono"><bdi dir="ltr">{{ item.extension }}</bdi></span>
+          </button>
+          <button
+            v-if="sliceDownloadItems.length"
+            type="button"
+            role="menuitem"
+            class="mcs-download-menu__item mcs-download-menu__item--folder"
+            data-testid="mcs-download-dub-slice-folder"
+            @click="openSliceDialog"
+          >
+            <YmIcon name="folder" :size="15" />
+            <span class="mcs-download-menu__main">
+              <span class="mcs-download-menu__label">
+                {{ t("workbench.card.dl.dubSliceFolder", { count: sliceDownloadItems.length }) }}
+              </span>
+            </span>
+            <span v-if="sliceDownloadItems[0]" class="mcs-download-menu__ext mono">
+              <bdi dir="ltr">{{ sliceDownloadItems[0].extension }}</bdi>
+            </span>
+          </button>
+        </div>
+      </div>
       <YmIconButton
+        v-if="translationTrack"
         class="mcs-top__export"
-        name="download"
+        name="gear"
         :label="t('pipeline.export.title')"
         :size="15"
         :disabled="loading || !project"
@@ -2650,6 +2886,7 @@ onBeforeUnmount(() => {
         @click="openExport"
       />
       <YmButton
+        v-if="translationTrack"
         class="mcs-top__remix"
         size="md"
         variant="primary"
@@ -2761,43 +2998,19 @@ onBeforeUnmount(() => {
       <aside class="mcs-panel">
         <nav class="mcs-tabs" role="tablist">
           <button
-            id="mcs-tab-subtitle"
+            v-for="tab in availableTabs"
+            :key="tab"
+            :id="`mcs-tab-${tab}`"
             type="button"
             role="tab"
-            aria-controls="mcs-tabpanel-subtitle"
-            :aria-selected="activeTab === 'subtitle'"
-            :tabindex="activeTab === 'subtitle' ? 0 : -1"
-            :class="{ 'is-active': activeTab === 'subtitle' }"
-            @click="activeTab = 'subtitle'"
+            :aria-controls="`mcs-tabpanel-${tab}`"
+            :aria-selected="activeTab === tab"
+            :tabindex="activeTab === tab ? 0 : -1"
+            :class="{ 'is-active': activeTab === tab }"
+            @click="activeTab = tab"
             @keydown="onTabKeydown"
           >
-            {{ t("mcs.tab.subtitle") }}
-          </button>
-          <button
-            id="mcs-tab-style"
-            type="button"
-            role="tab"
-            aria-controls="mcs-tabpanel-style"
-            :aria-selected="activeTab === 'style'"
-            :tabindex="activeTab === 'style' ? 0 : -1"
-            :class="{ 'is-active': activeTab === 'style' }"
-            @click="activeTab = 'style'"
-            @keydown="onTabKeydown"
-          >
-            {{ t("mcs.tab.style") }}
-          </button>
-          <button
-            id="mcs-tab-erase"
-            type="button"
-            role="tab"
-            aria-controls="mcs-tabpanel-erase"
-            :aria-selected="activeTab === 'erase'"
-            :tabindex="activeTab === 'erase' ? 0 : -1"
-            :class="{ 'is-active': activeTab === 'erase' }"
-            @click="activeTab = 'erase'"
-            @keydown="onTabKeydown"
-          >
-            {{ t("mcs.tab.erase") }}
+            {{ t(`mcs.tab.${tab}`) }}
           </button>
         </nav>
 
@@ -2819,6 +3032,7 @@ onBeforeUnmount(() => {
             :languages="languageOptions"
             :language="selectedLanguage"
             :source-editable="Boolean(sourceTrack)"
+            :source-only="sourceOnly"
             :playing-id="playingSegmentId"
             :auditionable="auditionableSegments"
             :actions="segmentActions"
@@ -2828,6 +3042,7 @@ onBeforeUnmount(() => {
             :candidate-error="candidateErrorText"
             :candidate-disabled="!candidateGenerationAllowed"
             :candidate-disabled-reason="candidateTerminalHint"
+            :show-candidates="hasClone"
             :reference-options="candidateReferenceOptions"
             :reference-segment-id="candidateReferenceId"
             :candidate-count="candidateCount"
@@ -2935,6 +3150,36 @@ onBeforeUnmount(() => {
       </template>
     </YmDialog>
 
+    <YmDialog
+      :model-value="sliceDialogOpen"
+      :title="t('workbench.card.dl.dubSliceFolder', { count: sliceDownloadItems.length })"
+      @update:model-value="sliceDialogOpen = $event"
+    >
+      <div class="mcs-download-menu mcs-download-menu--dialog" role="menu">
+        <button
+          v-for="item in sliceDownloadItems"
+          :key="item.asset.id"
+          type="button"
+          role="menuitem"
+          class="mcs-download-menu__item"
+          :data-testid="`mcs-download-slice-${item.asset.id}`"
+          @click="downloadProjectItem(item)"
+        >
+          <YmIcon name="volume" :size="15" />
+          <span class="mcs-download-menu__main">
+            <span class="mcs-download-menu__label"><bdi dir="auto">{{ item.label }}</bdi></span>
+            <span class="mcs-download-menu__name" :title="item.filename">
+              <bdi dir="auto">{{ item.filename }}</bdi>
+            </span>
+          </span>
+          <span class="mcs-download-menu__ext mono"><bdi dir="ltr">{{ item.extension }}</bdi></span>
+        </button>
+      </div>
+      <template #footer="{ close }">
+        <YmButton variant="secondary" @click="close">{{ t("common.close") }}</YmButton>
+      </template>
+    </YmDialog>
+
     <RemixDialog
       :model-value="remixOpen"
       :remixing="remixBusy"
@@ -3036,6 +3281,79 @@ onBeforeUnmount(() => {
 }
 .mcs-top__export {
   flex: none;
+}
+.mcs-top__download {
+  position: relative;
+  flex: none;
+}
+.mcs-download-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: min(360px, calc(100vw - 24px));
+  max-height: min(420px, calc(100vh - 96px));
+  padding: 6px;
+  overflow-y: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-lg);
+}
+.mcs-download-menu__item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border-radius: var(--radius-md);
+  color: var(--color-text);
+  text-align: start;
+}
+.mcs-download-menu__item:hover {
+  background: var(--color-surface-2);
+}
+.mcs-download-menu__item--folder {
+  background: var(--color-surface-2);
+}
+.mcs-download-menu__item--folder .mcs-download-menu__label {
+  font-weight: 600;
+}
+.mcs-download-menu--dialog {
+  position: static;
+  width: 100%;
+  max-height: 52vh;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.mcs-download-menu__main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.mcs-download-menu__label {
+  min-width: 0;
+  font-size: var(--font-size-sm);
+  overflow-wrap: anywhere;
+}
+.mcs-download-menu__name {
+  overflow: hidden;
+  color: var(--color-text-faint);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mcs-download-menu__ext {
+  flex: none;
+  color: var(--color-text-faint);
+  font-size: 10px;
 }
 .mcs-status {
   display: inline-flex;

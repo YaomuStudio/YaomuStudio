@@ -129,7 +129,7 @@ func (s *Server) handleAssetContent(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, content.Name, content.ModTime, file)
 }
 
-// handleRetryProject 用最新一次失败/部分成功/取消的 Run 配置重新创建 Run（一键重试）。
+// handleRetryProject 原地重试最新一次 FAILED/PARTIAL Run 的失败任务（一键重试）。
 func (s *Server) handleRetryProject(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r, "id")
 	if err != nil {

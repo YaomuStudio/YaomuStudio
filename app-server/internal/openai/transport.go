@@ -120,7 +120,23 @@ func (c *Client) emitRequest(reqID string, adapter modeladapter.Adapter, method,
 		"url":          fullURL,
 		"content_type": contentType,
 	}
-	if strings.Contains(contentType, "multipart") || isBinaryContentType(contentType) {
+	if strings.Contains(contentType, "multipart") {
+		fields["body_bytes"] = len(payload)
+		// multipart 正文是二进制，额外把可读表单字段（model/language/参数）单独记出来，
+		// 否则 ASR 等上传类调用在日志里只剩字节数，看不到“传参”。
+		form := map[string]any{"model": adapter.ModelID}
+		if adapter.Request.Audio != nil && adapter.Request.Audio.Language != "" {
+			form["language"] = expand(adapter.Request.Audio.Language, in.Values)
+		}
+		for k, v := range adapter.Request.Parameters {
+			if s, ok := v.(string); ok {
+				form[k] = expand(s, in.Values)
+			} else {
+				form[k] = v
+			}
+		}
+		fields["form"] = form
+	} else if isBinaryContentType(contentType) {
 		fields["body_bytes"] = len(payload)
 	} else if len(payload) > 0 {
 		fields["body"] = truncateLog(string(payload))
@@ -166,6 +182,10 @@ func (c *Client) emitResponse(reqID string, adapter modeladapter.Adapter, status
 	textLike := strings.Contains(contentType, "json") || strings.Contains(contentType, "text") ||
 		len(bytes.TrimSpace(body)) > 0 && (bytes.TrimSpace(body)[0] == '{' || bytes.TrimSpace(body)[0] == '[')
 	if textLike {
+		fields["body"] = truncateLog(string(body))
+	}
+	// 错误返回即便不是 json/text（如代理返回的 HTML 502），也记下可读正文，方便定位。
+	if isErr && fields["body"] == nil && len(body) > 0 && !bytes.Contains(body, []byte{0}) {
 		fields["body"] = truncateLog(string(body))
 	}
 	if isErr {

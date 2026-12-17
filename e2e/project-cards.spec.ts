@@ -423,6 +423,8 @@ test("active run shows status without run history or a per-node progress panel",
 
   const meta = page.locator(".page-header__meta");
   await expect(meta.getByText("In production", { exact: true })).toBeVisible();
+  // 运行中不开放人工校正；只有完成/待审核且有译文轨才显示。
+  await expect(page.getByTestId("project-detail-correction")).toHaveCount(0);
   // 节点百分比无法保证实时同步，制作进度面板已移除；只保留事实状态。
   await expect(page.getByTestId("project-detail-progress")).toHaveCount(0);
 

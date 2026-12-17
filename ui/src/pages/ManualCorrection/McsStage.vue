@@ -79,6 +79,31 @@ const emit = defineEmits<{
 
 const hasVideo = computed(() => props.source?.kind === "video");
 const hasAudio = computed(() => props.source?.kind === "audio");
+/** 克隆配音等纯音频项目：画面区改为音轨频谱，播放器固定到底部。 */
+const spectrumMode = computed(() => hasAudio.value && !hasVideo.value);
+const SPECTRUM_BAR_COUNT = 64;
+
+function spectrumHeights(seedText: string): number[] {
+  let seed = 2166136261;
+  for (let index = 0; index < seedText.length; index += 1) {
+    seed ^= seedText.charCodeAt(index);
+    seed = Math.imul(seed, 16777619);
+  }
+  const random = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  return Array.from({ length: SPECTRUM_BAR_COUNT }, () => 8 + Math.round(random() * 40));
+}
+
+/** 同一音轨使用稳定但看起来随机的柱高，避免每次重渲染跳动。 */
+const spectrumBars = computed(() =>
+  spectrumHeights(`${props.source?.key ?? ""}:${props.source?.src ?? ""}`),
+);
+const spectrumProgress = computed(() => {
+  if (props.durationMs <= 0) return 0;
+  return Math.max(0, Math.min(1, props.currentMs / props.durationMs));
+});
 const activeSegment = computed(() =>
   props.segments.find(
     (segment) => props.currentMs >= segment.startMs && props.currentMs <= segment.endMs,
@@ -533,8 +558,8 @@ watch(
         v-if="source"
         :source="source"
         :playing="playing"
-        visible
-        :show-controls="hasAudio"
+        :visible="!spectrumMode"
+        :show-controls="hasAudio && !spectrumMode"
         :aria-label="t('mcs.preview')"
         @update:playing="onPlaying"
         @update:currentMs="onCurrentMs"
@@ -546,7 +571,24 @@ watch(
         <p class="stage__empty-desc">{{ emptyDescription }}</p>
       </div>
 
-      <p v-if="hasAudio" class="stage__audio-label">
+      <div
+        v-if="spectrumMode && source"
+        class="stage__spectrum"
+        :class="{ 'is-playing': playing }"
+        aria-hidden="true"
+      >
+        <span
+          v-for="(height, index) in spectrumBars"
+          :key="index"
+          class="stage__spectrum-bar"
+          :class="{
+            'is-played': (index + 1) / spectrumBars.length <= spectrumProgress,
+          }"
+          :style="{ height: `${height}%`, animationDelay: `${index * -0.025}s` }"
+        ></span>
+      </div>
+
+      <p v-if="hasAudio" class="stage__audio-label" :class="{ 'is-spectrum': spectrumMode }">
         <YmIcon name="volume" :size="14" />
         <bdi>{{ auditionLabel || t("mcs.preview") }}</bdi>
       </p>
@@ -606,7 +648,11 @@ watch(
       </div>
     </div>
 
-    <div v-if="hasVideo && source" class="stage__player-bar">
+    <div
+      v-if="source && (hasVideo || hasAudio)"
+      class="stage__player-bar"
+      :class="{ 'is-audio': spectrumMode }"
+    >
       <YmIconButton
         :name="playing ? 'pause' : 'play'"
         :label="playing ? t('mcs.pause') : t('mcs.play')"
@@ -871,12 +917,62 @@ watch(
   font-size: var(--font-size-xs);
   pointer-events: none;
 }
+.stage__audio-label.is-spectrum {
+  top: 0;
+  padding-block: 10px;
+  background: color-mix(in srgb, #ffffff 82%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, #0f172a 8%, transparent);
+  color: #475569;
+}
+.stage__spectrum {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 3px;
+  padding: 32px 24px 26px;
+  /* 配音/克隆预览固定浅色底，避免纯音频项目出现整块深色画面。 */
+  background:
+    radial-gradient(circle at 50% 18%, color-mix(in srgb, var(--color-primary) 14%, transparent), transparent 58%),
+    linear-gradient(180deg, #f8fafc 0%, #e8eef7 100%);
+  overflow: hidden;
+}
+.stage__spectrum-bar {
+  flex: 1 1 0;
+  max-width: 12px;
+  min-width: 2px;
+  border-radius: 999px 999px 2px 2px;
+  background: color-mix(in srgb, #0f172a 16%, transparent);
+  transform-origin: bottom center;
+  transition: background-color 120ms linear, transform 120ms linear;
+}
+.stage__spectrum-bar.is-played {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--color-primary) 78%, white),
+    var(--color-primary)
+  );
+}
+.stage__spectrum.is-playing .stage__spectrum-bar {
+  animation: spectrum-pulse 900ms ease-in-out infinite alternate;
+}
+@keyframes spectrum-pulse {
+  from { transform: scaleY(0.88); }
+  to { transform: scaleY(1.08); }
+}
 .stage__player-bar {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   flex: none;
   padding: 2px 2px 0;
+}
+.stage__player-bar.is-audio {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-2);
 }
 .stage__player-toggle {
   flex: none;

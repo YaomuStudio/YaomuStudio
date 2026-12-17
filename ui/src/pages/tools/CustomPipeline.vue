@@ -16,7 +16,7 @@ import {
   type AccessResult,
 } from "@/domain/capabilityAccess";
 import { TARGET_LANGUAGES, targetLanguageLabel, displayLanguageName } from "@/domain/languages";
-import { detectFileLanguage } from "@/domain/subtitleLanguage";
+import { detectFileLanguage, targetLanguageCandidates } from "@/domain/subtitleLanguage";
 import type {
   Asset,
   SubtitleStyle,
@@ -429,7 +429,9 @@ async function onOriginalSubtitle(file: File | undefined): Promise<void> {
   if (!file) return;
   originalSubtitle.value = { file, name: file.name, sizeBytes: file.size };
   // 与网页端一致：按字幕内容识别源语言；文件名只作为内容无法判断时的兜底。
-  const detected = await detectFileLanguage(file);
+  const detected = await detectFileLanguage(file, {
+    candidates: targetLanguageCandidates(selectedLanguages.value),
+  });
   if (detected) setSourceLanguage(detected);
 }
 
@@ -441,7 +443,9 @@ async function onTranslatedSubtitles(files: File[]): Promise<void> {
     const item: SubtitleFile = { file, name: file.name, sizeBytes: file.size, language: "" };
     translatedSubtitles.value.push(item);
     // 按字幕内容识别每个译文字幕的语言；识别不到或与源语言重复时保留手动选择。
-    const detected = await detectFileLanguage(file);
+    const detected = await detectFileLanguage(file, {
+      candidates: targetLanguageCandidates(selectedLanguages.value),
+    });
     if (!detected || detected === sourceLanguage.value) continue;
     const duplicate = translatedSubtitles.value.some(
       (other) => other !== item && other.language === detected,

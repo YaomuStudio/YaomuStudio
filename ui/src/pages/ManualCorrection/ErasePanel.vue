@@ -1,6 +1,6 @@
 <script setup lang="ts">
-// 擦除校正面板：在视频上框选擦除块，并随当前译文 revision 保存。
-// 真实 05 局部重算尚未接入 Core；这里编辑/保存契约中已有的几何、来源与起止帧。
+// 擦除校正面板：在视频上框选擦除块，随当前 revision 保存，并可提交 Core 本地 05 局部重算。
+// 二次擦除完成后可另存最新纯净视频；项目素材、下载与预览共用同一个 clean_video 资产。
 import { computed } from "vue";
 import { formatTimestamp, t, tCount } from "@/i18n";
 import type { EraseBlock, EraseBlockRunState } from "@/domain/types";

@@ -50,6 +50,8 @@ LOGGER = logging.getLogger("yaomustudio_runner.subtitle_erase")
 DEFAULT_OUTPUT_NAME = "clean.mp4"
 DEFAULT_TIMEOUT_S = 3600
 MAX_TIMEOUT_S = 24 * 3600
+# 擦除按帧调用网关，CPU 长视频可能远慢于实时；默认超时随素材时长放大。
+ERASE_TIMEOUT_FACTOR = 90.0
 DEFAULT_SERVE_READY_TIMEOUT_S = 900.0
 DEFAULT_GATEWAY_URL = "http://127.0.0.1:8790"
 DEFAULT_GATEWAY_MODEL = "zibojia/minimax-remover"
@@ -390,6 +392,34 @@ def wait_erase_serve_ready(
         if time.monotonic() >= deadline:
             raise CapabilityFailed("擦除网关就绪检查超时")
         time.sleep(0.5)
+
+
+
+def _read_media_duration(video_path: str, ffprobe_bin: str | None) -> float:
+    """读取素材时长，用于把逐帧擦除的超时按视频长度放大；失败时退回 0。"""
+    if not ffprobe_bin:
+        return 0.0
+    argv = [
+        ffprobe_bin,
+        "-v",
+        "error",
+        "-show_entries",
+        "format=duration",
+        "-of",
+        "default=nw=1:nk=1",
+        video_path,
+    ]
+    try:
+        completed = subprocess.run(argv, check=False, capture_output=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return 0.0
+    if completed.returncode != 0:
+        return 0.0
+    try:
+        value = float(completed.stdout.decode("utf-8").strip())
+    except (UnicodeDecodeError, ValueError):
+        return 0.0
+    return value if value > 0 else 0.0
 
 
 def _read_fps(
@@ -749,10 +779,10 @@ class SubtitleEraseAdapter:
         else:
             subtitle_positions = None
 
-        timeout_s = optional_int(params, "timeout_s", DEFAULT_TIMEOUT_S)
-        if timeout_s is None:
-            timeout_s = DEFAULT_TIMEOUT_S
-        if timeout_s < 1 or timeout_s > MAX_TIMEOUT_S:
+        explicit_timeout = optional_int(params, "timeout_s", None)
+        if explicit_timeout is not None and (
+            explicit_timeout < 1 or explicit_timeout > MAX_TIMEOUT_S
+        ):
             raise CapabilityInvalidParams("timeout_s 超出范围")
 
         package_root = _require_bundled_package()
@@ -760,6 +790,14 @@ class SubtitleEraseAdapter:
         python_bin = resolve_subtitle_erase_python(self._python_bin)
         env = _subprocess_environ(device_environ(params))
         tools = resolve_execution_tools(env)
+        if explicit_timeout is None:
+            duration_s = _read_media_duration(input_path, tools.ffprobe)
+            timeout_s = min(
+                MAX_TIMEOUT_S,
+                max(DEFAULT_TIMEOUT_S, int(duration_s * ERASE_TIMEOUT_FACTOR)),
+            )
+        else:
+            timeout_s = explicit_timeout
         base_url = resolve_gateway_url(env)
         model = resolve_gateway_model(params.get("erase_model"), env)
 

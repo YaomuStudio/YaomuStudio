@@ -191,7 +191,7 @@
     {
       "id": "translate.default",
       "slot": "translate",
-      "model_id": "Tencent-Hunyuan/Hy-MT2-1.8B",
+      "model_id": "Tencent-Hunyuan/Hy-MT2-7B",
       "capabilities": [
         "translation",
         "dubbing_script"
@@ -201,7 +201,8 @@
         "system_prompt_file": "translate_prompts/{{language}}.md",
         "user_template": "{{texts}}",
         "parameters": {
-          "temperature": 0.2
+          "temperature": 0.2,
+          "max_tokens": 2048
         }
       },
       "response": {
@@ -240,7 +241,8 @@
             "ambience"
           ],
           "output_format": "wav",
-          "output_directory": "{{output_directory}}"
+          "output_directory": "{{output_directory}}",
+          "dialogue_only_input": true
         }
       },
       "response": {

@@ -192,6 +192,32 @@ test("Linux injects flashcli and mlstools found on PATH", async () => {
   }
 });
 
+test("Linux prefers bundled mlstools over PATH", async () => {
+  const { root, coreDir } = await makeCoreDir();
+  const toolDir = await makeToolDir();
+  try {
+    await mkdir(path.join(coreDir, "mlstools"), { recursive: true });
+    const bundled = path.join(coreDir, "mlstools", "mlstools");
+    await writeFile(bundled, "#!/bin/sh\n");
+    await chmod(bundled, 0o755);
+    const result = resolveHostRuntimeEnv({
+      platform: "linux",
+      packaged: true,
+      coreDir,
+      runnerValidated: true,
+      env: { PATH: toolDir },
+    });
+    assert.equal(result.reason, "ok");
+    assert.equal(result.env.MLSTOOLS_BIN, bundled);
+    assert.equal(result.env.FFMPEG_PATH, path.join(coreDir, "ffmpeg"));
+    assert.equal(result.env.FFPROBE_PATH, path.join(coreDir, "ffprobe"));
+    assert.ok(result.env.PATH.startsWith(coreDir + path.delimiter));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+    await rm(toolDir, { recursive: true, force: true });
+  }
+});
+
 test("Linux explicit tools win over PATH, and macOS never probes FlashCLI", async () => {
   const { root, coreDir } = await makeCoreDir();
   const toolDir = await makeToolDir();

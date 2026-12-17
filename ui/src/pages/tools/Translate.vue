@@ -5,7 +5,7 @@ import { formatBytes, formatTimestamp, getLocale, t } from "@/i18n";
 import { errorText, preflightIssueKey } from "@/i18n/errorDisplay";
 import { TARGET_LANGUAGES, displayLanguageName } from "@/domain/languages";
 import { revealFirstFieldError } from "@/domain/formFeedback";
-import { detectFileLanguage } from "@/domain/subtitleLanguage";
+import { detectFileLanguage, targetLanguageCandidates } from "@/domain/subtitleLanguage";
 import type {
   Capability,
   CapabilitySlotKey,
@@ -265,7 +265,10 @@ async function onSourceSubtitle(file: File | undefined): Promise<void> {
   if (!file) return;
   sourceFile.value = file;
   sourceSubtitle.value = { name: file.name, sizeBytes: file.size };
-  sourceLanguage.value = (await detectFileLanguage(file)) ?? "und";
+  sourceLanguage.value =
+    (await detectFileLanguage(file, {
+      candidates: targetLanguageCandidates(targetLanguages.value),
+    })) ?? "und";
   mediaPathError.value = "";
 }
 
