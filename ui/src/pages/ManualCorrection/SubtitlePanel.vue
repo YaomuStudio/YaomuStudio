@@ -31,6 +31,10 @@ const props = defineProps<{
   language: string;
   /** 有源轨时允许编辑原文；无源轨保持只读空态。 */
   sourceEditable?: boolean;
+  /** 项目不含配音节点时不展示配音抽卡入口；内容校正本身仍保留。 */
+  showCandidates?: boolean;
+  /** 只有源字幕、没有译文轨（提取/擦除工具）时只渲染一列原文编辑。 */
+  sourceOnly?: boolean;
   playingId?: string;
   auditionable?: Record<string, boolean>;
   actions?: Record<string, SegmentActionState>;
@@ -350,6 +354,7 @@ function rowMemo(row: EditorRow, index: number): unknown[] {
               {{ rowLabels.split }}
             </YmButton>
             <button
+              v-if="showCandidates !== false"
               type="button"
               class="sub__expand"
               :aria-expanded="expandedId === row.translation.id"
@@ -387,8 +392,8 @@ function rowMemo(row: EditorRow, index: number): unknown[] {
           </label>
         </div>
 
-        <div class="sub__cols">
-          <div class="sub__col">
+        <div class="sub__cols" :class="{ 'sub__cols--single': sourceOnly }">
+          <div v-if="!sourceOnly" class="sub__col">
             <span class="sub__label">{{ rowLabels.original }}</span>
             <YmTextArea
               v-if="sourceEditable && row.original"
@@ -403,13 +408,15 @@ function rowMemo(row: EditorRow, index: number): unknown[] {
             <p v-else class="sub__original" dir="auto">{{ row.original?.text ?? "—" }}</p>
           </div>
           <div class="sub__col">
-            <span class="sub__label">{{ rowLabels.translation }}</span>
+            <span class="sub__label">
+              {{ sourceOnly ? rowLabels.original : rowLabels.translation }}
+            </span>
             <YmTextArea
               data-testid="segment-translation"
               :model-value="row.translation.text"
               :rows="2"
               dir="auto"
-              :aria-label="`${rowLabels.translation} ${segmentNumber(row.translation.id)}`"
+              :aria-label="`${sourceOnly ? rowLabels.original : rowLabels.translation} ${segmentNumber(row.translation.id)}`"
               @update:model-value="emit('update:text', row.translation.id, $event)"
             />
           </div>
@@ -420,7 +427,7 @@ function rowMemo(row: EditorRow, index: number): unknown[] {
         </ul>
 
         <div
-          v-if="expandedId === row.translation.id"
+          v-if="showCandidates !== false && expandedId === row.translation.id"
           class="sub__dub"
           data-testid="inline-candidates"
           @click.stop
@@ -711,6 +718,9 @@ function rowMemo(row: EditorRow, index: number): unknown[] {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
   gap: var(--space-3);
+}
+.sub__cols--single {
+  grid-template-columns: minmax(0, 1fr);
 }
 .sub__col {
   display: flex;

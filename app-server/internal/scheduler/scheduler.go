@@ -780,11 +780,19 @@ func (s *Scheduler) execute(parent context.Context, cl *claim) bool {
 	}
 	// separate / voice_clone mock 需要绝对路径 input；从冻结输入资产投影，不猜 FlashCLI argv。
 	// 05 走 flashserver 网关：把槽位当前选中的模型投影为 ?model= 选择器。
+	// 把槽位当前选中的模型投影给 Runner：擦除走网关 ?model=，整轨克隆走 FLASHCLI_MODEL。
+	// 覆盖值为空时 Runner 回退各自规则默认。
 	eraseModel := ""
-	if adapter.ID == subtitleEraseAdapterID && s.modelResolver != nil {
-		eraseModel = s.modelResolver(string(domain.CapabilitySlotSubtitleErase))
+	cloneModel := ""
+	if s.modelResolver != nil {
+		if adapter.ID == subtitleEraseAdapterID {
+			eraseModel = s.modelResolver(string(domain.CapabilitySlotSubtitleErase))
+		}
+		if adapter.ID == voiceCloneAdapterID {
+			cloneModel = s.modelResolver(string(domain.CapabilitySlotVoiceClone))
+		}
 	}
-	params = projectFileInputParam(parent, s.store, cl.task, adapter.ID, params, eraseModel)
+	params = projectFileInputParam(parent, s.store, cl.task, adapter.ID, params, eraseModel, cloneModel)
 	req := execadapter.Request{
 		Workspace:   s.workspace,
 		ServerEpoch: s.epoch,
@@ -1034,13 +1042,11 @@ func projectFileInputParam(
 	adapterID string,
 	params map[string]any,
 	eraseModel string,
+	cloneModel string,
 ) map[string]any {
 	switch adapterID {
 	case separateAdapterID, voiceCloneAdapterID, asrAdapterID, ocrAdapterID, subtitleEraseAdapterID:
 	default:
-		return params
-	}
-	if st == nil || len(task.InputRevisionIDs) == 0 {
 		return params
 	}
 	out := params
@@ -1052,6 +1058,13 @@ func projectFileInputParam(
 			cloned[k] = v
 		}
 		out = cloned
+	}
+	// 克隆覆盖值优先于规则默认，投影给 Runner（voice-clone.py 据此选择 FLASHCLI_MODEL）。
+	if adapterID == voiceCloneAdapterID && strings.TrimSpace(cloneModel) != "" {
+		out["clone_model"] = cloneModel
+	}
+	if st == nil || len(task.InputRevisionIDs) == 0 {
+		return out
 	}
 	if raw, ok := out["input"].(string); ok && strings.TrimSpace(raw) != "" && adapterID != subtitleEraseAdapterID {
 		return out
@@ -1262,7 +1275,29 @@ func (s *Scheduler) complete(cl *claim, result execadapter.Result, prepared Prep
 			}
 		case result.Error != nil || result.TransportErr != nil:
 			target = domain.TaskStatusFailed
-			info = errorInfoFor(result)
+			info = errorInfoFor(cl.task, result)
+			// 任务失败事件只带安全 code；这里额外把执行侧真实错误码+消息（已脱敏）
+			// 落到诊断日志，避免“全流程报错”却看不到原因（Runner stderr 默认被过滤）。
+			if s.log != nil {
+				code, msg := "", ""
+				if result.Error != nil {
+					code = result.Error.Code
+					msg = result.Error.Message
+				}
+				if msg == "" && result.TransportErr != nil {
+					msg = result.TransportErr.Error()
+				}
+				if len(msg) > 500 {
+					msg = msg[:500]
+				}
+				s.log.Warn("scheduler", "scheduler.exec_failed", map[string]any{
+					"task_id": string(cl.task.ID),
+					"kind":    string(task.Kind),
+					"node":    string(task.NodeKey),
+					"code":    code,
+					"message": msg,
+				})
+			}
 		default:
 			target = domain.TaskStatusSucceeded
 			artifacts = artifactIDs
@@ -1471,7 +1506,7 @@ func nodeStatus(run domain.WorkflowRun, key domain.PipelineNodeKey) domain.NodeS
 	return domain.NodeStatusPending
 }
 
-func errorInfoFor(result execadapter.Result) *domain.ErrorInfo {
+func errorInfoFor(task domain.Task, result execadapter.Result) *domain.ErrorInfo {
 	if result.TransportErr != nil {
 		return &domain.ErrorInfo{
 			Code:       domain.ErrorCodeWorkerExited,
@@ -1497,6 +1532,12 @@ func errorInfoFor(result execadapter.Result) *domain.ErrorInfo {
 		actions = appendActionUnique(actions, "open_model_setup")
 	case "CAPABILITY_INVALID_PARAMS":
 		code = domain.ErrorCodeInvalidRequest
+		// 05 缺少 04 的 OCR 位置时，Runner 只能报通用参数错误；映射成可读的
+		// 具体原因，避免卡片只显示“执行进程失败”。该输入已冻结，重试无法修复。
+		if task.NodeKey == domain.NodeKeyErase &&
+			strings.Contains(strings.ToLower(result.Error.Message), "positions") {
+			messageKey = "task.erase_positions_missing"
+		}
 	case "MEDIA_TOOL_UNAVAILABLE":
 		// 固定版本媒体工具未注入/不可执行：按“需要安装/修复运行时”呈现。
 		code = domain.ErrorCodeModelNotInstalled
@@ -1536,9 +1577,11 @@ func errorInfoFor(result execadapter.Result) *domain.ErrorInfo {
 		code = domain.ErrorCodeResourceExhausted
 	}
 	if len(actions) == 0 {
-		// 冻结输入导致的时间轴失败无法靠原地重试修复，不能默认推荐 retry_task。
-		switch result.Error.Code {
-		case "CLONE_TIMELINE_OUT_OF_RANGE", "CLONE_TIMELINE_UNKNOWN_DURATION":
+		// 冻结输入导致的失败无法靠原地重试修复，不能默认推荐 retry_task。
+		switch {
+		case result.Error.Code == "CLONE_TIMELINE_OUT_OF_RANGE" ||
+			result.Error.Code == "CLONE_TIMELINE_UNKNOWN_DURATION" ||
+			messageKey == "task.erase_positions_missing":
 		default:
 			actions = []domain.ID{"retry_task"}
 		}

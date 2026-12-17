@@ -603,6 +603,15 @@ export interface Project {
 }
 
 /** 项目列表用的轻量摘要。 */
+/** 项目卡片可直接展示的最新失败摘要（只含安全错误码与消息键）。 */
+export interface ProjectFailure {
+  taskId?: ID;
+  nodeKey?: string;
+  language?: string;
+  code?: string;
+  messageKey?: string;
+}
+
 export interface ProjectSummary {
   /** 本地项目序号（创建顺序，单调递增、不复用）；旧 Core 缺省时回退短 ID。 */
   seq?: number;
@@ -620,6 +629,8 @@ export interface ProjectSummary {
   totalDurationMs?: Millis;
   /** 最近一次 Run 的当前节点任务在等待执行器/资源；UI 用“等待资源”替代“运行中”。 */
   waitingResource?: boolean;
+  /** 最近一次 Run 最新失败任务的安全错误摘要；没有失败任务或旧 Core 时省略。 */
+  latestRunFailure?: ProjectFailure;
   /** 项目内字幕轨语言（去重），供列表搜索。 */
   languages?: string[];
   /** 项目内素材文件名（去重），供列表搜索。 */

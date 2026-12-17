@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -111,6 +112,68 @@ func TestApplyModelGatewayPreloadEvidenceMarksReady(t *testing.T) {
 		}
 		if c.State == domain.SlotStateReady && (c.ReasonCode != "" || len(c.ActionIDs) != 0) {
 			t.Fatalf("%s READY must clear stale reason/actions, got reason=%q actions=%v", c.Slot, c.ReasonCode, c.ActionIDs)
+		}
+	}
+}
+
+// 原始 ref 预载失败时，要用 matchModel 通过 weights_repo 兜底匹配到网关 catalog
+// 里被改写的真实 ref（xym/hymt2_*、aodianyun/MiniMax-Remover:*）再试一次；
+// 原始 ref 能预载时则保持原样（不破坏用户在模型页手动填写的 ref）。
+func TestPreloadModelSlotFallsBackToGatewayRef(t *testing.T) {
+	// 网关只认这些被改写的 catalog ref；直接传 weights_repo 名字会 404。
+	accepted := map[string]bool{
+		"xym/hymt2_1p8b_rtx:1.0.2":        true,
+		"aodianyun/MiniMax-Remover:1.0.5": true,
+	}
+	var gotModel string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/models":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"loaded": []any{},
+				"models": []map[string]any{
+					{"ref": "xym/hymt2_1p8b_rtx:1.0.2", "weights_repo": "Tencent-Hunyuan/Hy-MT2-1.8B", "preload": "absent", "resident": "stopped"},
+					{"ref": "aodianyun/MiniMax-Remover:1.0.5", "weights_repo": "zibojia/minimax-remover", "preload": "absent", "resident": "stopped"},
+				},
+			})
+		case "/api/v1/models/preload":
+			var body map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if !accepted[body["model"]] {
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = io.WriteString(w, `{"error":{"code":"model_not_found","message":"not found","type":"invalid_request_error"}}`)
+				return
+			}
+			gotModel = body["model"]
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"job_id": "", "preload": "preloaded", "ref": body["model"], "model": body["model"],
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	svc := &Service{
+		modelGateway: modelgateway.New(srv.URL, ""),
+		modelSlots: []ModelSlot{
+			{Slot: "translate", ModelID: "Tencent-Hunyuan/Hy-MT2-1.8B", ModelRef: "Tencent-Hunyuan/Hy-MT2-1.8B"},
+			{Slot: "subtitle-erase", ModelID: "zibojia/minimax-remover", ModelRef: "zibojia/minimax-remover"},
+		},
+		modelJobs: map[string]string{},
+	}
+
+	cases := map[string]string{
+		"translate":      "xym/hymt2_1p8b_rtx:1.0.2",
+		"subtitle-erase": "aodianyun/MiniMax-Remover:1.0.5",
+	}
+	for slot, want := range cases {
+		gotModel = ""
+		if _, err := svc.PreloadModelSlot(context.Background(), slot); err != nil {
+			t.Fatalf("%s preload err: %v", slot, err)
+		}
+		if gotModel != want {
+			t.Fatalf("%s preload model=%q want %q", slot, gotModel, want)
 		}
 	}
 }

@@ -1113,12 +1113,14 @@ func customNeedsLanguages(features []string) bool {
 		hasCustomFeature(features, featureMix)
 }
 
-// RetryProject 一键重试项目「最新一次失败的 Run」：只重开该 Run 并重派失败节点，
-// 已完成节点/产物保留；失败节点重跑时执行器用当前 flashcli 模型，不整条重跑、
-// 不复用旧 Run 的冻结配置。
+// RetryProject 一键重试项目「最新一次失败/部分成功的 Run」：只重开该 Run 并重派
+// 失败任务，已完成节点/产物保留；失败任务重跑时执行器用当前 flashcli 模型，
+// 不整条重跑、不复用旧 Run 的冻结配置。
 //
-// 仅 FAILED 可重试：PARTIAL 可能已有通过审核的交付物，重开语义不清，明确拒绝。
-// 重开与审计事件在同一事务内提交；幂等重放命中回执时跳过回调，不会重复重派。
+// FAILED 与 PARTIAL 都可原地重试：PARTIAL 已经提交的节点、审核和产物保留，
+// 只补齐失败任务；成功后 Run 仍可再次收敛为 SUCCEEDED。SUCCEEDED/CANCELED
+// 以及进行中的 Run 明确拒绝。重开与审计事件在同一事务内提交；幂等重放命中
+// 回执时跳过回调，不会重复重派。
 func (s *Service) RetryProject(ctx context.Context, idem Idem, projectID string) (Response, error) {
 	if strings.TrimSpace(projectID) == "" {
 		return Response{}, invalidRequestf("project id required")
@@ -1136,9 +1138,9 @@ func (s *Service) RetryProject(ctx context.Context, idem Idem, projectID string)
 			latest = run
 		}
 	}
-	if latest.Status != domain.RunStatusFailed {
+	if !retryableRunStatus(latest.Status) {
 		return Response{}, errConflictf(domain.ErrorCodeRevisionConflict,
-			"error.task_not_retryable", "project %s latest run %s is %s, retry requires FAILED",
+			"error.task_not_retryable", "project %s latest run %s is %s, retry requires FAILED or PARTIAL",
 			projectID, latest.ID, latest.Status)
 	}
 
@@ -1157,9 +1159,9 @@ func (s *Service) RetryProject(ctx context.Context, idem Idem, projectID string)
 				normalizeRun(&current)
 				return current, nil
 			}
-			if current.Status != domain.RunStatusFailed {
+			if !retryableRunStatus(current.Status) {
 				return nil, errConflictf(domain.ErrorCodeRevisionConflict,
-					"error.task_not_retryable", "project %s latest run %s is %s, retry requires FAILED",
+					"error.task_not_retryable", "project %s latest run %s is %s, retry requires FAILED or PARTIAL",
 					projectID, current.ID, current.Status)
 			}
 			failedTasks, err := tx.ListTasksByStatuses(ctx, current.ID, domain.TaskStatusFailed)
@@ -1195,7 +1197,7 @@ func (s *Service) RetryProject(ctx context.Context, idem Idem, projectID string)
 	s.publish(events...)
 	s.notify()
 
-	// 只重派失败节点任务（→ 直调当前 flashcli 模型）；已完成节点不动。
+	// 只重派失败任务（→ 直调当前 flashcli 模型）；已完成节点不动。
 	// 若个别任务因输入不可重试而失败，Run 已回到 RUNNING，仍可到项目详情逐任务重试。
 	for _, id := range failedTaskIDs {
 		if _, err := s.RetryTask(ctx, Idem{}, string(id)); err != nil {
@@ -1203,4 +1205,10 @@ func (s *Service) RetryProject(ctx context.Context, idem Idem, projectID string)
 		}
 	}
 	return normalizeRunResponse(resp), nil
+}
+
+// retryableRunStatus 报告 Run 是否允许原地重试：FAILED 与 PARTIAL 都只重派
+// 失败任务；PARTIAL 已完成的节点、审核和产物保持原样。
+func retryableRunStatus(status domain.RunStatus) bool {
+	return status == domain.RunStatusFailed || status == domain.RunStatusPartial
 }

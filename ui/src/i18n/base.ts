@@ -315,6 +315,8 @@ const base: AreaMessages = {
     "task.media_tool_canceled": "The media tool was canceled.",
     "task.media_tool_invalid_params":
       "The media tool rejected its parameters. Check the task options, then retry.",
+    "task.erase_positions_missing":
+      "Erase is missing OCR subtitle positions from the extract step. This task keeps its original inputs, so retrying cannot pass; create a new task to run extraction again.",
     "task.invalid_result_artifacts": "The task returned invalid result files. Retry the task.",
     "task.clone_timeline_out_of_range":
       "Clone stopped: subtitle timing is outside the media duration. This task keeps the inputs it was created with, so retrying it cannot pass; fix the subtitle timing and start a new clone run.",
@@ -408,6 +410,17 @@ const base: AreaMessages = {
     "settings.nav.localApi": "Local API",
     "settings.nav.notifications": "Notifications",
     "settings.nav.about": "About",
+    "settings.nav.logs": "Logs",
+    "settings.logs.desc": "View local service logs to diagnose issues without the keyboard shortcut.",
+    "settings.logs.autoRefresh": "Auto refresh",
+    "settings.logs.hidePolling": "Hide polling / heartbeat lines",
+    "settings.logs.errorsOnly": "Only warnings / errors",
+    "settings.logs.updatedAt": "Updated {time}",
+    "settings.logs.empty": "No matching log lines.",
+    "settings.logs.unavailable": "Logs are available in the desktop app.",
+    "settings.logs.preview": "Preview sample data",
+    "settings.logs.openWindow": "Open log window",
+    "settings.logs.copy": "Copy",
     "settings.storageUsed": "used",
   },
   zhCN: {
@@ -683,6 +696,7 @@ const base: AreaMessages = {
     "task.media_tool_timeout": "媒体工具执行超时，请重试任务。",
     "task.media_tool_canceled": "媒体工具已取消。",
     "task.media_tool_invalid_params": "媒体工具参数无效，请检查任务选项后重试。",
+    "task.erase_positions_missing": "擦除缺少提取步骤的 OCR 字幕位置。该任务沿用创建时的输入，原地重试无法通过；请重新创建任务以重新提取字幕位置。",
     "task.invalid_result_artifacts": "任务返回的结果文件无效，请重试任务。",
     "task.clone_timeline_out_of_range":
       "克隆已停止：字幕时间轴超出素材时长。该任务沿用创建时的素材，原地重试无法通过；请修正字幕后重新创建克隆任务。",
@@ -763,6 +777,17 @@ const base: AreaMessages = {
     "settings.nav.localApi": "本地 API",
     "settings.nav.notifications": "通知",
     "settings.nav.about": "关于",
+    "settings.nav.logs": "日志",
+    "settings.logs.desc": "在此查看本地服务日志，无需快捷键即可排查问题。",
+    "settings.logs.autoRefresh": "自动刷新",
+    "settings.logs.hidePolling": "隐藏轮询 / 心跳日志",
+    "settings.logs.errorsOnly": "只看警告 / 错误",
+    "settings.logs.updatedAt": "更新于 {time}",
+    "settings.logs.empty": "没有匹配的日志行。",
+    "settings.logs.unavailable": "日志仅在桌面应用中可用。",
+    "settings.logs.preview": "预览示例数据",
+    "settings.logs.openWindow": "打开独立日志窗口",
+    "settings.logs.copy": "复制",
     "settings.storageUsed": "已用",
   },
 };

@@ -37,7 +37,6 @@ import YmFileRow from "@/components/ui/YmFileRow.vue";
 import YmField from "@/components/ui/YmField.vue";
 import YmIcon from "@/components/ui/YmIcon.vue";
 import YmIconButton from "@/components/ui/YmIconButton.vue";
-import OcrQualityPicker from "@/components/ui/OcrQualityPicker.vue";
 import YmPanel from "@/components/ui/YmPanel.vue";
 import YmRadioGroup from "@/components/ui/YmRadioGroup.vue";
 import YmTextInput from "@/components/ui/YmTextInput.vue";
@@ -654,13 +653,6 @@ async function restoreLastRun(): Promise<void> {
 
         <YmPanel :title="t('tools.extract.step.language')">
           <div class="panel-stack">
-            <YmField
-              v-if="mode !== 'asr'"
-              :label="t('ocr.quality.label')"
-            >
-              <OcrQualityPicker v-model="ocrQuality" />
-            </YmField>
-
             <YmField
               :label="t('tools.extract.language.label')"
               :hint="t('tools.extract.language.hint')"

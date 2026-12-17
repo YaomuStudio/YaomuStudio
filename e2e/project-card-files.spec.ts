@@ -54,6 +54,147 @@ test.beforeEach(async ({ page }) => {
   await seedMockControl(page);
 });
 
+test("project preview hides per-sentence dubbing slices", async ({ page }) => {
+  await page.addInitScript(() => {
+    const scope = window as Window & { __yaomuMock?: Record<string, unknown> };
+    const control = (scope.__yaomuMock ??= {});
+    control.runStatusOverride = "SUCCEEDED";
+  });
+  await seedAssetFixtures(page, {
+    "proj-demo": [
+      asset({
+        projectId: "proj-demo",
+        id: "asset-final-video",
+        name: "final.mp4",
+        type: "video",
+        role: "final_video",
+      }),
+      asset({
+        projectId: "proj-demo",
+        id: "asset-dub-slice-1",
+        name: "sentence-1.wav",
+        type: "audio",
+        role: "dub_audio",
+        language: "en",
+      }),
+      asset({
+        projectId: "proj-demo",
+        id: "asset-dub-slice-2",
+        name: "sentence-2.wav",
+        type: "audio",
+        role: "dub_audio",
+        language: "en",
+      }),
+    ],
+  });
+
+  await page.goto("/#/projects");
+  await card(page, "星际译制 · 试播集").getByRole("button", { name: "Preview video" }).click();
+
+  const tabs = page.locator(".product-preview__tab");
+  await expect(tabs).toHaveCount(1);
+  await expect(tabs.filter({ hasText: "dubbing slice" })).toHaveCount(0);
+  await expect(tabs.filter({ hasText: "final" })).toBeVisible();
+});
+
+test("project card groups per-sentence dubbing slices into a download folder", async ({
+  page,
+}) => {
+  await seedAssetFixtures(page, {
+    "proj-demo": [
+      asset({
+        projectId: "proj-demo",
+        id: "asset-final-video",
+        name: "final.mp4",
+        type: "video",
+        role: "final_video",
+      }),
+      asset({
+        projectId: "proj-demo",
+        id: "asset-dub-slice-1",
+        name: "candidate-1.wav",
+        type: "audio",
+        role: "dub_audio",
+        language: "en",
+      }),
+      asset({
+        projectId: "proj-demo",
+        id: "asset-dub-slice-2",
+        name: "candidate-2.wav",
+        type: "audio",
+        role: "dub_audio",
+        language: "en",
+      }),
+      asset({
+        projectId: "proj-demo",
+        id: "asset-full-dub",
+        name: "full-dub.wav",
+        type: "audio",
+        role: "full_dub_audio",
+        language: "en",
+      }),
+    ],
+  });
+
+  await page.goto("/#/projects");
+  const dialog = await openDownloadDialog(page, "星际译制 · 试播集");
+  // 完整配音轨留在主列表，文件夹只收逐句切片。
+  await expect(dialog.getByText("English full dubbing", { exact: true })).toBeVisible();
+  const folder = dialog.getByTestId("card-dub-slice-folder");
+  await expect(folder).toContainText("Dubbing slices (2)");
+  await expect(dialog.getByTestId("card-download-slice-asset-dub-slice-1")).toHaveCount(0);
+
+  await folder.click();
+  const sliceDialog = page.getByRole("dialog").filter({ hasText: "Dubbing slices" });
+  await expect(sliceDialog.getByTestId("card-download-slice-asset-dub-slice-1")).toBeVisible();
+  await expect(sliceDialog.getByTestId("card-download-slice-asset-dub-slice-2")).toBeVisible();
+  await expect(sliceDialog.getByTestId("card-download-slice-asset-full-dub")).toHaveCount(0);
+});
+
+test("project detail groups per-sentence dubbing slices into a folder", async ({ page }) => {
+  await seedAssetFixtures(page, {
+    "proj-demo": [
+      asset({
+        projectId: "proj-demo",
+        id: "asset-final-video",
+        name: "final.mp4",
+        type: "video",
+        role: "final_video",
+      }),
+      asset({
+        projectId: "proj-demo",
+        id: "asset-dub-slice-1",
+        name: "candidate-1.wav",
+        type: "audio",
+        role: "dub_audio",
+        language: "en",
+      }),
+      asset({
+        projectId: "proj-demo",
+        id: "asset-dub-slice-2",
+        name: "candidate-2.wav",
+        type: "audio",
+        role: "dub_audio",
+        language: "en",
+      }),
+    ],
+  });
+
+  await page.goto("/#/projects/proj-demo");
+  const folder = page.locator(".asset-row--folder");
+  await expect(folder).toContainText("Dubbing slices (2)");
+  await expect(
+    page
+      .locator(".asset-list .asset-row:not(.asset-row--folder)")
+      .filter({ hasText: "dubbing slice" }),
+  ).toHaveCount(0);
+
+  await folder.getByRole("button", { name: /Dubbing slices/ }).click();
+  const dialog = page.getByRole("dialog").filter({ hasText: "Dubbing slices" });
+  await expect(dialog.locator(".dub-slice-list .asset-row")).toHaveCount(2);
+  await expect(dialog.locator(".dub-slice-list")).toContainText("dubbing slice");
+});
+
 test("imported WAV and MP4 keep their real type in the card download list", async ({ page }) => {
   const projectId = await createProject(page, "E2E card import");
   await openPipelineForProject(page, projectId);
@@ -191,12 +332,7 @@ test("keeps imported subtitles, same-language files and unknown roles as distinc
   await expect(
     dialog.getByText("Imported subtitles · second.srt", { exact: true }),
   ).toBeVisible();
-  await expect(
-    dialog.getByText("English translated subtitles · Version 2", { exact: true }),
-  ).toBeVisible();
-  await expect(
-    dialog.getByText("English translated subtitles · Version 1", { exact: true }),
-  ).toBeVisible();
+  await expect(dialog.getByText("English translated subtitles", { exact: true })).toHaveCount(2);
   await expect(dialog.getByText("日本語 translated subtitles", { exact: true })).toBeVisible();
   // 无 role 与未知 role 的旧资产不能因同项目存在 role 资产而消失。
   await expect(dialog.getByText("Video · legacy.mp4", { exact: true })).toBeVisible();

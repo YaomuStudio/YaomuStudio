@@ -73,10 +73,10 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onShortcut));
       <slot name="subheader" />
     </div>
     <div class="wb-page__cols">
-      <section class="wb-page__col wb-page__config">
+      <section class="wb-page__col wb-page__config" tabindex="0">
         <slot name="config" />
       </section>
-      <section class="wb-page__col wb-page__results">
+      <section class="wb-page__col wb-page__results" tabindex="0">
         <slot name="results" />
       </section>
     </div>

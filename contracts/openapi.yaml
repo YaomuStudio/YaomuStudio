@@ -753,11 +753,12 @@ paths:
     post:
       operationId: retryProject
       tags: [projects]
-      summary: 重试失败项目
+      summary: 原地重试失败/部分成功项目
       description: >-
-        仅当项目最新 Run 为 FAILED 时可用：重开该 Run 并只重派失败节点（失败节点重跑时用当前
-        flashcli 模型，已完成节点与产物保留），同时写 workflow.retried 审计事件。
-        最新 Run 非 FAILED、或没有可重试的失败任务时返回 409。
+        当项目最新 Run 为 FAILED 或 PARTIAL 时可用：重开该 Run 并只重派失败任务
+        （失败任务重跑时用当前 flashcli 模型，已完成节点、审核与产物保留），同时写
+        workflow.retried 审计事件。PARTIAL 只补齐失败节点，成功后 Run 仍可收敛为
+        SUCCEEDED。最新 Run 为 SUCCEEDED/CANCELED/进行中、或没有可重试的失败任务时返回 409。
       parameters:
         - $ref: "#/components/parameters/RequestId"
       responses:
@@ -2992,6 +2993,8 @@ components:
           description: >-
             最近一次 Run 的当前节点任务是否在等待执行器/资源（可选）。
             缺省视为 false；客户端据此把“运行中”显示为“等待资源”。
+        latest_run_failure:
+          $ref: "#/components/schemas/ProjectFailure"
         languages:
           type: array
           items:
@@ -3002,6 +3005,23 @@ components:
           items:
             type: string
           description: 项目内素材文件名（去重，最多 50），供列表搜索。
+
+    ProjectFailure:
+      type: object
+      description: >-
+        最近一次 Run 最新失败任务的安全错误摘要（可选）。只含错误码、消息键、节点和语言，
+        不携带底层异常、命令、路径或模型原始输出；卡片可直接展示 message_key 对应文案。
+      properties:
+        task_id:
+          type: string
+        node_key:
+          type: string
+        language:
+          type: string
+        code:
+          type: string
+        message_key:
+          type: string
 
     Project:
       type: object

@@ -82,6 +82,30 @@ export async function seedAssetFixtures(
   }, fixtures);
 }
 
+/**
+ * 覆盖指定项目的 Run/字幕轨（仅 DEV 生效），用于构造只有提取/擦除/克隆节点的项目，
+ * 验证人工校正页签按项目实际能力开放。
+ */
+export async function seedProjectCorrectionFixtures(
+  page: Page,
+  fixtures: Record<string, { runs?: unknown[]; tracks?: unknown[] }>,
+): Promise<void> {
+  await page.addInitScript((value) => {
+    const scope = window as Window & { __yaomuMock?: Record<string, unknown> };
+    const control = (scope.__yaomuMock ??= {});
+    control.runFixtures = Object.fromEntries(
+      Object.entries(value)
+        .filter(([, fixture]) => fixture.runs !== undefined)
+        .map(([projectId, fixture]) => [projectId, fixture.runs]),
+    );
+    control.trackFixtures = Object.fromEntries(
+      Object.entries(value)
+        .filter(([, fixture]) => fixture.tracks !== undefined)
+        .map(([projectId, fixture]) => [projectId, fixture.tracks]),
+    );
+  }, fixtures);
+}
+
 // ---------------------------------------------------------------------------
 // 共享发布安装 fixture（仅 DEV mock）
 //

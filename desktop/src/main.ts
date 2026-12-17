@@ -845,6 +845,21 @@ function registerWindowControlsIpc(): void {
   });
 }
 
+/**
+ * 诊断日志 IPC：让设置页内嵌查看「桌面 + Core」日志尾部（无需 Ctrl+Shift+L），
+ * 并提供打开独立实时日志窗口的入口。只读文本，携带来源分段标注。
+ */
+function registerDiagnosticsIpc(): void {
+  ipcMain.handle("yaomu:diagnostics:get-log", (event) => {
+    authorization.requireSender(event);
+    return combinedDiagnosticsText();
+  });
+  ipcMain.handle("yaomu:diagnostics:open-window", (event) => {
+    authorization.requireSender(event);
+    openLogWindow();
+  });
+}
+
 function createWindow(): BrowserWindow {
   const devUrl = process.env.VITE_DEV_SERVER_URL;
   // 打包后 ui/dist 被 electron-builder 映射进 asar 的 ui/dist；
@@ -1212,6 +1227,7 @@ void app.whenReady().then(async () => {
   // 窗口控件 IPC 必须在创建/加载窗口前注册：smoke 模式会提前进入断言分支，
   // 正常模式 renderer 也可能在 createWindow() 后立即调用 window:is-maximized。
   registerWindowControlsIpc();
+  registerDiagnosticsIpc();
   // 冒烟 no-core 刻意不拉起 Core：给出有限失败快照，而不是永久 preparing。
   if (smokeMode === "no-core") {
     controller.markFailed("startup_failed", false);
