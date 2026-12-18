@@ -64,7 +64,28 @@ DEFAULT_GATEWAY_MODEL = "zibojia/minimax-remover"
 ENV_GATEWAY_URL = "FLASHCLI_OPENAI_BASE_URL"
 ENV_GATEWAY_MODEL = "FLASHCLI_ERASE_MODEL"
 ENV_ERASE_PROGRESS_FILE = "YAOMU_ERASE_PROGRESS_FILE"
+ENV_GATEWAY_TRACE_FILE = "YAOMU_GATEWAY_TRACE_FILE"
 PROGRESS_POLL_S = 0.5
+
+
+def _trace_append(path: Path | None, event: str, **fields: Any) -> None:
+    """把 Runner 侧擦除配置/错误完整写入 attempt 的网关交互 JSONL。"""
+    if path is None:
+        return
+    record: dict[str, Any] = {
+        "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "event": str(event),
+    }
+    record.update(fields)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(
+                json.dumps(record, ensure_ascii=False, separators=(",", ":"), default=str)
+                + "\n"
+            )
+    except OSError:
+        pass
 _BUSY_ERROR_CODES = frozenset(
     {
         "server_busy",
@@ -1081,6 +1102,7 @@ class SubtitleEraseAdapter:
             active_cancel = self._cancel_event
 
         os.makedirs(request.output_dir, exist_ok=True)
+        gateway_trace_path = Path(request.output_dir) / "gateway-trace.jsonl"
         work_dir = Path(resolve_output_path(request.output_dir, _WORK_DIR_NAME))
         clean_abs = resolve_output_path(request.output_dir, DEFAULT_OUTPUT_NAME)
         erased_abs = clean_abs if base_path is None else str(work_dir / "erased_source.mp4")
@@ -1098,6 +1120,33 @@ class SubtitleEraseAdapter:
             tracker = _EraseProgressTracker(progress_path)
             env = dict(env)
             env[ENV_ERASE_PROGRESS_FILE] = str(progress_path)
+            env[ENV_GATEWAY_TRACE_FILE] = str(gateway_trace_path)
+            _trace_append(
+                gateway_trace_path,
+                "erase.request",
+                task_id=str(getattr(request, "task_id", "")),
+                step_id=str(getattr(request, "step_id", "")),
+                attempt=int(getattr(request, "attempt", 0) or 0),
+                adapter="subtitle_erase",
+                params=dict(params),
+                input=input_path,
+                base=base_path,
+                positions=positions_path,
+                subtitle_positions=subtitle_positions,
+                output_dir=request.output_dir,
+                erase_model=model,
+                gateway_url=base_url,
+                timeouts={
+                    "explicit": explicit_timeout,
+                    "phase": phase_timeout_s,
+                    "idle": idle_timeout_s,
+                    "hard": hard_timeout_s,
+                },
+                device_env={
+                    "CUDA_VISIBLE_DEVICES": env.get("CUDA_VISIBLE_DEVICES"),
+                    "YAOMU_ERASE_MAX_PIXELS": env.get("YAOMU_ERASE_MAX_PIXELS"),
+                },
+            )
 
             if log is not None:
                 log("runner", "擦除抽帧开始")
@@ -1164,6 +1213,20 @@ class SubtitleEraseAdapter:
                 if self._client_factory is not None
                 else ManagedFlashCliProcess(client_argv, env=env, on_log=log)
             )
+            _trace_append(
+                gateway_trace_path,
+                "erase.setup",
+                fps=fps,
+                max_pixels=max_pixels,
+                crop_expansion=crop_expansion,
+                client_argv=client_argv,
+                gateway_info=dict(gateway_info) if isinstance(gateway_info, Mapping) else None,
+                gateway_env={
+                    "FLASHCLI_OPENAI_BASE_URL": env.get("FLASHCLI_OPENAI_BASE_URL"),
+                    "FLASHCLI_ERASE_MODEL": env.get("FLASHCLI_ERASE_MODEL"),
+                    "FLASHCLI_API_KEY_present": bool(env.get("FLASHCLI_API_KEY")),
+                },
+            )
             client.start()
             if log is not None:
                 log("runner", "启动随包字幕擦除客户端")
@@ -1208,6 +1271,12 @@ class SubtitleEraseAdapter:
             if log is not None:
                 log("runner", "擦除完成，干净视频已生成")
 
+            _trace_append(
+                gateway_trace_path,
+                "erase.done",
+                output=clean_abs,
+                size_bytes=Path(clean_abs).stat().st_size if Path(clean_abs).is_file() else 0,
+            )
             return {
                 "outputs": [artifact_entry(DEFAULT_OUTPUT_NAME, clean_abs)],
                 "executor": "flashserver",
@@ -1216,10 +1285,20 @@ class SubtitleEraseAdapter:
                     "cuda_visible_devices": env.get("CUDA_VISIBLE_DEVICES"),
                 },
             }
-        except BaseException:
+        except BaseException as exc:
             _flush_progress(tracker, log)
+            active_jobs = tracker.active_job_ids() if tracker is not None else []
+            _trace_append(
+                gateway_trace_path,
+                "erase.error",
+                error_type=type(exc).__name__,
+                code=str(getattr(exc, "code", "") or ""),
+                message=str(exc),
+                last_error_code=tracker.last_error_code() if tracker is not None else "",
+                active_jobs=active_jobs,
+                cancel_requested=active_cancel.is_set(),
+            )
             if tracker is not None:
-                active_jobs = tracker.active_job_ids()
                 if active_jobs:
                     _cancel_remote_jobs(
                         base_url,

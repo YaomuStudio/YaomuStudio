@@ -11,6 +11,7 @@ import (
 
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/domain"
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/execadapter"
+	"github.com/YaomuStudio/YaomuStudio/app-server/internal/gatewaytrace"
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/modeladapter"
 )
 
@@ -100,6 +101,14 @@ func (e *Executor) Execute(ctx context.Context, req execadapter.Request, progres
 		Workspace: req.Workspace, ServerEpoch: req.ServerEpoch,
 		TaskID: req.TaskID, StepID: req.StepID, Attempt: req.Attempt,
 	}
+	// 网关交互完整 trace 按任务 attempt 分文件，需在进入各执行器前把上下文传下去。
+	ctx = gatewaytrace.WithTask(ctx, gatewaytrace.Task{
+		TaskID:  req.TaskID,
+		StepID:  req.StepID,
+		Attempt: req.Attempt,
+		NodeKey: req.StepID,
+		Adapter: req.Adapter.ID,
+	})
 	if !isHandled(req.Adapter.ID, req.Params) {
 		return execadapter.Result{
 			Error:     &execadapter.ExecError{Code: string(domain.ErrorCodeInvalidRequest), Message: "adapter not handled", Retryable: false},

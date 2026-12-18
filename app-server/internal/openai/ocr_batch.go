@@ -17,6 +17,7 @@ import (
 
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/domain"
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/execadapter"
+	"github.com/YaomuStudio/YaomuStudio/app-server/internal/gatewaytrace"
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/modeladapter"
 )
 
@@ -113,16 +114,29 @@ func (c *Client) ocrBatchOnce(ctx context.Context, adapter modeladapter.Adapter,
 			req.Header.Set("X-Flashcli-Token", c.token)
 		}
 		if c.log != nil {
-			c.emitRequest(reqID, adapter, http.MethodPost, url, "application/json", Input{}, body)
+			headers := map[string]string{"Content-Type": "application/json"}
+			if c.token != "" {
+				headers["Authorization"] = "Bearer [redacted]"
+				headers["X-Flashcli-Token"] = "[redacted]"
+			}
+			c.emitRequest(ctx, reqID, adapter, http.MethodPost, url, "application/json", Input{}, body, headers)
 		}
 		start := time.Now()
 		resp, err := c.http.Do(req)
 		dur := time.Since(start)
 		if err != nil {
 			if c.log != nil {
-				c.log.Warn("flashcli", "flashcli.error", map[string]any{
+				fields := map[string]any{
 					"request_id": reqID, "endpoint": "ocr_batch", "model": adapter.ModelID,
 					"url": url, "duration_ms": dur.Milliseconds(), "error": truncateLog(err.Error()),
+				}
+				if traceFile := c.traceFile(ctx); traceFile != "" {
+					fields["trace_file"] = traceFile
+				}
+				c.log.Warn("flashcli", "flashcli.error", fields)
+				gatewaytrace.Append(c.log, ctx, "gateway.error", map[string]any{
+					"request_id": reqID, "endpoint": "ocr_batch", "model": adapter.ModelID,
+					"url": url, "duration_ms": dur.Milliseconds(), "error": err.Error(),
 				})
 			}
 			return nil, &CallError{
@@ -137,12 +151,12 @@ func (c *Client) ocrBatchOnce(ctx context.Context, adapter modeladapter.Adapter,
 		}
 		resp.Body = io.NopCloser(bytes.NewReader(raw))
 		if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed {
-			c.emitResponse(reqID, adapter, resp.StatusCode, resp.Header.Get("Content-Type"), raw, true, dur)
+			c.emitResponse(ctx, reqID, adapter, resp.StatusCode, resp.Header, raw, true, dur)
 			resp.Body.Close()
 			return nil, errOCRBatchUnsupported
 		}
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			c.emitResponse(reqID, adapter, resp.StatusCode, resp.Header.Get("Content-Type"), raw, true, dur)
+			c.emitResponse(ctx, reqID, adapter, resp.StatusCode, resp.Header, raw, true, dur)
 			callErr := mapError(adapter, resp)
 			resp.Body.Close()
 			if callErr.transient && callErr.RetryAfter > 0 && time.Now().Add(callErr.RetryAfter).Before(deadline) {
@@ -155,7 +169,7 @@ func (c *Client) ocrBatchOnce(ctx context.Context, adapter modeladapter.Adapter,
 			}
 			return nil, callErr
 		}
-		c.emitResponse(reqID, adapter, resp.StatusCode, resp.Header.Get("Content-Type"), raw, false, dur)
+		c.emitResponse(ctx, reqID, adapter, resp.StatusCode, resp.Header, raw, false, dur)
 
 		return parseOCRBatchResponse(adapter, frames, raw, useBase64)
 	}

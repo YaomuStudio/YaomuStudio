@@ -575,6 +575,9 @@ class VoiceCloneAdapter:
             )
         else:
             child_env["FLASHCLI_MODEL"] = clone_override or _SCRIPT_MODEL
+        child_env["YAOMU_GATEWAY_TRACE_FILE"] = os.path.join(
+            request.output_dir, "gateway-trace.jsonl"
+        )
         child_env.setdefault("TTS_TYPE", "omnivoice")
         flashcli = child_env.get("FLASHCLI_BIN", "")
         if flashcli:

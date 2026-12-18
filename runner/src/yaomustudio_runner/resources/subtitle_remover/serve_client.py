@@ -19,10 +19,12 @@ from __future__ import annotations
 import io
 import json
 import os
+import threading
 import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
@@ -57,6 +59,63 @@ class ServeError(RuntimeError):
         self.code = code
         self.job_id = job_id
         self.payload = payload
+
+
+_SENSITIVE_HEADER_FRAGMENTS = (
+    "authorization",
+    "token",
+    "api_key",
+    "apikey",
+    "secret",
+    "cookie",
+    "credential",
+)
+
+
+def _mask_headers(headers: Any) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    if not headers:
+        return out
+    try:
+        items = dict(headers).items()
+    except Exception:
+        return {"headers": str(headers)}
+    for key, value in items:
+        lower = str(key).lower()
+        if any(fragment in lower for fragment in _SENSITIVE_HEADER_FRAGMENTS):
+            out[str(key)] = "[redacted]"
+        else:
+            out[str(key)] = value
+    return out
+
+
+class _GatewayTrace:
+    """把每次网关 HTTP 交互完整追加到 JSONL（凭据头遮蔽，正文/参数不截断）。"""
+
+    def __init__(self, path: str) -> None:
+        raw = (path or "").strip()
+        self._path = Path(raw) if raw else None
+        self._lock = threading.Lock()
+
+    def write(self, event: str, **fields: Any) -> None:
+        if self._path is None:
+            return
+        record = {
+            "ts": datetime.now(timezone.utc).isoformat(),
+            "event": str(event),
+        }
+        record.update(fields)
+        try:
+            line = json.dumps(record, ensure_ascii=False, separators=(",", ":"), default=str) + "\n"
+        except Exception:
+            return
+        try:
+            with self._lock:
+                self._path.parent.mkdir(parents=True, exist_ok=True)
+                with self._path.open("a", encoding="utf-8") as handle:
+                    handle.write(line)
+        except OSError:
+            pass
 
 
 @dataclass
@@ -253,6 +312,27 @@ class ServeClient:
         if config.api_key:
             self.session.headers["Authorization"] = f"Bearer {config.api_key}"
         self._info: Optional[dict[str, Any]] = None
+        # 网关交互完整 trace（由 Runner 通过 YAOMU_GATEWAY_TRACE_FILE 注入）。
+        trace_path = os.environ.get("YAOMU_GATEWAY_TRACE_FILE", "").strip()
+        self._trace = _GatewayTrace(trace_path)
+        self._trace_seq = 0
+        self._trace_seq_lock = threading.Lock()
+        if trace_path:
+            self._trace.write(
+                "erase.client_config",
+                base_url=config.base_url,
+                model=config.model,
+                api_key_present=bool(config.api_key),
+                request_timeout=config.request_timeout,
+                job_timeout=config.job_timeout,
+                busy_timeout=config.busy_timeout,
+                poll_interval=config.poll_interval,
+                retries=config.retries,
+                verify_tls=config.verify_tls,
+                keep_jobs=config.keep_jobs,
+                user_agent=config.user_agent,
+                session_headers=_mask_headers(self.session.headers),
+            )
         # Counters only: keeping decoded windows here would retain every crop
         # of a long movie in memory.
         self.calls = 0
@@ -393,6 +473,121 @@ class ServeClient:
                     pass
         return min(1.0 * (2 ** min(attempt, 4)), 15.0)
 
+    def _next_trace_seq(self) -> int:
+        with self._trace_seq_lock:
+            self._trace_seq += 1
+            return self._trace_seq
+
+    def _trace_request_fields(self, method: str, url: str, kwargs: dict[str, Any], seq: int, *, retry: bool, connection_attempt: int, busy_attempt: int) -> dict[str, Any]:
+        merged_headers = dict(self.session.headers)
+        extra_headers = kwargs.get("headers")
+        if extra_headers:
+            try:
+                merged_headers.update(dict(extra_headers))
+            except Exception:
+                merged_headers["headers"] = str(extra_headers)
+        fields: dict[str, Any] = {
+            "request_seq": seq,
+            "method": method,
+            "url": url,
+            "headers": _mask_headers(merged_headers),
+            "retry": retry,
+            "connection_attempt": connection_attempt,
+            "busy_attempt": busy_attempt,
+        }
+        if "timeout" in kwargs:
+            fields["timeout"] = kwargs.get("timeout")
+        if "verify" in kwargs:
+            fields["verify"] = kwargs.get("verify")
+        if "stream" in kwargs:
+            fields["stream"] = bool(kwargs.get("stream"))
+        if "params" in kwargs and kwargs.get("params") is not None:
+            fields["params"] = kwargs.get("params")
+        if "json" in kwargs and kwargs.get("json") is not None:
+            fields["json"] = kwargs.get("json")
+        if "data" in kwargs and kwargs.get("data") is not None:
+            data = kwargs.get("data")
+            if isinstance(data, dict):
+                fields["form"] = {str(k): v for k, v in data.items()}
+            elif isinstance(data, (bytes, bytearray)):
+                fields["body_bytes"] = len(data)
+                fields["body"] = bytes(data).decode("utf-8", "replace")
+            else:
+                fields["data"] = str(data)
+        if "files" in kwargs and kwargs.get("files"):
+            files_meta: dict[str, Any] = {}
+            try:
+                items = dict(kwargs["files"]).items()
+            except Exception:
+                items = []
+            for field_name, spec in items:
+                if isinstance(spec, (tuple, list)) and len(spec) >= 2:
+                    filename = str(spec[0])
+                    content = spec[1]
+                    ctype = spec[2] if len(spec) >= 3 else None
+                    if isinstance(content, (bytes, bytearray)):
+                        size = len(content)
+                    elif hasattr(content, "read"):
+                        try:
+                            pos = content.tell()
+                            content.seek(0, 2)
+                            size = content.tell()
+                            content.seek(pos)
+                        except Exception:
+                            size = None
+                    else:
+                        size = len(str(content))
+                    files_meta[field_name] = {
+                        "filename": filename,
+                        "content_type": ctype,
+                        "bytes": size,
+                    }
+                else:
+                    files_meta[field_name] = str(spec)
+            fields["files"] = files_meta
+        return fields
+
+    def _trace_response(self, method: str, url: str, kwargs: dict[str, Any], seq: int, response: Any, duration_ms: float) -> None:
+        headers = getattr(response, "headers", {}) or {}
+        content_type = ""
+        try:
+            content_type = str(dict(headers).get("Content-Type") or dict(headers).get("content-type") or "")
+        except Exception:
+            content_type = ""
+        stream = bool(kwargs.get("stream"))
+        body: Optional[str] = None
+        body_bytes: Optional[int] = None
+        if not stream and (
+            "json" in content_type.lower() or "text" in content_type.lower() or content_type == ""
+        ):
+            try:
+                text = getattr(response, "text", None)
+                if isinstance(text, str):
+                    body = text
+                    body_bytes = len(text.encode("utf-8", "replace"))
+            except Exception:
+                body = None
+        if body_bytes is None:
+            try:
+                cl = dict(headers).get("Content-Length") or dict(headers).get("content-length")
+                if cl is not None:
+                    body_bytes = int(cl)
+            except Exception:
+                body_bytes = None
+        self._trace.write(
+            "gateway.response",
+            request_seq=seq,
+            method=method,
+            url=url,
+            status=getattr(response, "status_code", None),
+            headers=_mask_headers(headers),
+            content_type=content_type,
+            body=body,
+            bytes=body_bytes,
+            duration_ms=round(duration_ms, 2),
+            stream=stream,
+        )
+
     def _request(self, method: str, url: str, *,
                  retry: bool = True, retry_connection: bool = True,
                  **kwargs: Any) -> requests.Response:
@@ -401,13 +596,37 @@ class ServeClient:
         last_error: Optional[Exception] = None
         connection_attempt = 0
         busy_attempt = 0
+        trace_enabled = self._trace._path is not None
         while True:
+            seq = self._next_trace_seq() if trace_enabled else 0
+            if trace_enabled:
+                self._trace.write(
+                    "gateway.request",
+                    **self._trace_request_fields(
+                        method, url, kwargs, seq,
+                        retry=retry,
+                        connection_attempt=connection_attempt,
+                        busy_attempt=busy_attempt,
+                    ),
+                )
+            call_started = time.perf_counter()
             try:
                 response = self.session.request(
                     method, url, verify=self.config.verify_tls, **kwargs)
             except (requests.ConnectionError, requests.Timeout) as exc:
                 last_error = exc
                 connection_attempt += 1
+                if trace_enabled:
+                    self._trace.write(
+                        "gateway.error",
+                        request_seq=seq,
+                        method=method,
+                        url=url,
+                        error_type=type(exc).__name__,
+                        error=str(exc),
+                        duration_ms=round((time.perf_counter() - call_started) * 1000.0, 2),
+                        connection_attempt=connection_attempt,
+                    )
                 if retry_connection and connection_attempt < connection_attempts:
                     wait = min(2.0 * connection_attempt, 8.0)
                     self._log(f"[serve] connection failed; retrying in {wait:.1f}s")
@@ -417,12 +636,25 @@ class ServeClient:
                     f"cannot reach the FlashRT serve endpoint at "
                     f"{self.config.base_url}: {exc}",
                     code="connection_failed") from exc
+            if trace_enabled:
+                self._trace_response(
+                    method, url, kwargs, seq, response,
+                    (time.perf_counter() - call_started) * 1000.0,
+                )
             if retry and self._is_busy_response(response):
                 remaining = busy_deadline - time.monotonic()
                 if remaining > 0:
                     wait = max(0.05, min(
                         self._retry_after_seconds(response, busy_attempt), remaining))
                     code = self._error_code(response)
+                    if trace_enabled:
+                        self._trace.write(
+                            "gateway.retry",
+                            request_seq=seq,
+                            status=response.status_code,
+                            code=code or "",
+                            wait_s=round(wait, 3),
+                        )
                     self._log(
                         f"[serve] HTTP {response.status_code}"
                         f"{' ' + code if code else ''}; busy, retrying in {wait:.1f}s")
@@ -521,6 +753,7 @@ class ServeClient:
             raise ServeError(
                 f"frames {frames.shape[:3]} and masks {masks.shape} do not match")
         count, height, width = int(frames.shape[0]), int(frames.shape[1]), int(frames.shape[2])
+        input_height, input_width = height, width
 
         max_frames = self.max_frames
         if max_frames is not None and count > max_frames:
@@ -600,6 +833,28 @@ class ServeClient:
             # limit on the server (the ``mask`` field is capped as an image).
             "mask_video": ("masks.zip", masks_zip, "application/zip"),
         }
+        self._trace.write(
+            "erase.window",
+            label=label,
+            frames=count,
+            input_width=input_width,
+            input_height=input_height,
+            inference_width=width,
+            inference_height=height,
+            max_pixels=max_pixels,
+            options={
+                "num_inference_steps": int(num_inference_steps),
+                "iterations": int(iterations),
+                "seed": int(seed),
+                "mask_threshold": int(mask_threshold),
+                "max_frames": count,
+            },
+            output={"format": "zip"},
+            async_requested=True,
+            frames_archive_bytes=len(frames_zip),
+            mask_video_bytes=len(masks_zip),
+            upload_bytes=upload_bytes,
+        )
 
         response = self._request(
             "POST", self._url("/v1/video/erase"),
@@ -764,6 +1019,11 @@ class ServeClient:
         for chunk in response.iter_content(chunk_size=1024 * 1024):
             if chunk:
                 buffer.extend(chunk)
+        self._trace.write(
+            "erase.download",
+            path=path,
+            bytes=len(buffer),
+        )
         return bytes(buffer)
 
     def _delete_job(self, job_id: str) -> None:

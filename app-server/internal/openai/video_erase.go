@@ -7,8 +7,10 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/domain"
+	"github.com/YaomuStudio/YaomuStudio/app-server/internal/gatewaytrace"
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/modeladapter"
 )
 
@@ -72,16 +74,73 @@ func (c *Client) DownloadFile(ctx context.Context, adapter modeladapter.Adapter,
 	if err != nil {
 		return nil, err
 	}
+	headers := map[string]string{}
 	if c.token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.token)
+		headers["Authorization"] = "Bearer [redacted]"
 	}
+	if c.log != nil && c.traceFile(ctx) != "" {
+		c.log.Info("flashcli", "flashcli.request", map[string]any{
+			"endpoint": adapter.Endpoint, "model": adapter.ModelID, "method": http.MethodGet,
+			"url": c.baseURL + path, "trace_file": c.traceFile(ctx),
+		})
+		gatewaytrace.Append(c.log, ctx, "gateway.request", map[string]any{
+			"endpoint": adapter.Endpoint, "model": adapter.ModelID, "method": http.MethodGet,
+			"url": c.baseURL + path, "headers": headers,
+		})
+	}
+	start := time.Now()
 	resp, err := c.http.Do(req)
+	dur := time.Since(start)
 	if err != nil {
+		if c.log != nil {
+			c.log.Warn("flashcli", "flashcli.error", map[string]any{
+				"endpoint": adapter.Endpoint, "model": adapter.ModelID, "method": http.MethodGet,
+				"url": c.baseURL + path, "duration_ms": dur.Milliseconds(), "error": truncateLog(err.Error()),
+			})
+			gatewaytrace.Append(c.log, ctx, "gateway.error", map[string]any{
+				"endpoint": adapter.Endpoint, "model": adapter.ModelID, "method": http.MethodGet,
+				"url": c.baseURL + path, "duration_ms": dur.Milliseconds(), "error": err.Error(),
+			})
+		}
 		return nil, &CallError{Code: domain.ErrorCodeCapabilityUnverified, MessageKey: "error.capability_unverified", Retryable: true}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		raw, _ := io.ReadAll(resp.Body)
+		if c.log != nil {
+			fields := map[string]any{
+				"endpoint": adapter.Endpoint, "model": adapter.ModelID, "method": http.MethodGet,
+				"url": c.baseURL + path, "status": resp.StatusCode, "duration_ms": dur.Milliseconds(),
+				"bytes": len(raw), "body": truncateLog(string(raw)),
+			}
+			if traceFile := c.traceFile(ctx); traceFile != "" {
+				fields["trace_file"] = traceFile
+			}
+			c.log.Warn("flashcli", "flashcli.error", fields)
+			gatewaytrace.Append(c.log, ctx, "gateway.response", map[string]any{
+				"endpoint": adapter.Endpoint, "model": adapter.ModelID, "method": http.MethodGet,
+				"url": c.baseURL + path, "status": resp.StatusCode, "headers": headerMap(resp.Header),
+				"bytes": len(raw), "duration_ms": dur.Milliseconds(), "body": string(raw),
+			})
+		}
 		return nil, mapError(adapter, resp)
 	}
-	return io.ReadAll(resp.Body)
+	raw, readErr := io.ReadAll(resp.Body)
+	if readErr != nil {
+		return nil, readErr
+	}
+	if c.log != nil {
+		c.log.Info("flashcli", "flashcli.response", map[string]any{
+			"endpoint": adapter.Endpoint, "model": adapter.ModelID, "method": http.MethodGet,
+			"url": c.baseURL + path, "status": resp.StatusCode, "bytes": len(raw),
+			"duration_ms": dur.Milliseconds(), "trace_file": c.traceFile(ctx),
+		})
+		gatewaytrace.Append(c.log, ctx, "gateway.response", map[string]any{
+			"endpoint": adapter.Endpoint, "model": adapter.ModelID, "method": http.MethodGet,
+			"url": c.baseURL + path, "status": resp.StatusCode, "headers": headerMap(resp.Header),
+			"bytes": len(raw), "duration_ms": dur.Milliseconds(),
+		})
+	}
+	return raw, nil
 }

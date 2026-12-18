@@ -8,6 +8,8 @@ package openai
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,6 +25,7 @@ import (
 
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/domain"
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/execadapter"
+	"github.com/YaomuStudio/YaomuStudio/app-server/internal/gatewaytrace"
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/logging"
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/modeladapter"
 )
@@ -106,9 +109,10 @@ func isBinaryContentType(ct string) bool {
 	return false
 }
 
-// emitRequest 记录一次实际发送的 flashserver 接口调用：request_id、方法、完整 URL、
-// 真实请求体（JSON 记录正文；multipart/二进制只记字节数与文件大小）。
-func (c *Client) emitRequest(reqID string, adapter modeladapter.Adapter, method, fullURL, contentType string, in Input, payload []byte) {
+// emitRequest 记录一次实际发送的 flashserver 接口调用：core.log 写安全摘要，
+// 同时把完整请求信息（URL、头、表单/文件元数据、完整 params/body）写入该任务的
+// gateway trace JSONL，供失败排查。
+func (c *Client) emitRequest(ctx context.Context, reqID string, adapter modeladapter.Adapter, method, fullURL, contentType string, in Input, payload []byte, headers map[string]string) {
 	if c.log == nil {
 		return
 	}
@@ -119,6 +123,19 @@ func (c *Client) emitRequest(reqID string, adapter modeladapter.Adapter, method,
 		"method":       method,
 		"url":          fullURL,
 		"content_type": contentType,
+	}
+	if traceFile := c.traceFile(ctx); traceFile != "" {
+		fields["trace_file"] = traceFile
+	}
+	trace := map[string]any{
+		"request_id":   reqID,
+		"endpoint":     adapter.Endpoint,
+		"model":        adapter.ModelID,
+		"method":       method,
+		"url":          fullURL,
+		"content_type": contentType,
+		"headers":      headers,
+		"body_bytes":   len(payload),
 	}
 	if strings.Contains(contentType, "multipart") {
 		fields["body_bytes"] = len(payload)
@@ -136,10 +153,15 @@ func (c *Client) emitRequest(reqID string, adapter modeladapter.Adapter, method,
 			}
 		}
 		fields["form"] = form
+		trace["form"] = form
+		trace["parameters"] = adapter.Request.Parameters
 	} else if isBinaryContentType(contentType) {
 		fields["body_bytes"] = len(payload)
+		sum := sha256.Sum256(payload)
+		trace["body_sha256"] = hex.EncodeToString(sum[:])
 	} else if len(payload) > 0 {
 		fields["body"] = truncateLog(string(payload))
+		trace["body"] = string(payload)
 	}
 	if len(in.Values) > 0 {
 		values := in.Values
@@ -149,26 +171,43 @@ func (c *Client) emitRequest(reqID string, adapter modeladapter.Adapter, method,
 		if raw, err := json.Marshal(values); err == nil {
 			fields["params"] = truncateLog(string(raw))
 		}
+		trace["params"] = values
 	}
 	if len(in.Files) > 0 {
 		files := map[string]any{}
+		traceFiles := map[string]any{}
 		for name, p := range in.Files {
 			var size int64 = -1
 			if st, err := os.Stat(p); err == nil {
 				size = st.Size()
 			}
 			files[name] = size
+			traceFiles[name] = map[string]any{"path": p, "bytes": size}
 		}
 		fields["files"] = files
+		trace["files"] = traceFiles
 	}
 	c.log.Info("flashcli", "flashcli.request", fields)
+	gatewaytrace.Append(c.log, ctx, "gateway.request", trace)
 }
 
-// emitResponse 记录 flashserver 的回传：request_id、状态、content-type、字节数、耗时；
-// JSON/文本记录正文（截断脱敏），二进制仅记录字节数。
-func (c *Client) emitResponse(reqID string, adapter modeladapter.Adapter, status int, contentType string, body []byte, isErr bool, dur time.Duration) {
+// traceFile 返回当前任务上下文对应的 gateway trace 相对路径。
+func (c *Client) traceFile(ctx context.Context) string {
+	task, ok := gatewaytrace.TaskFromContext(ctx)
+	if !ok {
+		return ""
+	}
+	return gatewaytrace.RelativePath(c.log, task)
+}
+
+// emitResponse 记录 flashserver 的回传：core.log 写安全摘要，gateway trace 写完整响应。
+func (c *Client) emitResponse(ctx context.Context, reqID string, adapter modeladapter.Adapter, status int, header http.Header, body []byte, isErr bool, dur time.Duration) {
 	if c.log == nil {
 		return
+	}
+	contentType := ""
+	if header != nil {
+		contentType = header.Get("Content-Type")
 	}
 	fields := map[string]any{
 		"request_id":   reqID,
@@ -179,6 +218,9 @@ func (c *Client) emitResponse(reqID string, adapter modeladapter.Adapter, status
 		"bytes":        len(body),
 		"duration_ms":  dur.Milliseconds(),
 	}
+	if traceFile := c.traceFile(ctx); traceFile != "" {
+		fields["trace_file"] = traceFile
+	}
 	textLike := strings.Contains(contentType, "json") || strings.Contains(contentType, "text") ||
 		len(bytes.TrimSpace(body)) > 0 && (bytes.TrimSpace(body)[0] == '{' || bytes.TrimSpace(body)[0] == '[')
 	if textLike {
@@ -188,11 +230,43 @@ func (c *Client) emitResponse(reqID string, adapter modeladapter.Adapter, status
 	if isErr && fields["body"] == nil && len(body) > 0 && !bytes.Contains(body, []byte{0}) {
 		fields["body"] = truncateLog(string(body))
 	}
+	trace := map[string]any{
+		"request_id":  reqID,
+		"endpoint":    adapter.Endpoint,
+		"model":       adapter.ModelID,
+		"status":      status,
+		"headers":     headerMap(header),
+		"bytes":       len(body),
+		"duration_ms": dur.Milliseconds(),
+	}
+	if textLike || isErr && len(body) > 0 && !bytes.Contains(body, []byte{0}) {
+		trace["body"] = string(body)
+	} else if len(body) > 0 {
+		sum := sha256.Sum256(body)
+		trace["body_sha256"] = hex.EncodeToString(sum[:])
+	}
 	if isErr {
 		c.log.Warn("flashcli", "flashcli.error", fields)
 	} else {
 		c.log.Info("flashcli", "flashcli.response", fields)
 	}
+	gatewaytrace.Append(c.log, ctx, "gateway.response", trace)
+}
+
+// headerMap 把 HTTP 头转成可 JSON 序列化的 map；凭据类头由 gatewaytrace 统一遮蔽。
+func headerMap(header http.Header) map[string]any {
+	if len(header) == 0 {
+		return nil
+	}
+	out := make(map[string]any, len(header))
+	for key, values := range header {
+		if len(values) == 1 {
+			out[key] = values[0]
+		} else {
+			out[key] = values
+		}
+	}
+	return out
 }
 
 // New 构造客户端；baseURL 为空时使用默认回环地址。
@@ -289,15 +363,23 @@ func (c *Client) Invoke(ctx context.Context, adapter modeladapter.Adapter, in In
 		dur := time.Since(start)
 		if err != nil {
 			if c.log != nil {
-				c.log.Warn("flashcli", "flashcli.error", map[string]any{
+				fields := map[string]any{
 					"request_id": reqID, "endpoint": adapter.Endpoint, "model": adapter.ModelID,
 					"method": spec.method, "url": c.baseURL + path, "duration_ms": dur.Milliseconds(),
 					"error": truncateLog(err.Error()),
+				}
+				if traceFile := c.traceFile(ctx); traceFile != "" {
+					fields["trace_file"] = traceFile
+				}
+				c.log.Warn("flashcli", "flashcli.error", fields)
+				gatewaytrace.Append(c.log, ctx, "gateway.error", map[string]any{
+					"request_id": reqID, "endpoint": adapter.Endpoint, "model": adapter.ModelID,
+					"method": spec.method, "url": c.baseURL + path,
+					"duration_ms": dur.Milliseconds(), "error": err.Error(),
 				})
 			}
 			return CallResult{}, &CallError{Code: domain.ErrorCodeCapabilityUnverified, MessageKey: "error.capability_unverified", Message: err.Error(), Retryable: true}
 		}
-		contentType := resp.Header.Get("Content-Type")
 		// 先完整读出响应体，用于日志记录；随后重置 Body 供解析/错误映射使用。
 		raw, readErr := io.ReadAll(resp.Body)
 		resp.Body.Close()
@@ -306,14 +388,14 @@ func (c *Client) Invoke(ctx context.Context, adapter modeladapter.Adapter, in In
 		}
 		resp.Body = io.NopCloser(bytes.NewReader(raw))
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-			c.emitResponse(reqID, adapter, resp.StatusCode, contentType, raw, false, dur)
+			c.emitResponse(ctx, reqID, adapter, resp.StatusCode, resp.Header, raw, false, dur)
 			result, err := parseResponse(adapter.Response, resp)
 			if err == nil && c.wslPaths {
 				translateCallResultPaths(&result)
 			}
 			return result, err
 		}
-		c.emitResponse(reqID, adapter, resp.StatusCode, contentType, raw, true, dur)
+		c.emitResponse(ctx, reqID, adapter, resp.StatusCode, resp.Header, raw, true, dur)
 		callErr := mapError(adapter, resp)
 		resp.Body.Close()
 
@@ -344,7 +426,15 @@ func (c *Client) buildRequest(ctx context.Context, reqID string, adapter modelad
 		if rerr != nil {
 			return nil, fmt.Errorf("openai: buffer request body for logging: %w", rerr)
 		}
-		c.emitRequest(reqID, adapter, spec.method, fullURL, contentType, in, payload)
+		headers := map[string]string{}
+		if contentType != "" {
+			headers["Content-Type"] = contentType
+		}
+		if c.token != "" {
+			headers["Authorization"] = "Bearer [redacted]"
+			headers["X-Flashcli-Token"] = "[redacted]"
+		}
+		c.emitRequest(ctx, reqID, adapter, spec.method, fullURL, contentType, in, payload, headers)
 		body = bytes.NewReader(payload)
 	}
 	req, err := http.NewRequestWithContext(ctx, spec.method, fullURL, body)

@@ -21,6 +21,7 @@ import (
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/domain"
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/events"
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/execadapter"
+	"github.com/YaomuStudio/YaomuStudio/app-server/internal/gatewaytrace"
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/logging"
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/resultcommit"
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/store"
@@ -819,6 +820,7 @@ func (s *Scheduler) execute(parent context.Context, cl *claim) bool {
 	logs := newExecutionLogReporter(logDir, s.bus, s.log, cl.task.ID, cl.attempt.AttemptNo, s.now)
 	defer logs.Close()
 	result := s.executor.Execute(ctx, req, progress.report, logs.report)
+	s.collectRunnerGatewayTrace(outputDir, cl, adapter.ID)
 	progress.Close()
 	if result.StopUnconfirmed {
 		stopped = false
@@ -881,6 +883,37 @@ func (s *Scheduler) execute(parent context.Context, cl *claim) bool {
 	s.complete(cl, result, prepared)
 	s.Notify()
 	return true
+}
+
+// collectRunnerGatewayTrace 把 Runner 写在 attempt 目录的 gateway-trace.jsonl
+// 合并到 logs/gateway/<task>-attempt-<n>.jsonl，并在 core.log 留下相对路径。
+func (s *Scheduler) collectRunnerGatewayTrace(outputDir string, cl *claim, adapterID string) {
+	if s.log == nil || outputDir == "" || cl == nil {
+		return
+	}
+	src := filepath.Join(outputDir, "gateway-trace.jsonl")
+	if info, err := os.Stat(src); err != nil || info.IsDir() || info.Size() == 0 {
+		return
+	}
+	task := gatewaytrace.Task{
+		TaskID:  string(cl.task.ID),
+		StepID:  cl.attempt.StepID,
+		Attempt: cl.attempt.AttemptNo,
+		NodeKey: string(cl.task.NodeKey),
+		Adapter: adapterID,
+	}
+	records, rel := gatewaytrace.MergeRunnerTrace(s.log, task, src)
+	if records <= 0 {
+		return
+	}
+	s.log.Info("gateway", "gateway.trace_saved", map[string]any{
+		"task_id": string(cl.task.ID),
+		"attempt": cl.attempt.AttemptNo,
+		"node":    string(cl.task.NodeKey),
+		"adapter": adapterID,
+		"records": records,
+		"file":    rel,
+	})
 }
 
 func (s *Scheduler) executionPreparationFailed(cl *claim, err error) {

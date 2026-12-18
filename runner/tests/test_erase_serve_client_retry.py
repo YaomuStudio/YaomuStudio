@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import importlib.util
+import json
+import os
 import sys
+import tempfile
 import types
 import unittest
 from pathlib import Path
@@ -179,6 +182,51 @@ class ServeClientRetryTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(len(session.calls), 2)
+
+    def test_gateway_trace_records_full_request_and_response_without_secrets(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            trace_path = Path(tmp) / "gateway-trace.jsonl"
+            old = os.environ.get("YAOMU_GATEWAY_TRACE_FILE")
+            os.environ["YAOMU_GATEWAY_TRACE_FILE"] = str(trace_path)
+            try:
+                session = FakeSession(
+                    [
+                        FakeResponse(
+                            200,
+                            body={"status": "ok", "job_id": "erase-1"},
+                            headers={
+                                "Content-Type": "application/json",
+                                "Set-Cookie": "sid=secret",
+                            },
+                        )
+                    ]
+                )
+                client = self.make_client(session, api_key="top-secret")
+                session.headers["Authorization"] = "Bearer top-secret"
+                response = client._request(
+                    "POST",
+                    "http://127.0.0.1:8790/v1/video/erase?model=m",
+                    data={"options": '{"seed":42}', "async": "true"},
+                    files={"frames_archive": ("frames.zip", b"zip-bytes", "application/zip")},
+                    timeout=5.0,
+                )
+                self.assertEqual(response.status_code, 200)
+            finally:
+                if old is None:
+                    os.environ.pop("YAOMU_GATEWAY_TRACE_FILE", None)
+                else:
+                    os.environ["YAOMU_GATEWAY_TRACE_FILE"] = old
+            records = [json.loads(line) for line in trace_path.read_text(encoding="utf-8").splitlines()]
+            events = {record["event"]: record for record in records}
+            self.assertIn("erase.client_config", events)
+            request = events["gateway.request"]
+            self.assertEqual(request["form"]["options"], '{"seed":42}')
+            self.assertEqual(request["files"]["frames_archive"]["bytes"], 9)
+            self.assertEqual(request["headers"]["Authorization"], "[redacted]")
+            response_record = events["gateway.response"]
+            self.assertIn("erase-1", response_record["body"])
+            self.assertEqual(response_record["headers"]["Set-Cookie"], "[redacted]")
+            self.assertEqual(response_record["status"], 200)
 
     def test_shape_telemetry_reports_first_and_reuse(self) -> None:
         events: list[dict] = []
