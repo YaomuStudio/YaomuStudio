@@ -238,6 +238,7 @@
   "task.media_tool_unavailable": "Lo strumento multimediale integrato non è disponibile. Controlla l'ambiente di runtime e i log locali, poi riprova.",
   "task.media_tool_failed": "Lo strumento multimediale non è riuscito. Controlla il log di esecuzione, poi riprova.",
   "task.media_tool_timeout": "Timeout dello strumento multimediale. Riprova l'attività.",
+  "task.gpu_out_of_memory": "Memoria GPU insufficiente. Chiudi le altre app che usano la GPU o prova un video più corto e riprova.",
   "task.media_tool_canceled": "Lo strumento multimediale è stato annullato.",
   "task.media_tool_invalid_params": "Lo strumento multimediale ha rifiutato i propri parametri. Controlla le opzioni dell'attività, poi riprova.",
   "task.erase_positions_missing": "Per la cancellazione mancano le posizioni dei sottotitoli OCR dall'estrazione. Questa attività mantiene gli input originali; riprovare non può funzionare. Crea una nuova attività per rieseguire l'estrazione.",

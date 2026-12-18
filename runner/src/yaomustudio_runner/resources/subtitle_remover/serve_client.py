@@ -314,6 +314,23 @@ class ServeClient:
         )
         return repeated
 
+    _GPU_MEMORY_PATTERNS = (
+        "failed to create gpu mapping",
+        "dxgkio_make_resident",
+        "cuda driver error: device not ready",
+        "cuda out of memory",
+        "cudaerrormemoryallocation",
+        "out of memory",
+        "device not ready",
+    )
+
+    @classmethod
+    def _classify_error(cls, message: str, code: Optional[str]) -> Optional[str]:
+        lower = (message or "").lower()
+        if any(pattern in lower for pattern in cls._GPU_MEMORY_PATTERNS):
+            return "gpu_oom"
+        return code
+
     @staticmethod
     def _error_payload(response: requests.Response) -> tuple[str, Optional[str], Any]:
         try:
@@ -329,7 +346,8 @@ class ServeClient:
             code = None
         if not message:
             message = (response.text or "").strip()[:500] or response.reason
-        return f"HTTP {response.status_code}: {message}", code, payload
+        full_message = f"HTTP {response.status_code}: {message}"
+        return full_message, ServeClient._classify_error(full_message, code), payload
 
     @staticmethod
     def _json(response: requests.Response, what: str) -> Any:
@@ -686,9 +704,10 @@ class ServeClient:
     def _result_error(self, result: dict[str, Any]) -> tuple[str, Optional[str]]:
         error = result.get("error") or {}
         if isinstance(error, dict) and error:
-            return (str(error.get("message") or "server job failed"),
-                    error.get("code"))
-        return ("server job failed", None)
+            message = str(error.get("message") or "server job failed")
+            code = error.get("code")
+            return message, self._classify_error(message, code)
+        return "server job failed", None
 
     def _wait_for_job(self, job_id: str) -> dict[str, Any]:
         deadline = time.monotonic() + self.config.job_timeout

@@ -238,6 +238,7 @@
   "task.media_tool_unavailable": "Mukana toimitettu mediatyökalu ei ole käytettävissä. Tarkista ajoaikaympäristö ja paikalliset lokit, sitten yritä uudelleen.",
   "task.media_tool_failed": "Mediatyökalu epäonnistui. Tarkista suoritusloki ja yritä uudelleen.",
   "task.media_tool_timeout": "Mediatyökalu aikakatkesi. Yritä tehtävä uudelleen.",
+  "task.gpu_out_of_memory": "GPU-muisti ei riitä. Sulje GPU-muistia käyttävät sovellukset tai kokeile lyhyempää videota ja yritä uudelleen.",
   "task.media_tool_canceled": "Mediatyökalu peruutettiin.",
   "task.media_tool_invalid_params": "Mediatyökalu hylkäsi parametrinsa. Tarkista tehtävän valinnat ja yritä uudelleen.",
   "task.erase_positions_missing": "Poistosta puuttuvat OCR-tekstityksen sijainnit poiminnasta. Tehtävä säilyttää alkuperäiset syötteet, joten uudelleenyritys ei onnistu; luo uusi tehtävä ja poimi uudelleen.",

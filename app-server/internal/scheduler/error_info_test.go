@@ -73,6 +73,15 @@ func TestErrorInfoForCapabilityCodes(t *testing.T) {
 			retryable:  true,
 			wantAction: []domain.ID{"retry_task"},
 		},
+		{
+			name:       "erase gpu out of memory maps to resource exhausted with gpu hint",
+			task:       domain.Task{NodeKey: domain.NodeKeyErase},
+			result:     capabilityResult("CAPABILITY_GPU_OOM", true),
+			wantCode:   domain.ErrorCodeResourceExhausted,
+			wantKey:    "task.gpu_out_of_memory",
+			retryable:  true,
+			wantAction: []domain.ID{"retry_task"},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

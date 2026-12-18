@@ -1558,6 +1558,10 @@ func errorInfoFor(task domain.Task, result execadapter.Result) *domain.ErrorInfo
 		code = domain.ErrorCodeResourceExhausted
 		messageKey = "error.resource_busy"
 		retryable = true
+	case "CAPABILITY_GPU_OOM":
+		code = domain.ErrorCodeResourceExhausted
+		messageKey = "task.gpu_out_of_memory"
+		retryable = true
 	case "MEDIA_TOOL_CANCELED":
 		code = domain.ErrorCodeWorkerExited
 		messageKey = "task.media_tool_canceled"

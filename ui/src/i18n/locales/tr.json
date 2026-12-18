@@ -238,6 +238,7 @@
   "task.media_tool_unavailable": "Paketle gelen medya aracı kullanılamıyor. Çalışma zamanı ortamını ve yerel günlükleri kontrol edip yeniden deneyin.",
   "task.media_tool_failed": "Medya aracı başarısız oldu. Yürütme günlüğünü kontrol edip yeniden deneyin.",
   "task.media_tool_timeout": "Medya aracı zaman aşımına uğradı. Görevi yeniden deneyin.",
+  "task.gpu_out_of_memory": "GPU belleği yetersiz. GPU belleği kullanan diğer uygulamaları kapatın veya daha kısa bir video deneyip tekrar deneyin.",
   "task.media_tool_canceled": "Medya aracı iptal edildi.",
   "task.media_tool_invalid_params": "Medya aracı parametrelerini reddetti. Görev seçeneklerini kontrol edip yeniden deneyin.",
   "task.erase_positions_missing": "Silme için çıkarma adımından OCR altyazı konumları eksik. Bu görev özgün girdileri korur; yeniden denemek işe yaramaz. Çıkarmayı yeniden çalıştırmak için yeni bir görev oluşturun.",

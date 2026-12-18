@@ -37,6 +37,7 @@ from .capability_common import (
     CapabilityCanceled,
     CapabilityError,
     CapabilityFailed,
+    CapabilityGpuOutOfMemory,
     CapabilityInvalidParams,
     CapabilityTimedOut,
     CapabilityUnavailable,
@@ -72,6 +73,13 @@ _BUSY_ERROR_CODES = frozenset(
         "model_starting",
         "model_busy",
         "not_ready",
+    }
+)
+_GPU_OOM_ERROR_CODES = frozenset(
+    {
+        "gpu_oom",
+        "cuda_out_of_memory",
+        "out_of_memory",
     }
 )
 _WORK_DIR_NAME = "_subtitle_erase"
@@ -608,6 +616,16 @@ def _wait_client_with_progress(
                 + ("" if confirmed else "；进程树未确认退出")
             )
         time.sleep(PROGRESS_POLL_S)
+
+
+def _raise_for_client_exit(code: int, error_code: str) -> None:
+    if error_code in _BUSY_ERROR_CODES:
+        raise CapabilityBusy("字幕擦除网关繁忙，请稍后重试")
+    if error_code in ("job_timeout", "request_timeout"):
+        raise CapabilityTimedOut(f"字幕擦除超时（{error_code}）")
+    if error_code in _GPU_OOM_ERROR_CODES:
+        raise CapabilityGpuOutOfMemory("GPU 显存不足，无法完成字幕擦除")
+    raise CapabilityFailed(f"subtitle_remover 退出码 {code}")
 
 
 def _cancel_remote_jobs(
@@ -1158,12 +1176,7 @@ class SubtitleEraseAdapter:
                 log=log,
             )
             if code != 0:
-                error_code = tracker.last_error_code()
-                if error_code in _BUSY_ERROR_CODES:
-                    raise CapabilityBusy("字幕擦除网关繁忙，请稍后重试")
-                if error_code in ("job_timeout", "request_timeout"):
-                    raise CapabilityTimedOut(f"字幕擦除超时（{error_code}）")
-                raise CapabilityFailed(f"subtitle_remover 退出码 {code}")
+                _raise_for_client_exit(code, tracker.last_error_code())
             if active_cancel.is_set():
                 raise CapabilityCanceled("擦除执行已取消")
             if log is not None:

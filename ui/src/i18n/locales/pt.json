@@ -238,6 +238,7 @@
   "task.media_tool_unavailable": "A ferramenta de média incluída está indisponível. Verifique o ambiente de execução e os registos locais, depois tente novamente.",
   "task.media_tool_failed": "A ferramenta de média falhou. Verifique o registo de execução e tente novamente.",
   "task.media_tool_timeout": "A ferramenta de média excedeu o tempo. Tente a tarefa novamente.",
+  "task.gpu_out_of_memory": "Memória da GPU insuficiente. Feche outros aplicativos que usam a GPU ou tente um vídeo mais curto e tente novamente.",
   "task.media_tool_canceled": "A ferramenta de média foi cancelada.",
   "task.media_tool_invalid_params": "A ferramenta de média rejeitou os seus parâmetros. Verifique as opções da tarefa e tente novamente.",
   "task.erase_positions_missing": "A remoção não tem as posições de legendas OCR da extração. Esta tarefa mantém as entradas originais; tentar novamente não vai funcionar. Crie uma nova tarefa para extrair novamente.",

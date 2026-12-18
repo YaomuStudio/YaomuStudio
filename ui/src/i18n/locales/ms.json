@@ -238,6 +238,7 @@
   "task.media_tool_unavailable": "Alat media terbungkus tidak tersedia. Semak persekitaran masa jalan dan log tempatan, kemudian cuba semula.",
   "task.media_tool_failed": "Alat media gagal. Semak log pelaksanaan, kemudian cuba semula.",
   "task.media_tool_timeout": "Alat media tamat masa. Cuba tugasan semula.",
+  "task.gpu_out_of_memory": "Memori GPU tidak mencukupi. Tutup aplikasi lain yang menggunakan memori GPU atau cuba video yang lebih pendek dan cuba lagi.",
   "task.media_tool_canceled": "Alat media telah dibatalkan.",
   "task.media_tool_invalid_params": "Alat media menolak parameternya. Semak pilihan tugasan, kemudian cuba semula.",
   "task.erase_positions_missing": "Pemadaman tiada kedudukan sari kata OCR daripada langkah pengekstrakan. Tugasan ini mengekalkan input asal, jadi cuba semula tidak akan berjaya; cipta tugasan baharu untuk mengekstrak semula.",

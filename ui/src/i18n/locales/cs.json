@@ -238,6 +238,7 @@
   "task.media_tool_unavailable": "Přibalený mediální nástroj není k dispozici. Zkontrolujte běhové prostředí a místní protokoly a zkuste to znovu.",
   "task.media_tool_failed": "Mediální nástroj selhal. Zkontrolujte protokol spuštění a zkuste to znovu.",
   "task.media_tool_timeout": "Mediálnímu nástroji vypršel časový limit. Zkuste úlohu znovu.",
+  "task.gpu_out_of_memory": "Nedostatek paměti GPU. Zavřete aplikace využívající GPU paměť nebo zkuste kratší video a zkuste to znovu.",
   "task.media_tool_canceled": "Mediální nástroj byl zrušen.",
   "task.media_tool_invalid_params": "Mediální nástroj odmítl své parametry. Zkontrolujte volby úlohy a zkuste to znovu.",
   "task.erase_positions_missing": "Mazání postrádá pozice titulků OCR z kroku extrakce. Úloha si zachovává původní vstupy, takže opakování nemůže uspět; vytvořte novou úlohu a extrakci spusťte znovu.",

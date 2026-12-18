@@ -87,6 +87,26 @@ def load_serve_client():
                 sys.modules[name] = original
 
 
+class ClassificationTests(unittest.TestCase):
+    def test_cuda_mapping_failure_is_classified_as_gpu_oom(self) -> None:
+        module = load_serve_client()
+        client = object.__new__(module.ServeClient)
+        message, code = client._result_error(
+            {
+                "error": {
+                    "message": "inference failed: CUDA driver error: device not ready\nFailed to create GPU mapping",
+                    "code": "internal_error",
+                }
+            }
+        )
+        self.assertIn("device not ready", message)
+        self.assertEqual(code, "gpu_oom")
+        self.assertEqual(
+            module.ServeClient._classify_error("plain job failure", "internal_error"),
+            "internal_error",
+        )
+
+
 class ServeClientRetryTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:

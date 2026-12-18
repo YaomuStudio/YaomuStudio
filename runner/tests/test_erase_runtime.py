@@ -15,9 +15,11 @@ import _helpers  # noqa: F401  # 把 runner/src 加入 sys.path
 from yaomustudio_runner import subtitle_erase
 from yaomustudio_runner.capability_common import (
     CAPABILITY_BUSY,
+    CAPABILITY_GPU_OOM,
     CAPABILITY_TIMEOUT,
     CapabilityBusy,
     CapabilityCanceled,
+    CapabilityGpuOutOfMemory,
     CapabilityTimedOut,
 )
 
@@ -194,6 +196,12 @@ class WaitClientTests(unittest.TestCase):
         error = CapabilityBusy("字幕擦除网关繁忙，请稍后重试")
         self.assertEqual(error.code, CAPABILITY_BUSY)
         self.assertTrue(error.retryable)
+
+    def test_gpu_oom_client_exit_maps_to_gpu_oom_capability(self) -> None:
+        with self.assertRaises(CapabilityGpuOutOfMemory) as raised:
+            subtitle_erase._raise_for_client_exit(1, "gpu_oom")
+        self.assertEqual(raised.exception.code, CAPABILITY_GPU_OOM)
+        self.assertTrue(raised.exception.retryable)
 
 
 class CancelRemoteJobsTests(unittest.TestCase):

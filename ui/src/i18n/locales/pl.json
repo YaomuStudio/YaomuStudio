@@ -238,6 +238,7 @@
   "task.media_tool_unavailable": "Wbudowane narzędzie multimedialne jest niedostępne. Sprawdź środowisko uruchomieniowe i lokalne dzienniki, a następnie spróbuj ponownie.",
   "task.media_tool_failed": "Narzędzie multimedialne nie powiodło się. Sprawdź dziennik wykonania i spróbuj ponownie.",
   "task.media_tool_timeout": "Limit czasu narzędzia multimedialnego został przekroczony. Ponów zadanie.",
+  "task.gpu_out_of_memory": "Za mało pamięci GPU. Zamknij inne aplikacje korzystające z GPU lub spróbuj krótszego wideo i ponów próbę.",
   "task.media_tool_canceled": "Narzędzie multimedialne zostało anulowane.",
   "task.media_tool_invalid_params": "Narzędzie multimedialne odrzuciło swoje parametry. Sprawdź opcje zadania i spróbuj ponownie.",
   "task.erase_positions_missing": "Usuwanie nie ma pozycji napisów OCR z ekstrakcji. To zadanie zachowuje pierwotne dane wejściowe; ponowna próba nie może się udać. Utwórz nowe zadanie, aby ponownie wykonać ekstrakcję.",

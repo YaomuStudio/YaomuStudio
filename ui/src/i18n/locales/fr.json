@@ -238,6 +238,7 @@
   "task.media_tool_unavailable": "L’outil média intégré est indisponible. Vérifiez l’environnement d’exécution et les journaux locaux, puis réessayez.",
   "task.media_tool_failed": "L’outil média a échoué. Consultez le journal d’exécution puis réessayez.",
   "task.media_tool_timeout": "L’outil média a dépassé le délai. Réessayez la tâche.",
+  "task.gpu_out_of_memory": "Mémoire GPU insuffisante. Fermez les autres applications utilisant le GPU ou essayez une vidéo plus courte, puis réessayez.",
   "task.media_tool_canceled": "L’outil média a été annulé.",
   "task.media_tool_invalid_params": "L’outil média a rejeté ses paramètres. Vérifiez les options de la tâche puis réessayez.",
   "task.erase_positions_missing": "L'effacement manque des positions de sous-titres OCR issues de l'extraction. Cette tâche conserve ses entrées d'origine ; la relancer ne peut pas réussir. Créez une nouvelle tâche pour relancer l'extraction.",

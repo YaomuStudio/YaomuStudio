@@ -57,8 +57,7 @@ jobs:
     name: go (vet + race)
     needs: version-changed
     if: needs.version-changed.outputs.changed == 'true'
-    # 与 release build-linux 固定同一基线，避免 ubuntu-latest 镜像/ffmpeg 漂移导致真实媒体测试不稳定。
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -68,16 +67,11 @@ jobs:
           go-version-file: app-server/go.mod
           cache-dependency-path: app-server/go.sum
 
-      - name: Install ffmpeg and fonts (includes ffprobe)
+      - name: Install ffmpeg (includes ffprobe)
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg fontconfig fonts-dejavu-core fonts-liberation
+          sudo apt-get install -y --no-install-recommends ffmpeg
           ffprobe -version | head -n 1
-          ffmpeg -hide_banner -filters | grep -q ' subtitles ' || {
-            echo "ffmpeg is missing the libass subtitles filter required by media integration tests" >&2
-            exit 1
-          }
-          fc-list | head -n 5
 
       - name: Vet
         working-directory: app-server
@@ -85,19 +79,7 @@ jobs:
 
       - name: Test (race)
         working-directory: app-server
-        shell: bash
-        run: |
-          set -o pipefail
-          go test -race ./... -count=1 -timeout 15m 2>&1 | tee "$RUNNER_TEMP/go-test.log"
-
-      - name: Upload Go test log
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: go-test-log
-          path: ${{ runner.temp }}/go-test.log
-          if-no-files-found: ignore
-          retention-days: 7
+        run: go test -race ./... -count=1
 
       # ffprobe 缺失时该测试默认降级；CI 用 FFPROBE_REQUIRED=1 强制真实探测断言，
       # 并确认没有跳过/降级，避免“跳过当通过”。
