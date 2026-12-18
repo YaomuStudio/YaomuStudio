@@ -142,6 +142,8 @@ YaomuStudio Core / 本地复合脚本 ── HTTP(127.0.0.1) ──> flashserver
 - chat/responses 支持 SSE，`data: [DONE]` 结束。
 - 取消以 HTTP 断开为信号；flashserver 释放租约、取消上游请求。
 - 视频擦除等长任务用 `async` + job 轮询；同步超时返回 504 且任务后台继续。
+- 视频擦除的排队/运行/产物清理走 `DELETE /v1/video/erase/jobs/{id}`：排队任务可取消，运行中的模型任务不会中断，但必须显式清理以避免孤儿 job 占用单模型队列；调用方在超时、取消、失败与进程终止路径都需尝试清理。
+- 网关 `429 queue_full`、`503 server_busy/model_preparing/model_starting`、`409 model_busy` 按 `Retry-After` 做有界重试；到预算后返回明确可重试 busy 错误，不得伪装成超时。
 
 ## 10.1 跨平台文件路径边界（Path Mapping）
 

@@ -451,6 +451,16 @@ def _format_progress_event(event: Mapping[str, Any]) -> str | None:
             f"推理尺寸 {_int_value(event.get('width'))}x"
             f"{_int_value(event.get('height'))}"
         )
+    if kind == "shape":
+        frames = _int_value(event.get("frames"))
+        width = _int_value(event.get("width"))
+        height = _int_value(event.get("height"))
+        unique = _int_value(event.get("unique_shapes"))
+        repeated = "复用" if event.get("repeat") is True else "首次"
+        return (
+            f"擦除形状：{frames} 帧 {width}x{height}"
+            f"（{repeated}，已见 {unique} 种）"
+        )
     if kind == "job_submitted":
         job_id = _safe_token(event.get("job_id"))
         return f"擦除作业已提交：{job_id}" if job_id else "擦除作业已提交"

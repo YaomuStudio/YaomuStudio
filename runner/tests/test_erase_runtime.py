@@ -95,6 +95,34 @@ class ProgressTrackerTests(unittest.TestCase):
         err = subtitle_erase._format_progress_event({"event": "error", "code": "job_timeout"})
         self.assertEqual(err, "字幕擦除错误：job_timeout")
 
+    def test_shape_progress_reports_reuse_and_unique_count(self) -> None:
+        first = subtitle_erase._format_progress_event(
+            {
+                "event": "shape",
+                "frames": 33,
+                "width": 320,
+                "height": 208,
+                "steps": 12,
+                "iterations": 1,
+                "repeat": False,
+                "unique_shapes": 1,
+            }
+        )
+        self.assertIn("33 帧 320x208", first)
+        self.assertIn("首次", first)
+        self.assertIn("已见 1 种", first)
+        reuse = subtitle_erase._format_progress_event(
+            {
+                "event": "shape",
+                "frames": 33,
+                "width": 320,
+                "height": 208,
+                "repeat": True,
+                "unique_shapes": 2,
+            }
+        )
+        self.assertIn("复用", reuse)
+
 
 class WaitClientTests(unittest.TestCase):
     def setUp(self) -> None:

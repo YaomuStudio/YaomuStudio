@@ -22,7 +22,8 @@ vendored 自 commit `b0554172f00c48314687c093d273798e885b7786`（2026-11-20）�
   `YAOMU_ERASE_PROGRESS_FILE`（Runner 内部环境变量，不新增 CLI 参数）写入
   JSONL 安全进度，并在异常时记录错误码；同镜头相邻覆盖块间隙 ≤12 帧且合并跨度
   不超过有效分段上限时合并为同一推理段（间隙帧无 mask、回填保留原帧），并按
-  网关 `/info` 的 `max_frames` 动态收敛单段跨度。
+  网关 `/info` 的 `max_frames` 动态收敛单段跨度；进度额外记录 shape 首次/复用
+  与已见形状数，供真机评估 CUDA Graph 命中率（不改变推理输入）。
 - Runner 适配器以子进程调用 `video_subtitle_remover.py`，接口仅限
   `--frames-dir/--positions-file/--output-dir/--server-url/--model`
   （见 runner 门控测试白名单）。直连 FlashCLI serve 时 `--model` 留空；

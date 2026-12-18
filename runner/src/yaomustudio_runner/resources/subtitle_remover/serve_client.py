@@ -261,6 +261,8 @@ class ServeClient:
         self.inference_ms = 0.0
         self.server_e2e_ms = 0.0
         self.routes: set[str] = set()
+        # 仅统计形状键，便于真机评估 CUDA Graph 命中率；不保留帧数据。
+        self._shapes_seen: set[tuple[int, int, int, int, int]] = set()
 
     # --------------------------------------------------------------- helpers
     def _url(self, path: str) -> str:
@@ -522,6 +524,25 @@ class ServeClient:
             ])
             width, height = resize_w, resize_h
 
+        shape_key = (
+            count,
+            width,
+            height,
+            int(num_inference_steps),
+            int(iterations),
+        )
+        repeated_shape = shape_key in self._shapes_seen
+        self._shapes_seen.add(shape_key)
+        self._progress(
+            "shape",
+            frames=count,
+            width=width,
+            height=height,
+            steps=int(num_inference_steps),
+            iterations=int(iterations),
+            repeat=repeated_shape,
+            unique_shapes=len(self._shapes_seen),
+        )
         started = time.perf_counter()
         self._log(f"[serve] upload {count} frames {width}x{height}"
                   f"{' (' + label + ')' if label else ''}")
