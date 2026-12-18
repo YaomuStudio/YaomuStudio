@@ -23,6 +23,7 @@ import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 from urllib.parse import quote, urlsplit, urlunsplit
@@ -112,18 +113,22 @@ class ServeConfig:
     model: str = ""
     request_timeout: float = 300.0
     job_timeout: float = 3600.0
+    # 网关 busy（429/503/409 model_busy 等）的有界等待预算；到点后返回最后一次响应。
+    busy_timeout: float = 900.0
     poll_interval: float = 0.5
     retries: int = 2
     verify_tls: bool = True
     keep_jobs: bool = False
     user_agent: str = "video-subtitle-remover/1.0"
     log: Callable[[str], None] = print
+    progress: Optional[Callable[[dict[str, Any]], None]] = None
 
     def __post_init__(self) -> None:
         self.base_url = normalize_base_url(self.base_url)
         self.api_key = (self.api_key or "").strip()
         self.request_timeout = max(1.0, float(self.request_timeout))
         self.job_timeout = max(1.0, float(self.job_timeout))
+        self.busy_timeout = max(0.0, float(self.busy_timeout))
         self.poll_interval = max(0.05, float(self.poll_interval))
         self.retries = max(0, int(self.retries))
 
@@ -273,6 +278,15 @@ class ServeClient:
         except Exception:  # pragma: no cover - logging must never break a run
             pass
 
+    def _progress(self, event: str, **fields: Any) -> None:
+        callback = self.config.progress
+        if callback is None:
+            return
+        try:
+            callback({"event": event, **fields})
+        except Exception:  # pragma: no cover - progress must never break a run
+            pass
+
     @staticmethod
     def _error_payload(response: requests.Response) -> tuple[str, Optional[str], Any]:
         try:
@@ -301,34 +315,82 @@ class ServeClient:
                 status_code=response.status_code,
                 code="invalid_server_response") from exc
 
+    @staticmethod
+    def _error_code(response: requests.Response) -> Optional[str]:
+        try:
+            payload = response.json()
+        except ValueError:
+            return None
+        error = payload.get("error") if isinstance(payload, dict) else None
+        if isinstance(error, dict):
+            code = error.get("code")
+            return str(code) if code else None
+        return None
+
+    @classmethod
+    def _is_busy_response(cls, response: requests.Response) -> bool:
+        if response.status_code in (429, 502, 503, 504):
+            return True
+        return response.status_code == 409 and cls._error_code(response) == "model_busy"
+
+    @staticmethod
+    def _retry_after_seconds(response: requests.Response, attempt: int) -> float:
+        raw = (response.headers.get("Retry-After") or "").strip()
+        if raw:
+            try:
+                return max(0.0, float(raw))
+            except ValueError:
+                try:
+                    parsed = parsedate_to_datetime(raw)
+                    if parsed.tzinfo is not None:
+                        return max(0.0, parsed.timestamp() - time.time())
+                except (TypeError, ValueError, OverflowError):
+                    pass
+        return min(1.0 * (2 ** min(attempt, 4)), 15.0)
+
     def _request(self, method: str, url: str, *,
                  retry: bool = True, retry_connection: bool = True,
                  **kwargs: Any) -> requests.Response:
-        attempts = (self.config.retries + 1) if retry else 1
+        connection_attempts = (self.config.retries + 1) if retry_connection else 1
+        busy_deadline = time.monotonic() + (self.config.busy_timeout if retry else 0.0)
         last_error: Optional[Exception] = None
-        for attempt in range(attempts):
+        connection_attempt = 0
+        busy_attempt = 0
+        while True:
             try:
                 response = self.session.request(
                     method, url, verify=self.config.verify_tls, **kwargs)
             except (requests.ConnectionError, requests.Timeout) as exc:
                 last_error = exc
-                if retry_connection and attempt + 1 < attempts:
-                    time.sleep(min(2.0 * (attempt + 1), 8.0))
+                connection_attempt += 1
+                if retry_connection and connection_attempt < connection_attempts:
+                    wait = min(2.0 * connection_attempt, 8.0)
+                    self._log(f"[serve] connection failed; retrying in {wait:.1f}s")
+                    time.sleep(wait)
                     continue
                 raise ServeError(
                     f"cannot reach the FlashRT serve endpoint at "
                     f"{self.config.base_url}: {exc}",
                     code="connection_failed") from exc
-            if (retry and response.status_code in (429, 502, 503, 504)
-                    and attempt + 1 < attempts):
-                wait = min(2.0 * (attempt + 1), 8.0)
-                self._log(f"[serve] HTTP {response.status_code}; retrying in "
-                          f"{wait:.1f}s ({attempt + 1}/{attempts - 1})")
-                time.sleep(wait)
-                continue
+            if retry and self._is_busy_response(response):
+                remaining = busy_deadline - time.monotonic()
+                if remaining > 0:
+                    wait = max(0.05, min(
+                        self._retry_after_seconds(response, busy_attempt), remaining))
+                    code = self._error_code(response)
+                    self._log(
+                        f"[serve] HTTP {response.status_code}"
+                        f"{' ' + code if code else ''}; busy, retrying in {wait:.1f}s")
+                    self._progress(
+                        "busy_retry",
+                        status_code=response.status_code,
+                        code=code or "",
+                        wait_s=round(wait, 3),
+                    )
+                    time.sleep(wait)
+                    busy_attempt += 1
+                    continue
             return response
-        raise ServeError(f"request failed: {last_error}",
-                         code="connection_failed")
 
     # ------------------------------------------------------------------ API
     def health(self) -> dict[str, Any]:
@@ -501,42 +563,59 @@ class ServeClient:
                 status_code=response.status_code, code=code, payload=payload)
         payload = self._json(response, "erase response")
         job_id = str(payload.get("job_id") or payload.get("id") or "")
-        if response.status_code == 202 or payload.get("status") in (
-                "queued", "running"):
+        async_job = response.status_code == 202 or payload.get("status") in (
+            "queued", "running")
+        if async_job:
             if not job_id:
                 raise ServeError("server accepted the job but returned no job id",
                                  code="invalid_server_response")
             self._log(f"[serve] job {job_id} queued")
-            result = self._wait_for_job(job_id)
         else:
             result = payload
             job_id = str(result.get("job_id") or job_id or "")
-        if result.get("status") not in (None, "completed"):
-            message, code = self._result_error(result)
-            raise ServeError(message, code=code, job_id=job_id or None,
-                             payload=result)
+        if job_id:
+            self._progress(
+                "job_submitted", job_id=job_id, frames=count,
+                width=width, height=height)
+        elapsed_ms = 0.0
+        try:
+            if async_job:
+                result = self._wait_for_job(job_id)
+            if result.get("status") not in (None, "completed"):
+                message, code = self._result_error(result)
+                raise ServeError(message, code=code, job_id=job_id or None,
+                                 payload=result)
 
-        output = result.get("output") or {}
-        zip_url = output.get("zip_url")
-        if not zip_url:
-            raise ServeError(
-                "server result has no output.zip_url (did it return "
-                f"format={output.get('format')!r}?)", job_id=job_id or None,
-                payload=result)
-        self._log(f"[serve] download {zip_url}")
-        zip_bytes = self._download(zip_url)
-        frames_out = _decode_frames_zip(
-            zip_bytes, expected=count, expected_size=(width, height))
-        if (width, height) != (out_width, out_height):
-            frames_out = np.stack([
-                np.asarray(Image.fromarray(frame).resize((out_width, out_height), Image.Resampling.BILINEAR))
-                for frame in frames_out
-            ])
-            self._log(f"[serve] upscale result back to {out_width}x{out_height}")
+            output = result.get("output") or {}
+            zip_url = output.get("zip_url")
+            if not zip_url:
+                raise ServeError(
+                    "server result has no output.zip_url (did it return "
+                    f"format={output.get('format')!r}?)", job_id=job_id or None,
+                    payload=result)
+            self._log(f"[serve] download {zip_url}")
+            zip_bytes = self._download(zip_url)
+            frames_out = _decode_frames_zip(
+                zip_bytes, expected=count, expected_size=(width, height))
+            if (width, height) != (out_width, out_height):
+                frames_out = np.stack([
+                    np.asarray(Image.fromarray(frame).resize((out_width, out_height), Image.Resampling.BILINEAR))
+                    for frame in frames_out
+                ])
+                self._log(f"[serve] upscale result back to {out_width}x{out_height}")
+            elapsed_ms = round((time.perf_counter() - started) * 1000.0, 3)
+        except BaseException as exc:
+            if job_id and not self.config.keep_jobs:
+                self._progress(
+                    "job_cancel_requested", job_id=job_id,
+                    code=str(getattr(exc, "code", None) or type(exc).__name__))
+                self._delete_job(job_id)
+                self._progress("job_cancelled", job_id=job_id)
+            raise
 
-        elapsed_ms = round((time.perf_counter() - started) * 1000.0, 3)
         if job_id and not self.config.keep_jobs:
             self._delete_job(job_id)
+            self._progress("job_deleted", job_id=job_id)
         timing = result.get("timing") or {}
         self.calls += 1
         self.upload_bytes += upload_bytes
@@ -546,6 +625,13 @@ class ServeClient:
         route = str(result.get("route") or "")
         if route:
             self.routes.add(route)
+        self._progress(
+            "job_completed", job_id=job_id, frames=count,
+            width=width, height=height,
+            elapsed_s=round(elapsed_ms / 1000.0, 2),
+            inference_ms=round(float(timing.get("inference_ms") or 0.0), 1),
+            e2e_ms=round(float(timing.get("e2e_ms") or 0.0), 1),
+        )
         return ServeFrameResult(
             frames=frames_out, job_id=job_id, result=result,
             upload_bytes=upload_bytes, download_bytes=len(zip_bytes),
@@ -591,6 +677,8 @@ class ServeClient:
             status = str(result.get("status") or "")
             if status != last_status:
                 self._log(f"[serve] job {job_id}: {status or 'unknown'}")
+                self._progress(
+                    "job_status", job_id=job_id, status=status or "unknown")
                 last_status = status
             if status == "completed":
                 return result
@@ -629,6 +717,7 @@ class ServeClient:
         try:
             response = self._request(
                 "DELETE", self._url(f"/v1/video/erase/jobs/{job_id}"),
+                retry=False,
                 timeout=(min(10.0, self.config.request_timeout),
                          min(30.0, self.config.request_timeout)))
             if response.status_code not in (200, 404):
