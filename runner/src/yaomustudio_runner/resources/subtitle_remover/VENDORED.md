@@ -15,14 +15,6 @@ vendored 自 commit `b0554172f00c48314687c093d273798e885b7786`（2026-11-20）�
 - 本地增量（2026-12-08，待上游同步）：`serve_client.py` 支持 `model`
   （给自定义路径追加网关 `?model=` 选择器），`video_subtitle_remover.py`
   增加 `--model`；同步上游后删除本条。
-- 本地增量（2026-12-18，待上游同步）：`serve_client.py` 对 429/503 与
-  `409 model_busy` 按 `Retry-After` 做有界退避（`ServeConfig.busy_timeout`），
-  超时/取消/失败时 DELETE 远端作业，并通过 `ServeConfig.progress` 输出不含
-  字幕文本的进度事件；`video_subtitle_remover.py` 读取
-  `YAOMU_ERASE_PROGRESS_FILE`（Runner 内部环境变量，不新增 CLI 参数）写入
-  JSONL 安全进度，并在异常时记录错误码；同镜头相邻覆盖块间隙 ≤12 帧且合并跨度
-  不超过有效分段上限时合并为同一推理段（间隙帧无 mask、回填保留原帧），并按
-  网关 `/info` 的 `max_frames` 动态收敛单段跨度。
 - Runner 适配器以子进程调用 `video_subtitle_remover.py`，接口仅限
   `--frames-dir/--positions-file/--output-dir/--server-url/--model`
   （见 runner 门控测试白名单）。直连 FlashCLI serve 时 `--model` 留空；

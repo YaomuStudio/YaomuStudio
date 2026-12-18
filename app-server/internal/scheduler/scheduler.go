@@ -1550,14 +1550,6 @@ func errorInfoFor(task domain.Task, result execadapter.Result) *domain.ErrorInfo
 		code = domain.ErrorCodeWorkerExited
 		messageKey = "task.media_tool_timeout"
 		retryable = true
-	case "CAPABILITY_TIMEOUT":
-		code = domain.ErrorCodeWorkerExited
-		messageKey = "task.media_tool_timeout"
-		retryable = true
-	case "CAPABILITY_BUSY":
-		code = domain.ErrorCodeResourceExhausted
-		messageKey = "error.resource_busy"
-		retryable = true
 	case "MEDIA_TOOL_CANCELED":
 		code = domain.ErrorCodeWorkerExited
 		messageKey = "task.media_tool_canceled"

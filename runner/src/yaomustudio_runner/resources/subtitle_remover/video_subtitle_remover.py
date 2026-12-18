@@ -26,12 +26,10 @@ import json
 import os
 import shutil
 import sys
-import threading
-import time
 from bisect import bisect_left, bisect_right
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait, as_completed
 from pathlib import Path
-from typing import Any, Dict, List, NamedTuple, Optional, Sequence, Set, Tuple
+from typing import Dict, List, NamedTuple, Optional, Sequence, Set, Tuple
 
 import numpy as np
 import scipy.ndimage
@@ -48,75 +46,11 @@ CROP_GRID_PX = 2 * VAE_SCALE_FACTOR_SPATIAL  # 16
 
 DEFAULT_NUM_INFERENCE_STEPS = 12
 DEFAULT_SEED = 42
-DEFAULT_GAP_MERGE_FRAMES = 12
 
 # 模型根目录（原版用于加载 diffusers 权重；serve 版不再使用，保留以兼容
 # 可能引用该常量的外部脚本/文档）。
 BASE_DIR = Path(__file__).resolve().parent
 MODEL_ROOT = BASE_DIR / "minimax-remover"
-
-PROGRESS_ENV = "YAOMU_ERASE_PROGRESS_FILE"
-_PROGRESS_KEYS = frozenset(
-    {
-        "job_id",
-        "status",
-        "code",
-        "wait_s",
-        "frames",
-        "width",
-        "height",
-        "crop_width",
-        "crop_height",
-        "index",
-        "total",
-        "units",
-        "subtitle_items",
-        "elapsed_s",
-        "inference_ms",
-        "e2e_ms",
-        "status_code",
-    }
-)
-
-
-class EraseProgress:
-    """只写结构化、无字幕文本的安全进度 JSONL；供 Runner 读取与日志上报。"""
-
-    def __init__(self, path: Optional[Path]) -> None:
-        self._path = path
-        self._lock = threading.Lock()
-
-    @classmethod
-    def from_env(cls) -> "EraseProgress":
-        raw = str(os.environ.get(PROGRESS_ENV, "")).strip()
-        return cls(Path(raw) if raw else None)
-
-    def emit(self, event: str, **fields: Any) -> None:
-        if self._path is None:
-            return
-        record: Dict[str, Any] = {"event": str(event)}
-        for key, value in fields.items():
-            if key not in _PROGRESS_KEYS or value is None:
-                continue
-            if isinstance(value, str):
-                value = "".join(ch for ch in value if 32 <= ord(ch) < 127)[:128]
-            record[key] = value
-        line = json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n"
-        try:
-            with self._lock:
-                self._path.parent.mkdir(parents=True, exist_ok=True)
-                with self._path.open("a", encoding="utf-8") as handle:
-                    handle.write(line)
-                    handle.flush()
-        except OSError:
-            pass
-
-    def record(self, payload: Dict[str, Any]) -> None:
-        if not isinstance(payload, dict):
-            return
-        event = str(payload.get("event") or "unknown")
-        fields = {k: v for k, v in payload.items() if k != "event"}
-        self.emit(event, **fields)
 
 
 def collect_frame_files(frames_dir: Path) -> List[Path]:
@@ -802,33 +736,6 @@ def _should_split_scene_items(
     return union_area / sum_area > max_merge_area_ratio
 
 
-def _merge_covered_blocks(
-    blocks: List[List[int]],
-    merge_gap_frames: int,
-    max_core_frames: int,
-) -> List[List[int]]:
-    """合并同镜头内间隙很小的相邻覆盖块，减少推理段数量。
-
-    合并后跨度不超过 max_core_frames；间隙帧会进入推理窗口但无 mask，
-    回填时保留原帧。merge_gap_frames<=0 时保持旧的逐连续段切块行为。
-    """
-    if merge_gap_frames <= 0 or len(blocks) <= 1:
-        return blocks
-    merged: List[List[int]] = []
-    current = list(blocks[0])
-    for block in blocks[1:]:
-        gap = block[0] - current[-1] - 1
-        span = block[-1] - current[0] + 1
-        within_span = max_core_frames <= 0 or span <= max_core_frames
-        if 0 <= gap <= merge_gap_frames and within_span:
-            current = list(range(current[0], block[-1] + 1))
-        else:
-            merged.append(current)
-            current = list(block)
-    merged.append(current)
-    return merged
-
-
 def _build_scene_segments(
     item_list: List[Dict],
     covered_fns: List[int],
@@ -838,8 +745,6 @@ def _build_scene_segments(
     scene_lo: int,
     scene_hi: int,
     scene_ordinal: int,
-    merge_gap_frames: int = 0,
-    max_core_frames: int = 0,
 ) -> List[Tuple[List[Dict], List[Path], int, int, int, int]]:
     """把镜头内覆盖帧按连续段切块，再按 segment_frames 分块，产出工作单元。"""
     units: List[Tuple[List[Dict], List[Path], int, int, int, int]] = []
@@ -849,21 +754,12 @@ def _build_scene_segments(
             blocks[-1].append(fn)
         else:
             blocks.append([fn])
-    limits = [value for value in (segment_frames, max_core_frames) if value > 0]
-    merge_limit = min(limits) if limits else 0
-    blocks = _merge_covered_blocks(blocks, merge_gap_frames, merge_limit)
     for block in blocks:
         n = len(block)
         max_seg = n if segment_frames <= 0 else segment_frames
         for offset in range(0, n, max_seg):
             chunk_fns = block[offset : offset + max_seg]
-            seg_paths = [
-                image_paths[frame_to_idx[fn]]
-                for fn in chunk_fns
-                if fn in frame_to_idx
-            ]
-            if not seg_paths:
-                continue
+            seg_paths = [image_paths[frame_to_idx[fn]] for fn in chunk_fns]
             global_start_idx = frame_to_idx[chunk_fns[0]]
             units.append(
                 (item_list, seg_paths, global_start_idx, scene_ordinal, scene_lo, scene_hi)
@@ -878,8 +774,6 @@ def _iter_subtitle_work_units(
     frame_expand_frames: int = 0,
     scenes: Optional[Sequence[Dict]] = None,
     max_merge_area_ratio: float = 6.0,
-    gap_merge_frames: int = 0,
-    max_core_frames: int = 0,
 ) -> Tuple[List[Tuple[List[Dict], List[Path], int, int, int, int]], Set[int], int]:
     """
     按镜头（场景）为单位生成推理工作单元：默认同一镜头内出现的所有字幕合并为一次擦除，
@@ -976,8 +870,6 @@ def _iter_subtitle_work_units(
                         scene_lo=scene_lo,
                         scene_hi=scene_hi,
                         scene_ordinal=scene_ordinal,
-                        merge_gap_frames=gap_merge_frames,
-                        max_core_frames=max_core_frames,
                     )
                 )
         else:
@@ -994,8 +886,6 @@ def _iter_subtitle_work_units(
                     scene_lo=scene_lo,
                     scene_hi=scene_hi,
                     scene_ordinal=scene_ordinal,
-                    merge_gap_frames=gap_merge_frames,
-                    max_core_frames=max_core_frames,
                 )
             )
 
@@ -1196,7 +1086,6 @@ def _process_one_segment(
     num_inference_steps: int = DEFAULT_NUM_INFERENCE_STEPS,
     seed: int = DEFAULT_SEED,
     request_label: str = "",
-    progress: Optional[EraseProgress] = None,
 ) -> List[Path]:
     """
     处理单个推理段：仅用 positions_for_mask 生成核心段 mask 与裁剪框。
@@ -1372,15 +1261,6 @@ def _process_one_segment(
         np.rint(masks_infer_np[..., 0] * 255.0), 0, 255
     ).astype(np.uint8)
     total_len = int(frames_infer.shape[0])
-    if progress is not None:
-        progress.emit(
-            "segment",
-            frames=total_len,
-            width=infer_w,
-            height=infer_h,
-            crop_width=crop_w,
-            crop_height=crop_h,
-        )
 
     serve_result = client.erase_frames(
         frames_infer,
@@ -1534,14 +1414,12 @@ def process_and_save_by_segments(
     frame_expand_frames: int = 0,
     scenes: Optional[Sequence[Dict]] = None,
     max_merge_area_ratio: float = 6.0,
-    gap_merge_frames: int = DEFAULT_GAP_MERGE_FRAMES,
     save_debug_inpaint: bool = False,
     text_mask: bool = False,
     text_mask_feather_px: int = 2,
     backfill_expansion_px: int = 0,
     num_inference_steps: int = DEFAULT_NUM_INFERENCE_STEPS,
     seed: int = DEFAULT_SEED,
-    progress: Optional[EraseProgress] = None,
 ) -> None:
     """
     按镜头切分，每个镜头内出现的所有字幕合并为一次擦除（局部裁剪 + 16 倍数对齐）。
@@ -1575,23 +1453,6 @@ def process_and_save_by_segments(
         f"seed={seed}）"
     )
     feather_r = compute_feather_radius(orig_width, orig_height, blend_feather_radius)
-    server_max_frames = 0
-    try:
-        candidate = getattr(client, "max_frames", None)
-        if isinstance(candidate, (int, float)) and candidate > 0:
-            server_max_frames = int(candidate)
-    except Exception:
-        server_max_frames = 0
-    max_core_frames = (
-        max(1, server_max_frames - max(0, int(lookback_frames)) - 3)
-        if server_max_frames > 0
-        else 0
-    )
-    effective_segment_frames = segment_frames
-    if max_core_frames > 0 and (
-        effective_segment_frames <= 0 or effective_segment_frames > max_core_frames
-    ):
-        effective_segment_frames = max_core_frames
     scene_ranges = _normalize_scene_ranges(
         scenes, [int(p.stem) for p in image_paths]
     )
@@ -1600,14 +1461,8 @@ def process_and_save_by_segments(
         print(f"    镜头 {i}: 帧 [{s}, {e}]（{e - s + 1} 帧）")
     print(
         "  处理策略: 按镜头为单位，镜内出现的所有字幕默认合并一次擦除（各帧用自己的 mask）；"
-        f"同一镜头内连续覆盖帧超过 {effective_segment_frames if effective_segment_frames > 0 else '无限'} 帧时再分块"
+        f"同一镜头内连续覆盖帧超过 {segment_frames if segment_frames > 0 else '无限'} 帧时再分块"
     )
-    if gap_merge_frames > 0:
-        print(
-            f"  分段合并: 同镜头内相邻覆盖块间隙 <= {gap_merge_frames} 帧"
-            f"且合并跨度 <= {max_core_frames if max_core_frames > 0 else (effective_segment_frames if effective_segment_frames > 0 else '无限')} 帧时合并为同一推理段；"
-            "间隙帧无 mask、回填保留原帧"
-        )
     print(
         f"  合并回退: 若镜内字幕 bbox 并集面积/各条面积之和 > {max_merge_area_ratio}"
         "（裁剪区域过大），该镜头退回按字幕逐条擦除"
@@ -1636,21 +1491,11 @@ def process_and_save_by_segments(
     work_units, covered_frame_nums, num_subtitle_items = _iter_subtitle_work_units(
         positions,
         image_paths,
-        effective_segment_frames,
+        segment_frames,
         frame_expand_frames=frame_expand_frames,
         scenes=scenes,
         max_merge_area_ratio=max_merge_area_ratio,
-        gap_merge_frames=max(0, int(gap_merge_frames)),
-        max_core_frames=max_core_frames
-        or (effective_segment_frames if effective_segment_frames > 0 else 0),
     )
-    if progress is not None:
-        progress.emit(
-            "plan",
-            frames=num_frames,
-            subtitle_items=num_subtitle_items,
-            units=len(work_units),
-        )
 
     # 无字幕帧先复制到输出
     copied = 0
@@ -1690,14 +1535,6 @@ def process_and_save_by_segments(
             f" 擦除帧 [{start_fn}, {end_fn}]（{len(seg_paths)} 帧）..."
         )
 
-        if progress is not None:
-            progress.emit(
-                "unit_start",
-                index=unit_idx,
-                total=len(work_units),
-                frames=len(seg_paths),
-            )
-
         remaining = seg_paths
         cursor_global = global_start_idx
         debug_dir = output_dir / "_debug_model_output" if save_debug_inpaint else None
@@ -1730,7 +1567,6 @@ def process_and_save_by_segments(
                     f"unit {unit_idx}/{len(work_units)} "
                     f"scene {scene_ordinal}"
                 ),
-                progress=progress,
             )
             if not unfinished:
                 break
@@ -1748,8 +1584,6 @@ def process_and_save_by_segments(
                 i for i, p in enumerate(image_paths) if int(p.stem) == remain_fn
             )
             print(f"    推理输出不足，从帧 {remain_fn} 起重试剩余 {len(remaining)} 帧")
-        if progress is not None:
-            progress.emit("unit_done", index=unit_idx, total=len(work_units))
 
     summary = getattr(client, "summary", None)
     if callable(summary):
@@ -2033,7 +1867,6 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> None:
     args = parse_args()
-    progress = EraseProgress.from_env()
 
     frames_dir = Path(args.frames_dir)
     positions_path = Path(args.positions_file)
@@ -2129,7 +1962,6 @@ def main() -> None:
             verify_tls=not args.insecure,
             keep_jobs=args.keep_remote_jobs,
             log=lambda message: print(message, flush=True),
-            progress=progress.record,
         )
     except ServeError as exc:
         raise SystemExit(f"错误: 无效的 --server-url: {exc}") from exc
@@ -2138,7 +1970,6 @@ def main() -> None:
         health = client.health()
         info = client.info()
     except ServeError as exc:
-        progress.emit("error", code=exc.code or "gateway_unreachable")
         if exc.status_code == 401:
             raise SystemExit(
                 f"错误: FlashRT serve 鉴权失败 (401): {exc}\n"
@@ -2188,10 +2019,8 @@ def main() -> None:
             backfill_expansion_px=args.backfill_expansion_px,
             num_inference_steps=args.num_inference_steps,
             seed=args.seed,
-            progress=progress,
         )
     except ServeError as exc:
-        progress.emit("error", code=exc.code or "serve_error")
         print(f"\n错误: FlashRT serve 调用失败: {exc}", file=sys.stderr)
         if exc.job_id:
             print(
@@ -2202,7 +2031,6 @@ def main() -> None:
             )
         raise SystemExit(1) from exc
     except KeyboardInterrupt:
-        progress.emit("error", code="cancelled")
         print(
             "\n已中断。已提交到服务端的任务会继续完成并按 serve 的保留策略清理；"
             "输出目录可能只写入了部分帧。",
