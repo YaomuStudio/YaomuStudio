@@ -160,6 +160,20 @@ class ServeClientRetryTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(len(session.calls), 2)
 
+    def test_shape_telemetry_reports_first_and_reuse(self) -> None:
+        events: list[dict] = []
+        client = self.make_client(FakeSession([]), progress=events.append)
+        first = client._record_shape(frames=33, width=320, height=208, steps=12, iterations=1)
+        second = client._record_shape(frames=33, width=320, height=208, steps=12, iterations=1)
+        different = client._record_shape(frames=33, width=384, height=208, steps=12, iterations=1)
+        self.assertFalse(first)
+        self.assertTrue(second)
+        self.assertFalse(different)
+        self.assertEqual(
+            [(event["repeat"], event["unique_shapes"]) for event in events],
+            [(False, 1), (True, 1), (False, 2)],
+        )
+
     def test_delete_job_does_not_wait_for_busy_retry(self) -> None:
         session = FakeSession(
             [

@@ -289,6 +289,31 @@ class ServeClient:
         except Exception:  # pragma: no cover - progress must never break a run
             pass
 
+    def _record_shape(
+        self,
+        *,
+        frames: int,
+        width: int,
+        height: int,
+        steps: int,
+        iterations: int,
+    ) -> bool:
+        """记录形状键并返回是否已见过；不改变推理输入，只用于命中率遥测。"""
+        shape_key = (frames, width, height, steps, iterations)
+        repeated = shape_key in self._shapes_seen
+        self._shapes_seen.add(shape_key)
+        self._progress(
+            "shape",
+            frames=frames,
+            width=width,
+            height=height,
+            steps=steps,
+            iterations=iterations,
+            repeat=repeated,
+            unique_shapes=len(self._shapes_seen),
+        )
+        return repeated
+
     @staticmethod
     def _error_payload(response: requests.Response) -> tuple[str, Optional[str], Any]:
         try:
@@ -524,24 +549,12 @@ class ServeClient:
             ])
             width, height = resize_w, resize_h
 
-        shape_key = (
-            count,
-            width,
-            height,
-            int(num_inference_steps),
-            int(iterations),
-        )
-        repeated_shape = shape_key in self._shapes_seen
-        self._shapes_seen.add(shape_key)
-        self._progress(
-            "shape",
+        self._record_shape(
             frames=count,
             width=width,
             height=height,
             steps=int(num_inference_steps),
             iterations=int(iterations),
-            repeat=repeated_shape,
-            unique_shapes=len(self._shapes_seen),
         )
         started = time.perf_counter()
         self._log(f"[serve] upload {count} frames {width}x{height}"
