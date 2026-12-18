@@ -56,6 +56,7 @@ const emit = defineEmits<{
   (e: "add"): void;
   (e: "rerun", id: string): void;
   (e: "submit"): void;
+  (e: "cancel"): void;
 }>();
 
 const effectiveFps = computed(() => (props.fps > 0 ? props.fps : 30));
@@ -206,6 +207,15 @@ function stepFrame(block: EraseBlock, field: "start" | "end", delta: number): vo
         @click="emit('submit')"
       >
         {{ t("mcs.erase.submit") }}
+      </YmButton>
+      <YmButton
+        v-if="busy"
+        variant="secondary"
+        size="md"
+        data-testid="erase-cancel"
+        @click="emit('cancel')"
+      >
+        {{ t("common.cancel") }}
       </YmButton>
     </div>
 

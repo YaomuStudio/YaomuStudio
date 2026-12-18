@@ -134,6 +134,10 @@ const selectedEraseBlockId = ref<string | null>(null);
 /** 源视频帧率：优先从 04 的 positions 产物读取，读不到时按 30fps 显示。 */
 const projectFps = ref(30);
 const eraseBusy = ref(false);
+/** 轮询代次：取消或离开页面后让旧轮询主动退出，不把任务误判为失败。 */
+let erasePollGeneration = 0;
+let activeEraseTaskIds: string[] = [];
+let eraseCancelRequested = false;
 /** 每个选框的本地运行态：提交/重跑后更新，不写入 revision 契约。 */
 const eraseBlockRunState = ref<Record<string, EraseBlockRunState>>({});
 const eraseBlockBusy = ref<Record<string, boolean>>({});
@@ -2434,13 +2438,28 @@ async function runEraseTasks(
   }
   setEraseRunState(relevantIds, "running");
   eraseStatus.value = messageNotice("mcs.erase.running");
-  const deadline = Date.now() + 10 * 60 * 1000;
+  if (eraseCancelRequested) {
+    for (const taskId of result.taskIds) {
+      try {
+        await api.cancelTask(taskId);
+      } catch {
+        // 任务可能已结束；取消是尽力而为。
+      }
+    }
+    return false;
+  }
+  const generation = ++erasePollGeneration;
   const pending = new Set(result.taskIds);
+  activeEraseTaskIds = [...pending];
   let failed = false;
-  while (pending.size > 0 && Date.now() < deadline) {
+  // 以后端任务终态为准持续轮询；不在前端伪造 10 分钟超时。
+  while (pending.size > 0) {
     await delay(1500);
+    if (generation !== erasePollGeneration) return false;
     for (const taskId of [...pending]) {
+      if (generation !== erasePollGeneration) return false;
       const task = await api.getTask(taskId);
+      if (generation !== erasePollGeneration) return false;
       const ids = blocksByTask.get(taskId) ?? relevantIds;
       if (task.status === "SUCCEEDED") {
         setEraseRunState(ids, "done");
@@ -2450,16 +2469,10 @@ async function runEraseTasks(
         failed = true;
         pending.delete(taskId);
       }
+      activeEraseTaskIds = [...pending];
     }
   }
-  if (pending.size > 0) {
-    for (const taskId of pending) {
-      setEraseRunState(blocksByTask.get(taskId) ?? relevantIds, "failed");
-    }
-    eraseError.value = messageNotice("mcs.erase.timeout");
-    eraseStatus.value = null;
-    return false;
-  }
+  activeEraseTaskIds = [];
   await load({ force: true });
   stageMode.value = "final";
   stageCurrentMs.value = 0;
@@ -2472,6 +2485,27 @@ async function runEraseTasks(
   eraseStatus.value = messageNotice("mcs.erase.done");
   notice.value = messageNotice("mcs.erase.done");
   return true;
+}
+
+async function cancelEraseTasks(): Promise<void> {
+  if (!eraseBusy.value) return;
+  eraseCancelRequested = true;
+  erasePollGeneration += 1;
+  const taskIds = [...activeEraseTaskIds];
+  activeEraseTaskIds = [];
+  for (const taskId of taskIds) {
+    try {
+      await api.cancelTask(taskId);
+    } catch {
+      // 任务可能已结束；取消是尽力而为，不覆盖真实终态。
+    }
+  }
+  const blockIds = eraseBlocks.value
+    .map((block) => block.id)
+    .filter((id): id is string => Boolean(id));
+  setEraseRunState(blockIds, "idle");
+  eraseStatus.value = null;
+  eraseError.value = null;
 }
 
 async function submitEraseBlocks(): Promise<void> {
@@ -2488,6 +2522,7 @@ async function submitEraseBlocks(): Promise<void> {
     eraseError.value = messageNotice("mcs.erase.failed");
     return;
   }
+  eraseCancelRequested = false;
   eraseBusy.value = true;
   eraseError.value = null;
   eraseStatus.value = messageNotice("mcs.erase.submitting");
@@ -2541,6 +2576,7 @@ async function rerunEraseBlock(id: string): Promise<void> {
     eraseError.value = messageNotice("mcs.erase.failed");
     return;
   }
+  eraseCancelRequested = false;
   eraseBusy.value = true;
   eraseError.value = null;
   eraseStatus.value = messageNotice("mcs.erase.submitting");
@@ -2743,6 +2779,9 @@ onBeforeUnmount(() => {
   window.removeEventListener("beforeunload", onBeforeUnload);
   clearSaveTimer();
   stopRemixPolling();
+  erasePollGeneration += 1;
+  activeEraseTaskIds = [];
+  eraseCancelRequested = false;
   reviewsSeq += 1;
   if (undoTimer !== undefined) clearTimeout(undoTimer);
 });
@@ -3087,6 +3126,7 @@ onBeforeUnmount(() => {
             @seek-frame="seekStageFrame"
             @rerun="rerunEraseBlock"
             @submit="submitEraseBlocks"
+            @cancel="cancelEraseTasks"
           />
         </div>
       </aside>

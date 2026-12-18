@@ -20,6 +20,7 @@ from .capability_common import (
     CapabilityCanceled,
     CapabilityFailed,
     CapabilityInvalidParams,
+    CapabilityTimedOut,
     CapabilityUnavailable,
 )
 from .execution_log import FLASHCLI_OUTPUT_OMITTED
@@ -314,6 +315,7 @@ class ManagedFlashCliProcess:
         *,
         cancel_event: threading.Event,
         timeout_s: float,
+        timeout_label: str = "FlashCLI",
         term_grace_s: float = 1.0,
         kill_grace_s: float = 5.0,
         poll_s: float = 0.05,
@@ -334,8 +336,8 @@ class ManagedFlashCliProcess:
                 confirmed = self.terminate(
                     term_grace_s=term_grace_s, kill_grace_s=kill_grace_s
                 )
-                raise CapabilityFailed(
-                    f"FlashCLI 超时（{timeout_s:.0f}s）"
+                raise CapabilityTimedOut(
+                    f"{timeout_label} 超时（{timeout_s:.0f}s）"
                     + ("" if confirmed else "；进程树未确认退出")
                 )
             time.sleep(min(poll_s, remaining))

@@ -55,6 +55,24 @@ func TestErrorInfoForCapabilityCodes(t *testing.T) {
 			retryable:  true,
 			wantAction: []domain.ID{"retry_task"},
 		},
+		{
+			name:       "erase timeout maps to retryable media timeout",
+			task:       domain.Task{NodeKey: domain.NodeKeyErase},
+			result:     capabilityResult("CAPABILITY_TIMEOUT", true),
+			wantCode:   domain.ErrorCodeWorkerExited,
+			wantKey:    "task.media_tool_timeout",
+			retryable:  true,
+			wantAction: []domain.ID{"retry_task"},
+		},
+		{
+			name:       "erase gateway busy maps to resource exhausted",
+			task:       domain.Task{NodeKey: domain.NodeKeyErase},
+			result:     capabilityResult("CAPABILITY_BUSY", true),
+			wantCode:   domain.ErrorCodeResourceExhausted,
+			wantKey:    "error.resource_busy",
+			retryable:  true,
+			wantAction: []domain.ID{"retry_task"},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

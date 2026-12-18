@@ -21,6 +21,8 @@ _CONTROL_CHARS = frozenset("\x00\n\r")
 
 CAPABILITY_INVALID_PARAMS = "CAPABILITY_INVALID_PARAMS"
 CAPABILITY_FAILED = "CAPABILITY_FAILED"
+CAPABILITY_TIMEOUT = "CAPABILITY_TIMEOUT"
+CAPABILITY_BUSY = "CAPABILITY_BUSY"
 CAPABILITY_CANCELED = "CAPABILITY_CANCELED"
 CAPABILITY_UNAVAILABLE = "CAPABILITY_UNAVAILABLE"
 
@@ -51,6 +53,16 @@ class CapabilityInvalidParams(CapabilityError):
 
 class CapabilityFailed(CapabilityError):
     code = CAPABILITY_FAILED
+
+
+class CapabilityTimedOut(CapabilityError):
+    code = CAPABILITY_TIMEOUT
+    retryable = True
+
+
+class CapabilityBusy(CapabilityError):
+    code = CAPABILITY_BUSY
+    retryable = True
 
 
 class CapabilityCanceled(CapabilityError):

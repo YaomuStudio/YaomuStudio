@@ -25,15 +25,20 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
 from .capability_common import (
+    CapabilityBusy,
     CapabilityCanceled,
     CapabilityError,
     CapabilityFailed,
     CapabilityInvalidParams,
+    CapabilityTimedOut,
     CapabilityUnavailable,
     artifact_entry,
     device_environ,
@@ -57,8 +62,18 @@ DEFAULT_GATEWAY_URL = "http://127.0.0.1:8790"
 DEFAULT_GATEWAY_MODEL = "zibojia/minimax-remover"
 ENV_GATEWAY_URL = "FLASHCLI_OPENAI_BASE_URL"
 ENV_GATEWAY_MODEL = "FLASHCLI_ERASE_MODEL"
-# 网关冷启动可能返回 503 model_starting/model_preparing；客户端按退避重试。
-GATEWAY_MAX_RETRIES = 60
+ENV_ERASE_PROGRESS_FILE = "YAOMU_ERASE_PROGRESS_FILE"
+PROGRESS_POLL_S = 0.5
+_BUSY_ERROR_CODES = frozenset(
+    {
+        "server_busy",
+        "queue_full",
+        "model_preparing",
+        "model_starting",
+        "model_busy",
+        "not_ready",
+    }
+)
 _WORK_DIR_NAME = "_subtitle_erase"
 _CLIENT_SCRIPT = "video_subtitle_remover.py"
 _PACKAGE_NAME = "subtitle_remover"
@@ -393,6 +408,234 @@ def wait_erase_serve_ready(
             raise CapabilityFailed("擦除网关就绪检查超时")
         time.sleep(0.5)
 
+
+
+def _safe_token(value: object, *, limit: int = 64) -> str:
+    text = "".join(
+        ch for ch in str(value or "")
+        if ch.isascii() and (ch.isalnum() or ch in "_.:-")
+    )
+    return text[:limit]
+
+
+def _int_value(value: object) -> int:
+    try:
+        return int(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return 0
+
+
+def _float_value(value: object) -> float:
+    try:
+        return float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _format_progress_event(event: Mapping[str, Any]) -> str | None:
+    kind = str(event.get("event") or "")
+    if kind == "plan":
+        return (
+            f"擦除计划：字幕 {_int_value(event.get('subtitle_items'))} 条，"
+            f"拆成 {_int_value(event.get('units'))} 个推理段"
+        )
+    if kind == "unit_start":
+        return (
+            f"擦除进度：第 {_int_value(event.get('index'))}/"
+            f"{_int_value(event.get('total'))} 段，"
+            f"{_int_value(event.get('frames'))} 帧"
+        )
+    if kind == "segment":
+        return (
+            f"擦除推理段：{_int_value(event.get('frames'))} 帧，"
+            f"推理尺寸 {_int_value(event.get('width'))}x"
+            f"{_int_value(event.get('height'))}"
+        )
+    if kind == "job_submitted":
+        job_id = _safe_token(event.get("job_id"))
+        return f"擦除作业已提交：{job_id}" if job_id else "擦除作业已提交"
+    if kind == "job_status":
+        job_id = _safe_token(event.get("job_id"))
+        status = _safe_token(event.get("status")) or "unknown"
+        return f"擦除作业状态：{job_id} → {status}" if job_id else f"擦除作业状态：{status}"
+    if kind == "busy_retry":
+        status_code = _int_value(event.get("status_code"))
+        code = _safe_token(event.get("code")) or "busy"
+        wait_s = _float_value(event.get("wait_s"))
+        return (
+            f"擦除网关繁忙：HTTP {status_code} {code}，"
+            f"等待 {wait_s:.1f}s 后重试"
+        )
+    if kind == "job_completed":
+        job_id = _safe_token(event.get("job_id"))
+        frames = _int_value(event.get("frames"))
+        elapsed_s = _float_value(event.get("elapsed_s"))
+        return f"擦除作业完成：{job_id}，{frames} 帧，耗时 {elapsed_s:.1f}s"
+    if kind == "job_cancelled":
+        job_id = _safe_token(event.get("job_id"))
+        return f"擦除作业已清理：{job_id}" if job_id else "擦除作业已清理"
+    if kind == "error":
+        code = _safe_token(event.get("code")) or "unknown"
+        return f"字幕擦除错误：{code}"
+    return None
+
+
+class _EraseProgressTracker:
+    """增量读取安全进度 JSONL，并跟踪当前活跃的远端 job。"""
+
+    def __init__(self, path: Path) -> None:
+        self._path = path
+        self._offset = 0
+        self._active: set[str] = set()
+        self._last_error_code = ""
+        self._lock = threading.Lock()
+
+    def poll(self) -> tuple[list[dict[str, Any]], bool]:
+        with self._lock:
+            try:
+                data = self._path.read_bytes()
+            except OSError:
+                return [], False
+            if len(data) <= self._offset:
+                return [], False
+            chunk = data[self._offset:]
+            lines = chunk.split(b"\n")
+            complete = lines[:-1]
+            if not complete:
+                return [], False
+            self._offset += sum(len(line) + 1 for line in complete)
+            events: list[dict[str, Any]] = []
+            for raw in complete:
+                raw = raw.strip()
+                if not raw:
+                    continue
+                try:
+                    payload = json.loads(raw.decode("utf-8"))
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    continue
+                if not isinstance(payload, dict):
+                    continue
+                kind = str(payload.get("event") or "")
+                job_id = _safe_token(payload.get("job_id"))
+                if kind == "job_submitted" and job_id:
+                    self._active.add(job_id)
+                elif kind in ("job_deleted", "job_cancelled") and job_id:
+                    self._active.discard(job_id)
+                elif kind == "error":
+                    self._last_error_code = _safe_token(payload.get("code"))
+                events.append(payload)
+            return events, True
+
+    def active_job_ids(self) -> list[str]:
+        with self._lock:
+            return sorted(self._active)
+
+    def last_error_code(self) -> str:
+        with self._lock:
+            return self._last_error_code
+
+
+def _log_progress_events(
+    events: list[dict[str, Any]],
+    log: Callable[[str, str], None] | None,
+) -> None:
+    if log is None:
+        return
+    for event in events:
+        message = _format_progress_event(event)
+        if message:
+            log("runner", message)
+
+
+def _flush_progress(
+    tracker: _EraseProgressTracker | None,
+    log: Callable[[str, str], None] | None,
+) -> None:
+    if tracker is None:
+        return
+    events, _ = tracker.poll()
+    _log_progress_events(events, log)
+
+
+def _wait_client_with_progress(
+    client: ManagedFlashCliProcess,
+    *,
+    cancel_event: threading.Event,
+    tracker: _EraseProgressTracker | None,
+    idle_timeout_s: float,
+    hard_timeout_s: float,
+    log: Callable[[str, str], None] | None,
+) -> int:
+    poll = getattr(client, "poll", None)
+    if not callable(poll):
+        return client.wait(cancel_event=cancel_event, timeout_s=idle_timeout_s)
+    started = time.monotonic()
+    last_activity = started
+    while True:
+        if cancel_event.is_set():
+            client.terminate()
+            raise CapabilityCanceled("擦除执行已取消")
+        code = poll()
+        if tracker is not None:
+            events, advanced = tracker.poll()
+            _log_progress_events(events, log)
+            if advanced:
+                last_activity = time.monotonic()
+        if code is not None:
+            _flush_progress(tracker, log)
+            return code
+        now = time.monotonic()
+        if now - started >= hard_timeout_s:
+            confirmed = client.terminate()
+            raise CapabilityTimedOut(
+                f"字幕擦除超时（总耗时 {hard_timeout_s:.0f}s）"
+                + ("" if confirmed else "；进程树未确认退出")
+            )
+        if now - last_activity >= idle_timeout_s:
+            confirmed = client.terminate()
+            raise CapabilityTimedOut(
+                f"字幕擦除超时（{idle_timeout_s:.0f}s 无进展）"
+                + ("" if confirmed else "；进程树未确认退出")
+            )
+        time.sleep(PROGRESS_POLL_S)
+
+
+def _cancel_remote_jobs(
+    base_url: str,
+    model: str,
+    job_ids: list[str],
+    *,
+    env: Mapping[str, str],
+    log: Callable[[str, str], None] | None,
+) -> None:
+    if not job_ids:
+        return
+    token = str(
+        env.get("FLASHCLI_API_KEY")
+        or env.get("MINIMAX_REMOVER_API_KEY")
+        or ""
+    ).strip()
+    for job_id in job_ids:
+        path = "/v1/video/erase/jobs/" + urllib.parse.quote(job_id, safe="")
+        if model:
+            path += "?model=" + urllib.parse.quote(model, safe="")
+        request = urllib.request.Request(
+            base_url.rstrip("/") + path, method="DELETE"
+        )
+        request.add_header("Accept", "application/json")
+        if token:
+            request.add_header("Authorization", f"Bearer {token}")
+        try:
+            with urllib.request.urlopen(request, timeout=5.0) as response:
+                response.read(256)
+        except urllib.error.HTTPError as exc:
+            if exc.code != 404 and log is not None:
+                log("runner", f"擦除远端作业清理返回 HTTP {int(exc.code)}")
+        except (urllib.error.URLError, TimeoutError, OSError):
+            if log is not None:
+                log("runner", "擦除远端作业清理未能确认")
+    if log is not None:
+        log("runner", f"擦除远端作业清理：已请求取消 {len(job_ids)} 个")
 
 
 def _read_media_duration(video_path: str, ffprobe_bin: str | None) -> float:
@@ -792,12 +1035,16 @@ class SubtitleEraseAdapter:
         tools = resolve_execution_tools(env)
         if explicit_timeout is None:
             duration_s = _read_media_duration(input_path, tools.ffprobe)
-            timeout_s = min(
+            phase_timeout_s = float(min(
                 MAX_TIMEOUT_S,
                 max(DEFAULT_TIMEOUT_S, int(duration_s * ERASE_TIMEOUT_FACTOR)),
-            )
+            ))
+            idle_timeout_s = phase_timeout_s
+            hard_timeout_s = float(MAX_TIMEOUT_S)
         else:
-            timeout_s = explicit_timeout
+            phase_timeout_s = float(explicit_timeout)
+            idle_timeout_s = float(explicit_timeout)
+            hard_timeout_s = float(explicit_timeout)
         base_url = resolve_gateway_url(env)
         model = resolve_gateway_model(params.get("erase_model"), env)
 
@@ -812,12 +1059,17 @@ class SubtitleEraseAdapter:
         heartbeat_stop = threading.Event()
         heartbeat = _start_heartbeat(log, heartbeat_stop)
         client: ManagedFlashCliProcess | None = None
+        tracker: _EraseProgressTracker | None = None
         try:
             if work_dir.exists():
                 shutil.rmtree(work_dir, ignore_errors=True)
             work_dir.mkdir(parents=True, exist_ok=True)
             frames_dir = work_dir / "frames"
             erased_dir = work_dir / "erased"
+            progress_path = work_dir / "progress.jsonl"
+            tracker = _EraseProgressTracker(progress_path)
+            env = dict(env)
+            env[ENV_ERASE_PROGRESS_FILE] = str(progress_path)
 
             if log is not None:
                 log("runner", "擦除抽帧开始")
@@ -831,7 +1083,7 @@ class SubtitleEraseAdapter:
                 video_path=input_path,
                 frames_dir=frames_dir,
                 fps=fps,
-                timeout_s=float(timeout_s),
+                timeout_s=phase_timeout_s,
             )
             if active_cancel.is_set():
                 raise CapabilityCanceled("擦除执行已取消")
@@ -887,11 +1139,20 @@ class SubtitleEraseAdapter:
             client.start()
             if log is not None:
                 log("runner", "启动随包字幕擦除客户端")
-            code = client.wait(
+            code = _wait_client_with_progress(
+                client,
                 cancel_event=active_cancel,
-                timeout_s=float(timeout_s),
+                tracker=tracker,
+                idle_timeout_s=idle_timeout_s,
+                hard_timeout_s=hard_timeout_s,
+                log=log,
             )
             if code != 0:
+                error_code = tracker.last_error_code()
+                if error_code in _BUSY_ERROR_CODES:
+                    raise CapabilityBusy("字幕擦除网关繁忙，请稍后重试")
+                if error_code in ("job_timeout", "request_timeout"):
+                    raise CapabilityTimedOut(f"字幕擦除超时（{error_code}）")
                 raise CapabilityFailed(f"subtitle_remover 退出码 {code}")
             if active_cancel.is_set():
                 raise CapabilityCanceled("擦除执行已取消")
@@ -907,7 +1168,7 @@ class SubtitleEraseAdapter:
                 source_video=input_path,
                 output_path=erased_abs,
                 fps=fps,
-                timeout_s=float(timeout_s),
+                timeout_s=phase_timeout_s,
             )
             if base_path is not None:
                 if log is not None:
@@ -919,7 +1180,7 @@ class SubtitleEraseAdapter:
                     positions_path=positions_path,
                     fps=fps,
                     output_path=clean_abs,
-                    timeout_s=float(timeout_s),
+                    timeout_s=phase_timeout_s,
                 )
             if log is not None:
                 log("runner", "擦除完成，干净视频已生成")
@@ -932,6 +1193,19 @@ class SubtitleEraseAdapter:
                     "cuda_visible_devices": env.get("CUDA_VISIBLE_DEVICES"),
                 },
             }
+        except BaseException:
+            _flush_progress(tracker, log)
+            if tracker is not None:
+                active_jobs = tracker.active_job_ids()
+                if active_jobs:
+                    _cancel_remote_jobs(
+                        base_url,
+                        model,
+                        active_jobs,
+                        env=env,
+                        log=log,
+                    )
+            raise
         finally:
             heartbeat_stop.set()
             if heartbeat is not None:
