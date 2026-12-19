@@ -238,7 +238,7 @@
   "task.media_tool_unavailable": "內建媒體工具不可用，請檢查執行環境與本地日誌後重試。",
   "task.media_tool_failed": "媒體工具執行失敗，請查看執行日誌後重試。",
   "task.media_tool_timeout": "媒體工具執行逾時，請重試任務。",
-  "task.gpu_out_of_memory": "顯示記憶體不足。請關閉佔用顯示記憶體的程式，或改用更短的影片後重試。",
+  "task.gpu_out_of_memory": "GPU 顯示記憶體或模型處理程序資源已耗盡。請先重試；若反覆發生，請重新啟動應用程式或模型閘道後再試，或改用更短的影片。",
   "task.media_tool_canceled": "媒體工具已取消。",
   "task.media_tool_invalid_params": "媒體工具參數無效，請檢查任務選項後重試。",
   "task.erase_positions_missing": "擦除缺少擷取步驟的 OCR 字幕位置。此任務沿用建立時的輸入，原地重試無法通過；請重新建立任務以重新擷取字幕位置。",

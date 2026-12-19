@@ -238,7 +238,7 @@
   "task.media_tool_unavailable": "Alat media bawaan tidak tersedia. Periksa lingkungan runtime dan log lokal, lalu coba lagi.",
   "task.media_tool_failed": "Alat media gagal. Periksa log eksekusi, lalu coba lagi.",
   "task.media_tool_timeout": "Alat media kehabisan waktu. Coba lagi tugasnya.",
-  "task.gpu_out_of_memory": "Memori GPU tidak cukup. Tutup aplikasi lain yang memakai memori GPU atau coba video yang lebih pendek lalu coba lagi.",
+  "task.gpu_out_of_memory": "Memori GPU atau sumber daya proses model habis. Coba lagi terlebih dahulu; jika terus terjadi, mulai ulang aplikasi atau gateway model lalu coba lagi, atau gunakan video yang lebih pendek.",
   "task.media_tool_canceled": "Alat media dibatalkan.",
   "task.media_tool_invalid_params": "Alat media menolak parameternya. Periksa opsi tugas, lalu coba lagi.",
   "task.erase_positions_missing": "Penghapusan tidak memiliki posisi subtitle OCR dari langkah ekstraksi. Tugas ini mempertahankan input aslinya; mencoba lagi tidak akan berhasil. Buat tugas baru untuk mengekstrak ulang.",

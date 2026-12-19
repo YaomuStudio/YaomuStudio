@@ -238,7 +238,7 @@
   "task.media_tool_unavailable": "Det medfølgende medieværktøj er utilgængeligt. Kontrollér kørselsmiljøet og de lokale logger, og prøv igen.",
   "task.media_tool_failed": "Medieværktøjet mislykkedes. Kontrollér udførelsesloggen, og prøv igen.",
   "task.media_tool_timeout": "Medieværktøjet fik timeout. Prøv opgaven igen.",
-  "task.gpu_out_of_memory": "GPU-hukommelse er utilstrækkelig. Luk andre GPU-apps, eller prøv en kortere video, og prøv igen.",
+  "task.gpu_out_of_memory": "GPU-hukommelse eller modelprocessens ressourcer er opbrugt. Prøv igen først; hvis det fortsætter, skal du genstarte appen eller modelgaten og prøve igen, eller bruge en kortere video.",
   "task.media_tool_canceled": "Medieværktøjet blev annulleret.",
   "task.media_tool_invalid_params": "Medieværktøjet afviste sine parametre. Kontrollér opgaveindstillingerne, og prøv igen.",
   "task.erase_positions_missing": "Sletning mangler OCR-undertekstpositioner fra udtrækket. Opgaven beholder de oprindelige input, så et nyt forsøg kan ikke lykkes; opret en ny opgave for at udtrække igen.",

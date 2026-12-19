@@ -238,7 +238,7 @@
   "task.media_tool_unavailable": "La herramienta de medios integrada no está disponible. Revisa el entorno de ejecución y los registros locales, y reintenta.",
   "task.media_tool_failed": "La herramienta de medios falló. Revisa el registro de ejecución y reintenta.",
   "task.media_tool_timeout": "La herramienta de medios agotó el tiempo de espera. Reintenta la tarea.",
-  "task.gpu_out_of_memory": "Memoria de GPU insuficiente. Cierra otras aplicaciones que usen la GPU o prueba con un vídeo más corto y vuelve a intentarlo.",
+  "task.gpu_out_of_memory": "Se agotaron la memoria de la GPU o los recursos del proceso del modelo. Reintenta primero; si se repite, reinicia la aplicación o la puerta de enlace del modelo y vuelve a intentarlo, o usa un vídeo más corto.",
   "task.media_tool_canceled": "La herramienta de medios fue cancelada.",
   "task.media_tool_invalid_params": "La herramienta de medios rechazó sus parámetros. Revisa las opciones de la tarea y reintenta.",
   "task.erase_positions_missing": "Falta la posición de subtítulos OCR de la extracción para el borrado. Esta tarea conserva sus entradas originales; reintentarla no funcionará. Crea una tarea nueva para volver a extraer.",

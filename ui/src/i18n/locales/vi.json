@@ -238,7 +238,7 @@
   "task.media_tool_unavailable": "Công cụ phương tiện tích hợp không khả dụng. Kiểm tra môi trường thời gian chạy và nhật ký cục bộ, rồi thử lại.",
   "task.media_tool_failed": "Công cụ phương tiện thất bại. Kiểm tra nhật ký thực thi, rồi thử lại.",
   "task.media_tool_timeout": "Công cụ phương tiện đã quá thời gian chờ. Thử lại tác vụ.",
-  "task.gpu_out_of_memory": "Bộ nhớ GPU không đủ. Hãy đóng các ứng dụng khác đang dùng GPU hoặc thử video ngắn hơn rồi thử lại.",
+  "task.gpu_out_of_memory": "Bộ nhớ GPU hoặc tài nguyên tiến trình mô hình đã cạn. Hãy thử lại trước; nếu lặp lại, hãy khởi động lại ứng dụng hoặc cổng mô hình rồi thử lại, hoặc dùng video ngắn hơn.",
   "task.media_tool_canceled": "Công cụ phương tiện đã bị hủy.",
   "task.media_tool_invalid_params": "Công cụ phương tiện từ chối tham số của nó. Kiểm tra tùy chọn tác vụ, rồi thử lại.",
   "task.erase_positions_missing": "Xóa phụ đề thiếu vị trí OCR từ bước trích xuất. Tác vụ này giữ nguyên đầu vào ban đầu nên thử lại sẽ không thành công; hãy tạo tác vụ mới để trích xuất lại.",

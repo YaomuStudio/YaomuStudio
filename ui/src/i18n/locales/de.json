@@ -238,7 +238,7 @@
   "task.media_tool_unavailable": "Das mitgelieferte Medientool ist nicht verfügbar. Prüfe die Laufzeitumgebung und lokalen Logs und versuche es erneut.",
   "task.media_tool_failed": "Das Medientool ist fehlgeschlagen. Prüfe das Ausführungslog und versuche es erneut.",
   "task.media_tool_timeout": "Das Medientool hat das Zeitlimit überschritten. Versuche die Aufgabe erneut.",
-  "task.gpu_out_of_memory": "GPU-Speicher ist unzureichend. Schließen Sie andere GPU-Apps oder versuchen Sie ein kürzeres Video und wiederholen Sie den Vorgang.",
+  "task.gpu_out_of_memory": "GPU-Speicher oder Ressourcen des Modellprozesses sind erschöpft. Versuchen Sie es zuerst erneut; wenn es wiederholt auftritt, starten Sie die App oder das Modell-Gateway neu und versuchen Sie es erneut, oder verwenden Sie ein kürzeres Video.",
   "task.media_tool_canceled": "Das Medientool wurde abgebrochen.",
   "task.media_tool_invalid_params": "Das Medientool hat die Parameter abgelehnt. Prüfe die Taskoptionen und versuche es erneut.",
   "task.erase_positions_missing": "Für das Löschen fehlen OCR-Untertitelpositionen aus der Extraktion. Diese Aufgabe behält ihre ursprünglichen Eingaben; ein erneuter Versuch kann nicht erfolgreich sein. Erstellen Sie eine neue Aufgabe, um die Extraktion erneut auszuführen.",
