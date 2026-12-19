@@ -159,6 +159,52 @@ class EraseBatchingTests(unittest.TestCase):
         )
         self.assertEqual([len(unit[1]) for unit in work_units], [30, 30, 30, 10])
 
+    def test_default_policy_merges_scattered_items_in_same_scene(self) -> None:
+        positions = [
+            {
+                "start_frame": 1,
+                "end_frame": 10,
+                "bbox": [0, 0, 100, 50],
+                "text": "watermark",
+            },
+            {
+                "start_frame": 1,
+                "end_frame": 10,
+                "bbox": [900, 900, 1000, 950],
+                "text": "subtitle",
+            },
+        ]
+        work_units, covered, subtitle_count = self.module._iter_subtitle_work_units(
+            positions,
+            frames(10),
+            114,
+            gap_merge_frames=12,
+            max_core_frames=114,
+        )
+        self.assertEqual(len(work_units), 1)
+        self.assertEqual(subtitle_count, 2)
+        self.assertEqual(covered, set(range(1, 11)))
+        self.assertEqual(
+            [int(path.stem) for path in work_units[0][1]],
+            list(range(1, 11)),
+        )
+
+    def test_canonical_shape_buckets(self) -> None:
+        portrait = self.module._canonical_inference_canvas(1080, 1920, 103680)
+        self.assertEqual(portrait, (240, 432))
+        self.assertLessEqual(portrait[0] * portrait[1], 103680)
+        landscape = self.module._canonical_inference_canvas(1920, 1080, 103680)
+        self.assertIsNotNone(landscape)
+        self.assertGreater(landscape[0], landscape[1])
+        self.assertLessEqual(landscape[0] * landscape[1], 103680)
+        self.assertIsNone(self.module._canonical_inference_canvas(1080, 1920, 0))
+        self.assertEqual(self.module._canonical_frame_bucket(69, 121), 121)
+        self.assertEqual(self.module._canonical_frame_bucket(9, 121), 121)
+        self.assertEqual(self.module._canonical_frame_bucket(57, 81), 81)
+        self.assertEqual(self.module._canonical_frame_bucket(9, 81), 81)
+        self.assertEqual(self.module._canonical_frame_bucket(57, None), 121)
+        self.assertEqual(self.module._canonical_frame_bucket(130, 121), 130)
+
 
 if __name__ == "__main__":
     unittest.main()

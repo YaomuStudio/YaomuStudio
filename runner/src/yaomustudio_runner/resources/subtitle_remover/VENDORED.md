@@ -24,6 +24,14 @@ vendored 自 commit `b0554172f00c48314687c093d273798e885b7786`（2026-11-20）�
   不超过有效分段上限时合并为同一推理段（间隙帧无 mask、回填保留原帧），并按
   网关 `/info` 的 `max_frames` 动态收敛单段跨度；进度额外记录 shape 首次/复用
   与已见形状数，供真机评估 CUDA Graph 命中率（不改变推理输入）。
+- 本地增量（2026-12-20，待上游同步）：默认按镜头合并全部字幕/水印为同一推理
+  单元（`--max-merge-area-ratio` 默认改为 0，不再因 bbox 并集面积比逐条拆分），
+  `--segment-frames` 默认 114（配合网关 `max_frames=121`）；新增 `--shape-bucket`
+  （默认开启）：把每个推理窗口放到按原视频方向与网关 `max_pixels` 计算的固定
+  推理画布并补齐到统一 4n+1 帧桶，使整条视频尽量共享同一 `(frames,height,width)`
+  形状以复用网关 CUDA Graph（未命中时捕获代价远高于推理）；`serve_client.py`
+  轮询单次读超时从 60s 放宽到 `min(300, request_timeout)`，避免长作业/首次捕获
+  被误判 `connection_failed`。
 - Runner 适配器以子进程调用 `video_subtitle_remover.py`，接口仅限
   `--frames-dir/--positions-file/--output-dir/--server-url/--model`
   （见 runner 门控测试白名单）。直连 FlashCLI serve 时 `--model` 留空；

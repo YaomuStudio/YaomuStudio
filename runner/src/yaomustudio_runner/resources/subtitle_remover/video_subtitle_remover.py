@@ -49,6 +49,13 @@ CROP_GRID_PX = 2 * VAE_SCALE_FACTOR_SPATIAL  # 16
 DEFAULT_NUM_INFERENCE_STEPS = 12
 DEFAULT_SEED = 42
 DEFAULT_GAP_MERGE_FRAMES = 12
+DEFAULT_SEGMENT_FRAMES = 114
+DEFAULT_MAX_FRAMES_FALLBACK = 121
+DEFAULT_SHAPE_BUCKET = True
+
+# 网关默认最多缓存 max_graphs=4 个 CUDA Graph；未命中形状时要重新捕获，
+# 代价远高于一次推理。把每次推理统一到同一画布/帧数后，整条视频只需捕获一次。
+FRAME_BUCKET_TEMPORAL = 4  # VAE 要求 4n+1 帧
 
 # 模型根目录（原版用于加载 diffusers 权重；serve 版不再使用，保留以兼容
 # 可能引用该常量的外部脚本/文档）。
@@ -881,7 +888,7 @@ def _iter_subtitle_work_units(
     segment_frames: int,
     frame_expand_frames: int = 0,
     scenes: Optional[Sequence[Dict]] = None,
-    max_merge_area_ratio: float = 6.0,
+    max_merge_area_ratio: float = 0.0,
     gap_merge_frames: int = 0,
     max_core_frames: int = 0,
 ) -> Tuple[List[Tuple[List[Dict], List[Path], int, int, int, int]], Set[int], int]:
@@ -1004,6 +1011,153 @@ def _iter_subtitle_work_units(
             )
 
     return work_units, covered_frame_nums, num_subtitle_items
+
+
+def _floor16(value: int) -> int:
+    return max(16, (int(value) // CROP_GRID_PX) * CROP_GRID_PX)
+
+
+def _canonical_inference_canvas(
+    orig_width: int, orig_height: int, max_pixels: Optional[int]
+) -> Optional[Tuple[int, int]]:
+    """按素材方向把裁剪结果规整到一张固定推理画布（16 的倍数，面积不超限）。
+
+    画布形状只由原视频方向与网关 max_pixels 决定；具体字幕/水印裁剪会按比例
+    放入画布并居中，空余区域用边缘像素/零 mask 补齐。这样整条视频所有推理
+    请求共享同一 (frames, height, width)，命中网关 CUDA Graph 缓存。
+    """
+    if not max_pixels or max_pixels <= 0:
+        return None
+    limit = int(max_pixels)
+    if orig_width <= 0 or orig_height <= 0:
+        return None
+    aspect = max(0.05, min(20.0, float(orig_width) / float(orig_height)))
+    width = _floor16(int((limit * aspect) ** 0.5))
+    height = _floor16(limit // width)
+    while width * height > limit and (width > CROP_GRID_PX or height > CROP_GRID_PX):
+        if width >= height and width > CROP_GRID_PX:
+            width -= CROP_GRID_PX
+        elif height > CROP_GRID_PX:
+            height -= CROP_GRID_PX
+        else:
+            break
+    if width * height > limit:
+        return None
+    # 尽量把面积用满（补齐 16 的余量），保持接近原视频宽高比。
+    while (width + CROP_GRID_PX) * height <= limit:
+        width += CROP_GRID_PX
+    while width * (height + CROP_GRID_PX) <= limit and abs(
+        width / float(height + CROP_GRID_PX) - aspect
+    ) < abs(width / float(height) - aspect):
+        height += CROP_GRID_PX
+    return width, height
+
+
+def _canonical_frame_bucket(
+    num_frames: int, max_frames: Optional[int]
+) -> int:
+    """返回能容纳 num_frames 的统一 4n+1 帧桶；不超过网关 max_frames。"""
+    cap = int(max_frames) if max_frames and max_frames > 0 else DEFAULT_MAX_FRAMES_FALLBACK
+    cap = max(1, ((cap - 1) // FRAME_BUCKET_TEMPORAL) * FRAME_BUCKET_TEMPORAL + 1)
+    if num_frames > cap:
+        return int(num_frames)
+    return cap
+
+
+def _client_positive_int(client: Any, name: str) -> Optional[int]:
+    try:
+        value = getattr(client, name, None)
+        if isinstance(value, bool):
+            return None
+        if isinstance(value, (int, float)) and value > 0:
+            return int(value)
+    except Exception:
+        return None
+    return None
+
+
+class _BucketLayout(NamedTuple):
+    canvas_w: int
+    canvas_h: int
+    dst_w: int
+    dst_h: int
+    off_x: int
+    off_y: int
+    target_frames: int
+
+
+def _resize_rgb_frame(frame: np.ndarray, width: int, height: int) -> np.ndarray:
+    if frame.shape[1] == width and frame.shape[0] == height:
+        return np.ascontiguousarray(frame)
+    img = Image.fromarray(frame, mode="RGB").resize(
+        (width, height), Image.Resampling.BILINEAR
+    )
+    return np.asarray(img, dtype=np.uint8)
+
+
+def _layout_on_canvas(
+    frames: np.ndarray,
+    masks_u8: np.ndarray,
+    canvas_w: int,
+    canvas_h: int,
+    target_frames: int,
+) -> Tuple[np.ndarray, np.ndarray, _BucketLayout]:
+    """把裁剪帧/mask 等比缩放进固定画布并补齐时间维到 target_frames。"""
+    n, src_h, src_w, _ = frames.shape
+    scale = min(canvas_w / float(src_w), canvas_h / float(src_h))
+    dst_w = max(1, min(canvas_w, int(round(src_w * scale))))
+    dst_h = max(1, min(canvas_h, int(round(src_h * scale))))
+    off_x = (canvas_w - dst_w) // 2
+    off_y = (canvas_h - dst_h) // 2
+    pad_l, pad_r = off_x, canvas_w - off_x - dst_w
+    pad_t, pad_b = off_y, canvas_h - off_y - dst_h
+
+    resized_frames = np.empty((n, dst_h, dst_w, 3), dtype=np.uint8)
+    resized_masks = np.empty((n, dst_h, dst_w), dtype=np.uint8)
+    for i in range(n):
+        resized_frames[i] = _resize_rgb_frame(frames[i], dst_w, dst_h)
+        if dst_w == src_w and dst_h == src_h:
+            resized_masks[i] = masks_u8[i]
+        else:
+            resized_masks[i] = np.asarray(
+                Image.fromarray(masks_u8[i], mode="L").resize(
+                    (dst_w, dst_h), Image.Resampling.NEAREST
+                ),
+                dtype=np.uint8,
+            )
+
+    frames_canvas = np.pad(
+        resized_frames,
+        ((0, 0), (pad_t, pad_b), (pad_l, pad_r), (0, 0)),
+        mode="edge",
+    )
+    masks_canvas = np.pad(
+        resized_masks,
+        ((0, 0), (pad_t, pad_b), (pad_l, pad_r)),
+        mode="constant",
+        constant_values=0,
+    )
+    if n < target_frames:
+        extra = target_frames - n
+        frames_canvas = np.concatenate(
+            [frames_canvas, np.repeat(frames_canvas[-1:], extra, axis=0)], axis=0
+        )
+        masks_canvas = np.concatenate(
+            [masks_canvas, np.repeat(masks_canvas[-1:], extra, axis=0)], axis=0
+        )
+    elif n > target_frames:
+        frames_canvas = frames_canvas[:target_frames]
+        masks_canvas = masks_canvas[:target_frames]
+    layout = _BucketLayout(
+        canvas_w=canvas_w,
+        canvas_h=canvas_h,
+        dst_w=dst_w,
+        dst_h=dst_h,
+        off_x=off_x,
+        off_y=off_y,
+        target_frames=target_frames,
+    )
+    return frames_canvas, masks_canvas, layout
 
 
 class CropPlan(NamedTuple):
@@ -1201,6 +1355,7 @@ def _process_one_segment(
     seed: int = DEFAULT_SEED,
     request_label: str = "",
     progress: Optional[EraseProgress] = None,
+    shape_bucket: bool = DEFAULT_SHAPE_BUCKET,
 ) -> List[Path]:
     """
     处理单个推理段：仅用 positions_for_mask 生成核心段 mask 与裁剪框。
@@ -1362,20 +1517,62 @@ def _process_one_segment(
     # ── 步骤 5：裁剪并推理（FlashRT serve） ─────────────────────────────────
     frames_crop = frames_window[:, y1:y2, x1:x2, :]
     masks_crop_np = masks_window[:, y1:y2, x1:x2, :]
+    real_window_len = len(window_paths)
 
-    if pad_ph > 0 or pad_pw > 0:
-        frames_infer = pad_frames_bottom_right(frames_crop, pad_ph, pad_pw)
-        masks_infer_np = pad_masks_bottom_right(masks_crop_np, pad_ph, pad_pw)
+    max_pixels = _client_positive_int(client, "max_pixels")
+    server_max_frames = _client_positive_int(client, "max_frames")
+    canvas: Optional[Tuple[int, int]] = None
+    if shape_bucket and max_pixels is not None:
+        canvas = _canonical_inference_canvas(
+            orig_width, orig_height, max_pixels
+        )
+        if canvas is not None:
+            bucket_frames = _canonical_frame_bucket(
+                real_window_len, server_max_frames
+            )
+            if bucket_frames < real_window_len:
+                canvas = None
+
+    layout: Optional[_BucketLayout] = None
+    if canvas is not None:
+        canvas_w, canvas_h = canvas
+        frames_real = frames_crop[:real_window_len]
+        masks_real_np = masks_crop_np[:real_window_len]
+        if pad_ph > 0 or pad_pw > 0:
+            frames_real = pad_frames_bottom_right(frames_real, pad_ph, pad_pw)
+            masks_real_np = pad_masks_bottom_right(masks_real_np, pad_ph, pad_pw)
+        masks_real_u8 = np.clip(
+            np.rint(masks_real_np[..., 0] * 255.0), 0, 255
+        ).astype(np.uint8)
+        frames_infer, masks_infer_u8, layout = _layout_on_canvas(
+            frames_real,
+            masks_real_u8,
+            canvas_w,
+            canvas_h,
+            bucket_frames,
+        )
+        total_len = int(frames_infer.shape[0])
+        infer_w, infer_h = canvas_w, canvas_h
+        req_label = request_label or (
+            f"frames[{win_start_fn},{win_end_fn}] {canvas_w}x{canvas_h}"
+        )
     else:
-        frames_infer = frames_crop
-        masks_infer_np = masks_crop_np
+        if pad_ph > 0 or pad_pw > 0:
+            frames_infer = pad_frames_bottom_right(frames_crop, pad_ph, pad_pw)
+            masks_infer_np = pad_masks_bottom_right(masks_crop_np, pad_ph, pad_pw)
+        else:
+            frames_infer = frames_crop
+            masks_infer_np = masks_crop_np
+        # 原 pipeline 先做 ``mask > 0`` 再膨胀，serve 端用 mask_threshold=0 复现；
+        # mask 以 0..255 灰度 PNG 上传，文字 alpha 在 0.08 以上，量化不会丢失。
+        masks_infer_u8 = np.clip(
+            np.rint(masks_infer_np[..., 0] * 255.0), 0, 255
+        ).astype(np.uint8)
+        total_len = int(frames_infer.shape[0])
+        req_label = request_label or (
+            f"frames[{win_start_fn},{win_end_fn}] {infer_w}x{infer_h}"
+        )
 
-    # 原 pipeline 先做 ``mask > 0`` 再膨胀，serve 端用 mask_threshold=0 复现；
-    # mask 以 0..255 灰度 PNG 上传，文字 alpha 在 0.08 以上，量化不会丢失。
-    masks_infer_u8 = np.clip(
-        np.rint(masks_infer_np[..., 0] * 255.0), 0, 255
-    ).astype(np.uint8)
-    total_len = int(frames_infer.shape[0])
     if progress is not None:
         progress.emit(
             "segment",
@@ -1393,22 +1590,39 @@ def _process_one_segment(
         iterations=pipeline_mask_iterations,
         seed=seed,
         mask_threshold=0,
-        label=request_label or (
-            f"frames[{win_start_fn},{win_end_fn}] {infer_w}x{infer_h}"
-        ),
+        label=req_label,
     )
-    inpainted_result_u8 = serve_result.frames
-    if inpainted_result_u8.shape != (total_len, infer_h, infer_w, 3):
+    returned = serve_result.frames
+    if returned.shape != (total_len, infer_h, infer_w, 3):
         raise ServeError(
-            f"serve returned shape {inpainted_result_u8.shape}, expected "
+            f"serve returned shape {returned.shape}, expected "
             f"{(total_len, infer_h, infer_w, 3)}",
             job_id=serve_result.job_id, code="invalid_server_output",
         )
     print(f"    serve: {serve_result.summary()}")
 
+    if layout is not None:
+        result_real = returned[
+            :real_window_len,
+            layout.off_y : layout.off_y + layout.dst_h,
+            layout.off_x : layout.off_x + layout.dst_w,
+            :,
+        ]
+        if (layout.dst_w, layout.dst_h) != (crop_w, crop_h):
+            inpainted_result_u8 = np.empty(
+                (real_window_len, crop_h, crop_w, 3), dtype=np.uint8
+            )
+            for wi in range(real_window_len):
+                inpainted_result_u8[wi] = _resize_rgb_frame(
+                    result_real[wi], crop_w, crop_h
+                )
+        else:
+            inpainted_result_u8 = result_real
+    else:
+        inpainted_result_u8 = returned
+
     # ── 步骤 6：回填核心段；后补若有 mask 一并写出 ───────────────────────────
     proc_len = inpainted_result_u8.shape[0]
-    real_window_len = len(window_paths)
 
     if save_debug_inpaint and debug_dir is not None:
         debug_dir.mkdir(parents=True, exist_ok=True)
@@ -1469,6 +1683,11 @@ def _process_one_segment(
         if float(masks_window[wi].max()) > 0:
             save_indices.append(wi)
 
+    # 相邻帧常共享完全相同 mask（同一条静态字幕），复用已算好的 alpha，
+    # 避免每帧对整块 crop 重复做膨胀/羽化（输出完全一致）。
+    cached_alpha_mask: Optional[np.ndarray] = None
+    cached_alpha: Optional[np.ndarray] = None
+
     with ThreadPoolExecutor(max_workers=save_workers) as ex:
         for wi in save_indices:
             if wi >= proc_len:
@@ -1492,19 +1711,28 @@ def _process_one_segment(
                 inpainted_crop_u8 = inpainted_result_u8[wi, :crop_h, :crop_w, :]
                 arr_u8 = frames_window[wi].copy()
                 mask_crop = masks_crop_np[wi, :, :, 0]
-                if text_mask:
-                    alpha = build_alpha_from_mask(
-                        mask_crop, mask_dilate_iterations, feather_r
-                    )
+                if (
+                    cached_alpha is not None
+                    and cached_alpha_mask is not None
+                    and np.array_equal(mask_crop, cached_alpha_mask)
+                ):
+                    alpha = cached_alpha
                 else:
-                    ramp_px = (
-                        backfill_expansion_px
-                        if backfill_expansion_px > 0
-                        else crop_fixed_expansion_px
-                    )
-                    alpha = build_blend_alpha(
-                        mask_crop, mask_dilate_iterations, feather_r, ramp_px
-                    )
+                    if text_mask:
+                        alpha = build_alpha_from_mask(
+                            mask_crop, mask_dilate_iterations, feather_r
+                        )
+                    else:
+                        ramp_px = (
+                            backfill_expansion_px
+                            if backfill_expansion_px > 0
+                            else crop_fixed_expansion_px
+                        )
+                        alpha = build_blend_alpha(
+                            mask_crop, mask_dilate_iterations, feather_r, ramp_px
+                        )
+                    cached_alpha_mask = mask_crop
+                    cached_alpha = alpha
                 region_orig = arr_u8[y1:y2, x1:x2, :]
                 arr_u8[y1:y2, x1:x2, :] = blend_inpainted_crop(
                     region_orig, inpainted_crop_u8, alpha
@@ -1529,7 +1757,7 @@ def process_and_save_by_segments(
     orig_width: int,
     orig_height: int,
     output_dir: Path,
-    segment_frames: int = 75,
+    segment_frames: int = DEFAULT_SEGMENT_FRAMES,
     crop_fixed_expansion_px: int = 25,
     lookback_frames: int = 8,
     mask_dilate_iterations: int = 1,
@@ -1537,7 +1765,7 @@ def process_and_save_by_segments(
     pipeline_mask_iterations: int = 1,
     frame_expand_frames: int = 0,
     scenes: Optional[Sequence[Dict]] = None,
-    max_merge_area_ratio: float = 6.0,
+    max_merge_area_ratio: float = 0.0,
     gap_merge_frames: int = DEFAULT_GAP_MERGE_FRAMES,
     save_debug_inpaint: bool = False,
     text_mask: bool = False,
@@ -1546,6 +1774,7 @@ def process_and_save_by_segments(
     num_inference_steps: int = DEFAULT_NUM_INFERENCE_STEPS,
     seed: int = DEFAULT_SEED,
     progress: Optional[EraseProgress] = None,
+    shape_bucket: bool = DEFAULT_SHAPE_BUCKET,
 ) -> None:
     """
     按镜头切分，每个镜头内出现的所有字幕合并为一次擦除（局部裁剪 + 16 倍数对齐）。
@@ -1555,8 +1784,9 @@ def process_and_save_by_segments(
     1. 先用镜头检测结果把视频分成互不重叠的镜头；每一段推理只使用同一镜头内的帧；
     2. 以镜头为处理单位：镜头内所有字幕条目默认合并为一个推理任务，每帧按其所在的
        字幕条目生成 mask；覆盖帧在镜头内按连续段切块，块内超过 segment_frames 再分块；
-    3. 若合并后各字幕的 bbox 并集面积 / 各条面积之和 超过 max_merge_area_ratio，
-       说明字幕在画面上过散、会得到过大的裁剪区域，该镜头退回按字幕逐条擦除；
+    3. 仅在显式设置 max_merge_area_ratio>0 时，若合并后各字幕的 bbox 并集面积 /
+       各条面积之和超过该值才退回按字幕逐条擦除；默认 0（始终合并），避免把
+       一条视频拆成大量不同形状的小请求导致反复重捕获 CUDA Graph；
     4. frame_expand_frames>0 时，每条字幕的帧范围前后扩展，bbox/mask 形状不变，
        扩展后仍按镜头切开，避免参考帧把字幕补回来，也不会把邻镜头帧送进同一段推理；
     5. 推理窗口自动补齐到 VAE 合法的 4n+1：前补已修复邻帧（mask=0），
@@ -1565,7 +1795,11 @@ def process_and_save_by_segments(
     6. 裁剪区域基于窗口内所有有效 mask 的并集 bbox，固定扩展后对齐 16 倍数；
     7. 回填时按裁剪区域整体混合：mask 区域 alpha=1 完全显示修复结果，
        mask 外围的扩展区域按 crop_fixed_expansion_px 宽度平滑过渡到原图
-       （边缘先显示原图、逐渐过渡到擦除后图像）。
+       （边缘先显示原图、逐渐过渡到擦除后图像）；
+    8. shape_bucket=True 时把窗口裁剪等比放入固定推理画布，并补齐到统一 4n+1
+       帧桶（默认取网关 max_frames 内最大合法长度），使整条视频共享同一
+       推理形状以复用网关 CUDA Graph；补出的画布/时间区域 mask=0，结果只回填
+       真实核心帧。
     """
     output_dir.mkdir(parents=True, exist_ok=True)
     num_frames = len(image_paths)
@@ -1612,10 +1846,21 @@ def process_and_save_by_segments(
             f"且合并跨度 <= {max_core_frames if max_core_frames > 0 else (effective_segment_frames if effective_segment_frames > 0 else '无限')} 帧时合并为同一推理段；"
             "间隙帧无 mask、回填保留原帧"
         )
-    print(
-        f"  合并回退: 若镜内字幕 bbox 并集面积/各条面积之和 > {max_merge_area_ratio}"
-        "（裁剪区域过大），该镜头退回按字幕逐条擦除"
-    )
+    if max_merge_area_ratio > 0:
+        print(
+            f"  合并回退: 若镜内字幕 bbox 并集面积/各条面积之和 > {max_merge_area_ratio}"
+            "（裁剪区域过大），该镜头退回按字幕逐条擦除"
+        )
+    else:
+        print(
+            "  合并策略: 同镜头内所有字幕/水印合并为同一推理单元（不再按面积比拆成逐条），"
+            "裁剪过大时由 max_pixels 等比缩放到统一推理画布"
+        )
+    if shape_bucket:
+        print(
+            "  形状桶: 每个推理窗口规整到统一 VAE 帧数桶与固定推理画布，"
+            "复用网关 CUDA Graph（避免逐段重捕获）"
+        )
     if frame_expand_frames > 0:
         print(
             f"  帧范围扩展: 每条字幕前后各 {frame_expand_frames} 帧（mask/bbox 不变）"
@@ -1735,6 +1980,7 @@ def process_and_save_by_segments(
                     f"scene {scene_ordinal}"
                 ),
                 progress=progress,
+                shape_bucket=shape_bucket,
             )
             if not unfinished:
                 break
@@ -1795,10 +2041,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--segment-frames",
         type=int,
-        default=75,
+        default=DEFAULT_SEGMENT_FRAMES,
         help=(
-            "单条字幕在同一镜头内的最大推理帧数。未超过则整段一次擦除；超过则再按该值分块。"
-            "跨镜头的字幕会先按镜头切开。默认 75；<=0 表示同一镜头内不再分块。"
+            "同一镜头内单个推理窗口的最大核心帧数。未超过则整段一次擦除；超过则再按该值分块。"
+            "跨镜头的字幕会先按镜头切开。默认 114（配合网关 max_frames=121）；"
+            "<=0 表示同一镜头内不再分块。"
         ),
     )
     parser.add_argument(
@@ -1841,11 +2088,21 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--max-merge-area-ratio",
         type=float,
-        default=6.0,
+        default=0.0,
         help=(
-            "同一镜头内多条字幕默认合并一次擦除；当合并后字幕 bbox 并集面积 / "
+            "同一镜头内多条字幕/水印默认合并为同一推理单元；当合并后 bbox 并集面积 / "
             "各条面积之和 超过该值（即裁剪区域过大），该镜头退回按字幕逐条擦除。"
-            "默认 6.0；<=0 表示不启用回退、始终合并。"
+            "默认 0（不逐条回退，统一按 max_pixels 缩放到固定推理画布）；>0 才启用回退。"
+        ),
+    )
+    parser.add_argument(
+        "--shape-bucket",
+        type=_arg_boolean,
+        default=DEFAULT_SHAPE_BUCKET,
+        metavar="BOOL",
+        help=(
+            "把每个推理窗口的帧数与裁剪画布规整到同一固定形状，复用网关 CUDA Graph。"
+            "默认开启；传 --shape-bucket false 可回到旧行为（每个窗口按实际帧数/尺寸）。"
         ),
     )
     parser.add_argument(
@@ -2193,6 +2450,7 @@ def main() -> None:
             num_inference_steps=args.num_inference_steps,
             seed=args.seed,
             progress=progress,
+            shape_bucket=args.shape_bucket,
         )
     except ServeError as exc:
         progress.emit("error", code=exc.code or "serve_error")

@@ -968,10 +968,13 @@ class ServeClient:
         deadline = time.monotonic() + self.config.job_timeout
         last_status = ""
         while True:
+            # 网关在捕获新 CUDA Graph / 首次 INT8 校准期间会长时间阻塞事件循环，
+            # 轮询请求本身也会一直挂起直到推理结束；读超时不能低于 request_timeout，
+            # 否则会把仍在正常执行的长作业误判为 connection_failed。
             response = self._request(
                 "GET", self._url(f"/v1/video/erase/jobs/{job_id}"),
                 timeout=(min(10.0, self.config.request_timeout),
-                         min(60.0, self.config.request_timeout)))
+                         min(300.0, self.config.request_timeout)))
             if response.status_code == 404:
                 raise ServeError(f"job {job_id} disappeared from the server",
                                  status_code=404, job_id=job_id,
