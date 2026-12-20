@@ -4228,7 +4228,10 @@ components:
           description: Main 已按窗口登记授权的输出目录绝对路径；Core 仍校验路径范围与可写性
         naming_template:
           type: string
-          description: 命名策略
+          description: >-
+            导出命名模板；仅允许 {project} 与 {language} 占位符，不能包含其他花括号或控制字符，
+            最长 200 字符。Core 会清洗非法文件字符、去除首尾点/空格、规避 Windows 保留名，
+            并把最终基础文件名限制在 120 字符且不超过 240 UTF-8 字节（为扩展名和重名后缀留出空间）。
 
     ExportRecord:
       type: object

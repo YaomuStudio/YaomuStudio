@@ -430,8 +430,8 @@ func validateExportRequest(req ExportRequest) error {
 	if err := validateExportOutputDir(req.OutputDirGrant); err != nil {
 		return err
 	}
-	if req.NamingTemplate == "" {
-		return invalidRequestf("naming_template required")
+	if err := validateExportNamingTemplate(req.NamingTemplate); err != nil {
+		return err
 	}
 	if req.Language != "" {
 		if len(req.Language) > 32 || strings.TrimSpace(req.Language) != req.Language ||
@@ -1272,7 +1272,69 @@ func effectiveStyle(revision *domain.SubtitleRevision, run *domain.WorkflowRun) 
 
 // ---- 输出落盘 ------------------------------------------------------------
 
-var _invalidFileChars = regexp.MustCompile(`[\\/:*?"<>|\x00-\x1f]`)
+const (
+	exportBaseMaxRunes = 120
+	// 预留扩展名与重名后缀空间，避免 UTF-8 文件名超过常见文件系统 255 字节上限。
+	exportBaseMaxBytes           = 240
+	exportNamingTemplateMaxRunes = 200
+)
+
+var _invalidFileChars = regexp.MustCompile(`[\\/:*?"<>|\x00-\x1f\x7f]`)
+
+var windowsReservedExportNames = map[string]struct{}{
+	"CON": {}, "PRN": {}, "AUX": {}, "NUL": {},
+	"COM1": {}, "COM2": {}, "COM3": {}, "COM4": {}, "COM5": {},
+	"COM6": {}, "COM7": {}, "COM8": {}, "COM9": {},
+	"LPT1": {}, "LPT2": {}, "LPT3": {}, "LPT4": {}, "LPT5": {},
+	"LPT6": {}, "LPT7": {}, "LPT8": {}, "LPT9": {},
+}
+
+func validateExportNamingTemplate(template string) error {
+	if strings.TrimSpace(template) == "" {
+		return invalidRequestf("naming_template required")
+	}
+	if utf8.RuneCountInString(template) > exportNamingTemplateMaxRunes {
+		return invalidRequestf("naming_template too long")
+	}
+	for _, r := range template {
+		if r < 0x20 || r == 0x7f {
+			return invalidRequestf("naming_template contains control characters")
+		}
+	}
+	rest := strings.NewReplacer("{project}", "", "{language}", "").Replace(template)
+	if strings.ContainsAny(rest, "{}") {
+		return invalidRequestf("naming_template may only use {project} and {language}")
+	}
+	return nil
+}
+
+func clampExportBase(value string, maxRunes, maxBytes int) string {
+	var out strings.Builder
+	runes := 0
+	bytes := 0
+	for _, r := range value {
+		if runes >= maxRunes {
+			break
+		}
+		size := utf8.RuneLen(r)
+		if size < 0 || bytes+size > maxBytes {
+			break
+		}
+		out.WriteRune(r)
+		runes++
+		bytes += size
+	}
+	return out.String()
+}
+
+func isWindowsReservedExportName(base string) bool {
+	head := base
+	if index := strings.IndexByte(head, '.'); index >= 0 {
+		head = head[:index]
+	}
+	_, reserved := windowsReservedExportNames[strings.ToUpper(strings.TrimSpace(head))]
+	return reserved
+}
 
 func exportExtension(format domain.ExportFormat) string {
 	switch format {
@@ -1296,13 +1358,21 @@ func (s *Service) exportBaseName(projectName, language, template string) string 
 	base = strings.ReplaceAll(base, "{project}", projectName)
 	base = strings.ReplaceAll(base, "{language}", language)
 	base = _invalidFileChars.ReplaceAllString(base, "_")
-	base = strings.Trim(strings.TrimSpace(base), ".")
+	base = strings.Trim(base, " .")
 	if base == "" {
 		base = "export"
 	}
-	runes := []rune(base)
-	if len(runes) > 120 {
-		base = string(runes[:120])
+	base = clampExportBase(base, exportBaseMaxRunes, exportBaseMaxBytes)
+	base = strings.Trim(base, " .")
+	if base == "" {
+		base = "export"
+	}
+	if isWindowsReservedExportName(base) {
+		base = "_" + clampExportBase(base, exportBaseMaxRunes-1, exportBaseMaxBytes-1)
+		base = strings.Trim(base, " .")
+		if base == "" || base == "_" {
+			base = "_export"
+		}
 	}
 	return base
 }
@@ -1412,13 +1482,17 @@ func linkExportFile(tempPath, dir, base, ext string) (string, error) {
 
 func linkExportFileTracked(tempPath, dir, base, ext string, beforeCreate func(string) error) (string, error) {
 	stem := base
-	if !strings.HasSuffix(strings.ToLower(stem), ext) {
-		stem += ext
+	if ext != "" && strings.HasSuffix(strings.ToLower(stem), strings.ToLower(ext)) {
+		stem = stem[:len(stem)-len(ext)]
 	}
-	for index := 0; index < 1000; index++ {
-		name := stem
-		if index > 0 {
-			name = fmt.Sprintf("%s-%d%s", strings.TrimSuffix(stem, ext), index, ext)
+	stem = strings.Trim(stem, " .")
+	if stem == "" {
+		stem = "export"
+	}
+	for index := 1; index <= 1000; index++ {
+		name := stem + ext
+		if index > 1 {
+			name = fmt.Sprintf("%s (%d)%s", stem, index, ext)
 		}
 		finalPath := filepath.Join(dir, name)
 		if _, err := os.Lstat(finalPath); err == nil {
