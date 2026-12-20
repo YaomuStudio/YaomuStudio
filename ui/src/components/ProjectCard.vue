@@ -4,6 +4,7 @@ import { api } from "@/api";
 import { formatDate, formatDuration, getLocale, hasMessageKey, t, tCount } from "@/i18n";
 import { messageNotice, renderNotice, type SafeNotice } from "@/i18n/notice";
 import { projectStatusBucket, type ProjectStatusBucket } from "@/domain/projects";
+import { estimateProjectEta } from "@/domain/projectEta";
 import {
   correctionCapabilities,
   hasCorrectionEntry,
@@ -175,21 +176,26 @@ const isProducing = computed(
   () => run.value !== undefined && ACTIVE_RUN_STATUSES.includes(run.value.status),
 );
 
-/** 粗粒度等待估算（分钟），对齐网页端口径：全链路 30 / 擦除 20 / 克隆 5 / 其他 3。 */
-const waitMinutes = computed(() => {
-  if (!run.value || !isProducing.value) return 0;
-  const keys = new Set(run.value.nodes.map((node) => node.key));
-  let total = 0;
-  if (keys.has("06_translate") && keys.has("07_clone") && keys.has("08_mix")) total += 30;
-  else {
-    if (keys.has("05_erase")) total += 20;
-    if (keys.has("07_clone")) total += 5;
-    if (keys.has("03_separate") || keys.has("04_extract") || keys.has("06_translate")) total += 3;
+/** 制作中卡片中央的大致剩余时间；按项目类型、媒体时长、语言数与当前节点进度估算。 */
+const eta = computed(() =>
+  estimateProjectEta({
+    now: nowTick.value,
+    run: run.value,
+    durationMs: durationMs.value,
+    waitingResource: props.project.waitingResource,
+  }),
+);
+const producingText = computed(() => {
+  switch (eta.value.kind) {
+    case "waiting_review":
+      return t("state.waitingReview");
+    case "waiting_resource":
+      return t("state.waitingResource");
+    case "minutes":
+      return t("workbench.card.producing", { minutes: eta.value.minutes });
+    default:
+      return t("workbench.card.soonDone");
   }
-  if (total === 0) total = 3;
-  const started = Date.parse(run.value.createdAt);
-  const elapsedMin = Number.isFinite(started) ? (nowTick.value - started) / 60000 : 0;
-  return Math.max(0, Math.ceil(total - elapsedMin));
 });
 
 /** 目标语言 chips：只用 Run 语言/多次 Run 语言并集，不退回项目轨道。 */
@@ -664,13 +670,7 @@ async function downloadAsset(asset: Asset, filename?: string): Promise<void> {
       <div v-if="isProducing" class="recent-card__producing">
         <span class="recent-card__producing-ring" aria-hidden="true"></span>
         <p class="recent-card__producing-text">
-          {{
-            project.waitingResource
-              ? t("state.waitingResource")
-              : waitMinutes > 0
-                ? t("workbench.card.producing", { minutes: waitMinutes })
-                : t("workbench.card.soonDone")
-          }}
+          {{ producingText }}
         </p>
       </div>
     </ProjectCover>

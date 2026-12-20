@@ -112,6 +112,30 @@ test("creation page restores an in-flight run after leaving and returning", asyn
   await expect(page.getByText("ASR 完成，生成 2 条字幕")).toBeVisible();
 });
 
+test("project card shows an estimated remaining time while a run is producing", async ({
+  page,
+}) => {
+  await seedOnboardedSettings(page);
+  await page.addInitScript(() => {
+    const scope = window as unknown as { __yaomuMock?: Record<string, unknown> };
+    (scope.__yaomuMock ??= {}).toolRunDelayMs = 60_000;
+  });
+  await page.goto("/#/tools/erase");
+  await page.getByPlaceholder("Project name").fill("E2E ETA erase");
+  await page.locator('input[type="file"]').setInputFiles(SAMPLE_MEDIA);
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(page.getByPlaceholder("Project name")).toHaveValue("");
+
+  await page.goto("/#/projects");
+  const card = page.locator("article.recent-card").filter({ hasText: "E2E ETA erase" });
+  await expect(card).toBeVisible();
+  const producing = card.locator(".recent-card__producing-text");
+  await expect(producing).toBeVisible();
+  await expect(producing).toContainText("Producing");
+  await expect(producing).toContainText("min left");
+  expect(await producing.innerText()).toMatch(/\d+/);
+});
+
 test("projects page creation entry picks a task type", async ({ page }) => {
   await seedOnboardedSettings(page);
   await page.goto("/#/projects");

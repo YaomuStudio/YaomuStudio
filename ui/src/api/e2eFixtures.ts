@@ -2612,7 +2612,7 @@ export const fixtureApi: YaoMuApi = {
         run.updatedAt = now();
         run.nodes = run.nodes.map((node) => ({ ...node, status: "done", progress: 100 }));
         emit("run.succeeded", { projectId: input.projectId, taskId: run.id });
-      }, 30);
+      }, control?.toolRunDelayMs ?? 30);
       return structuredClone(run);
     }
     if (input.template === "tool_separate") {
