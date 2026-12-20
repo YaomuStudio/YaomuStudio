@@ -12,6 +12,7 @@ import type {
   Capability,
   CapabilitySlotKey,
   Project,
+  WorkflowRun,
 } from "@/domain/types";
 import {
   nodeStatusLabelKey,
@@ -70,27 +71,20 @@ const caps = useCapabilitiesStore();
 /** 所需引擎未就绪时禁用创建，并在页脚说明缺少的能力。 */
 const { blocked: createBlocked, blockedText: createBlockedText } = useCreateGuard("voice-clone");
 
-/** 连续创建：清空表单、结果与当前 Run 视图，保留本工具的配置项。 */
-function resetForm(): void {
+/** 只重置待创建的表单字段，保留右侧最近一次结果；配置项（源语言/目标语言等）沿用。 */
+function clearForm(): void {
   projectName.value = "";
   sourceAudio.value = null;
   originalSubtitle.value = null;
   translatedSubtitles.value = [];
   showErrors.value = false;
   pathError.value = "";
-  resultError.value = "";
-  resultRows.value = [];
-  saveBusy.value = "";
-  saveMessage.value = null;
-  saveError.value = null;
-  resetRun();
 }
 
-const { hasProject, canOpenProject, primaryLabel, onPrimary, openProject, startNew } = useCreationFlow({
+const { hasProject, primaryLabel, onPrimary, openProject } = useCreationFlow({
   projectId: () => currentRun.value?.projectId,
   busy: () => runBusy.value,
   create,
-  reset: resetForm,
 });
 
 const projectName = ref("");
@@ -130,9 +124,9 @@ const {
   issues: runIssues,
   error: runError,
   partial: runPartial,
+  trackingActive,
   start: startRun,
   restore: restoreRun,
-  reset: resetRun,
 } = useToolRun();
 
 const resultLanguages = computed(() => currentRun.value?.languages ?? targetLanguages.value);
@@ -168,7 +162,7 @@ const runPhaseLabel = computed(() => t(`tools.flow.${runPhase.value}`));
 const cloneTask = useRunTask(
   () => currentRun.value?.id,
   "07_clone",
-  () => runBusy.value,
+  () => trackingActive.value,
 );
 
 const projectError = computed(() =>
@@ -185,26 +179,42 @@ const targetError = computed(() =>
     ? t("voiceClone.sub.targetErr")
     : "",
 );
-const footerStatus = computed(() => {
-  if (cloneTask.value?.status === "WAITING_RESOURCE") return t("state.waitingResource");
-  if (runBusy.value) return t("creation.footer.running");
-  if (createBlocked.value) return createBlockedText.value;
+const missingFields = computed(() => {
   const missing: string[] = [];
   if (!projectName.value.trim()) missing.push(t("tools.common.projectName"));
   if (!sourceAudio.value) missing.push(t("voiceClone.source.label"));
   if (!originalSubtitle.value) missing.push(t("voiceClone.sub.original"));
   if (targetLanguages.value.length === 0) missing.push(t("voiceClone.sub.target"));
   if (translatedSubtitles.value.length === 0) missing.push(t("voiceClone.sub.translated"));
-  return missing.length
-    ? t("creation.footer.missing", { items: missing.join(" · ") })
-    : t("creation.footer.ready");
+  return missing;
+});
+/** 译文字幕与目标语言不匹配时即时给出原因，页脚与按钮禁用保持同一口径。 */
+const translatedIssue = computed(() => {
+  if (translatedSubtitles.value.length === 0) return "";
+  return resolveTranslatedLanguages().error;
 });
 const translatedError = computed(() => {
   if (translatedSubtitles.value.length === 0) {
     return showErrors.value ? t("voiceClone.sub.translatedErr") : "";
   }
   // 已上传文件后即时显示 1:1 匹配问题，避免点击创建才知道。
-  return resolveTranslatedLanguages().error;
+  return translatedIssue.value;
+});
+const canCreate = computed(
+  () =>
+    !runBusy.value &&
+    !createBlocked.value &&
+    !translatedIssue.value &&
+    missingFields.value.length === 0,
+);
+const footerStatus = computed(() => {
+  if (cloneTask.value?.status === "WAITING_RESOURCE") return t("state.waitingResource");
+  if (runBusy.value) return t("creation.footer.running");
+  if (createBlocked.value) return createBlockedText.value;
+  if (translatedIssue.value) return translatedIssue.value;
+  return missingFields.value.length
+    ? t("creation.footer.missing", { items: missingFields.value.join(" · ") })
+    : t("creation.footer.ready");
 });
 
 function languageLabel(code: string): string {
@@ -404,15 +414,27 @@ async function create(): Promise<void> {
     }
   }
   showErrors.value = false;
+  // 提交期间表单仍可编辑：载荷、导入与清空判定全部使用提交瞬间的快照。
+  const submittedName = projectName.value.trim();
+  const submittedAudio = sourceAudio.value;
+  const submittedOriginal = originalSubtitle.value;
+  const submittedLanguage = sourceLanguage.value;
+  const submittedTargets = [...targetLanguages.value];
+  const submittedValidateTimestamps = validateTimestamps.value;
+  const submittedAdjustDuration = adjustDuration.value;
+  const submittedTranslated = translatedSubtitles.value.map((item) => ({
+    item,
+    language: item.language,
+  }));
   const result = await startRun({
-    projectName: projectName.value.trim(),
+    projectName: submittedName,
     filePath: sourcePath,
     payload: {
       template: "tool_voice_clone",
-      sourceLanguage: sourceLanguage.value,
-      targetLanguages: [...targetLanguages.value],
-      validateTimestamps: validateTimestamps.value,
-      adjustDuration: adjustDuration.value,
+      sourceLanguage: submittedLanguage,
+      targetLanguages: submittedTargets,
+      validateTimestamps: submittedValidateTimestamps,
+      adjustDuration: submittedAdjustDuration,
     },
     afterImport: async ({ projectId }) => {
       const originalImport = await api.importAssets({
@@ -424,7 +446,7 @@ async function create(): Promise<void> {
       await api.importSubtitleTrack({
         projectId,
         assetId: originalImport.assetIds[0],
-        language: sourceLanguage.value,
+        language: submittedLanguage,
         type: "transcription",
       });
       for (const item of translatedPaths) {
@@ -442,22 +464,40 @@ async function create(): Promise<void> {
         });
       }
     },
+    onSubmitted: () => {
+      rememberTargetLanguages("voice-clone", submittedTargets);
+      const sameTranslated =
+        translatedSubtitles.value.length === submittedTranslated.length &&
+        translatedSubtitles.value.every(
+          (item, index) =>
+            item === submittedTranslated[index].item &&
+            item.language === submittedTranslated[index].language,
+        );
+      if (
+        projectName.value.trim() === submittedName &&
+        sourceAudio.value === submittedAudio &&
+        originalSubtitle.value === submittedOriginal &&
+        sameTranslated
+      ) {
+        clearForm();
+      }
+    },
   });
   if (!result) return;
-  rememberTargetLanguages("voice-clone", targetLanguages.value);
-  await loadResult(result.project);
+  await loadResult(result.project, result.run);
 }
 
-async function loadResult(project: Project): Promise<void> {
-  const runId = currentRun.value?.id;
+async function loadResult(project: Project, run: WorkflowRun): Promise<void> {
+  if (currentRun.value && currentRun.value.id !== run.id) return;
+  resultError.value = "";
   const rows = project.assets.filter(
     (asset) =>
       asset.status === "ready" &&
       asset.role === "full_dub_audio" &&
       (asset.type === "audio" || asset.type === "audio_track") &&
-      (!runId || !asset.runId || asset.runId === runId),
+      (!asset.runId || asset.runId === run.id),
   );
-  const languages = resultLanguages.value;
+  const languages = run.languages.length > 0 ? run.languages : targetLanguages.value;
   const ordered = [...rows].sort((a, b) => {
     const left = languages.indexOf(a.language ?? "");
     const right = languages.indexOf(b.language ?? "");
@@ -472,7 +512,7 @@ async function loadResult(project: Project): Promise<void> {
   }));
   // 只有真正 SUCCEEDED 却缺完整配音才提示「克隆完成但缺产物」；PARTIAL 表示
   // 克隆节点失败，属于运行失败，交给 partial 警告与节点状态展示，不能冒充「克隆完成」。
-  const finished = currentRun.value?.status === "SUCCEEDED";
+  const finished = run.status === "SUCCEEDED";
   if (finished && resultRows.value.length === 0) {
     resultError.value = t("voiceClone.result.missing");
   }
@@ -505,13 +545,12 @@ async function saveFullDub(row: FullDubRow): Promise<void> {
 
 onMounted(() => {
   if (caps.slots.length === 0) void caps.load().catch(() => undefined);
-  void (async () => {
-    const restored = await restoreRun("tool_voice_clone");
-    if (!restored?.projectId) return;
-    if (restored.status !== "SUCCEEDED" && restored.status !== "PARTIAL") return;
-    const project = await api.getProject(restored.projectId);
-    await loadResult(project);
-  })().catch(() => undefined);
+  void restoreRun("tool_voice_clone", {
+    onSettled: async ({ projectId, run }) => {
+      const project = await api.getProject(projectId);
+      await loadResult(project, run);
+    },
+  }).catch(() => undefined);
 });
 </script>
 
@@ -522,30 +561,21 @@ onMounted(() => {
     :title="t('voiceClone.title')"
     :subtitle="t('voiceClone.intro')"
     :primary-label="primaryLabel"
-    :primary-icon="canOpenProject ? 'folder-open' : 'plus'"
+    primary-icon="plus"
     primary-shortcut
-    :primary-disabled="runBusy || (!hasProject && createBlocked)"
+    :primary-disabled="!canCreate"
     :primary-loading="runBusy"
     @primary="onPrimary"
   >
     <template #footer-actions>
       <YmButton
-        v-if="hasProject && runBusy"
+        v-if="hasProject"
         variant="secondary"
         size="lg"
         icon="folder-open"
         @click="openProject"
       >
         {{ t("common.seeDetails") }}
-      </YmButton>
-      <YmButton
-        v-else-if="hasProject"
-        variant="secondary"
-        size="lg"
-        icon="refresh"
-        @click="startNew"
-      >
-        {{ t("creation.result.again") }}
       </YmButton>
     </template>
     <template #config>
@@ -795,7 +825,7 @@ onMounted(() => {
 
         <ExecutionLogPanel
           :task-id="cloneTask?.id"
-          :active="runBusy"
+          :active="trackingActive"
           :task-status="cloneTask?.status"
           :waiting-message-key="cloneTask?.error?.messageKey"
         />

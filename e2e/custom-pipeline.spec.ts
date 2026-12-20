@@ -3,6 +3,7 @@ import {
   SAMPLE_AUDIO,
   SAMPLE_MEDIA,
   SAMPLE_SRT,
+  SAMPLE_TRANSLATED_SRT,
   seedMockControl,
   seedOnboardedSettings,
   toggleSwitch,
@@ -196,6 +197,27 @@ test("mix exposes subtitle style settings and submits them", async ({ page }) =>
     "lastRunInput",
   );
   expect(input?.subtitleStyle).toMatchObject({ fontSize: 42, x: 0.35, y: 0.8 });
+});
+
+test("explains translated subtitle language mismatch in the footer before create is enabled", async ({
+  page,
+}) => {
+  await openCustom(page);
+  await feature(page, "Subtitle translation").click();
+  await chooseTarget(page, "简体中文");
+  await page.locator('input[accept=".srt"][multiple]').setInputFiles(SAMPLE_TRANSLATED_SRT);
+  // 取消该目标语言后，已上传译文语言不再属于目标语种：内联与页脚必须给出一致原因。
+  await chooseTarget(page, "简体中文");
+
+  await expect(page.locator(".ym-field__error")).toContainText(
+    "Choose a language for every translated subtitle.",
+  );
+  await expect(page.locator(".wb-page__footer-status")).toContainText(
+    "Choose a language for every translated subtitle.",
+  );
+  await expect(page.locator(".wb-page__footer-status")).not.toContainText("Ready to create.");
+  await expect(page.getByRole("button", { name: "Create", exact: true })).toBeDisabled();
+  expect(await probe<RunInputProbe>(page, "lastRunInput")).toBeNull();
 });
 
 test("auto-detects the source language without a manual field", async ({ page }) => {

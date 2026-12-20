@@ -50,26 +50,19 @@ const caps = useCapabilitiesStore();
 /** 所需引擎未就绪时禁用创建，并在页脚说明缺少的能力。 */
 const { blocked: createBlocked, blockedText: createBlockedText } = useCreateGuard("tool-erase");
 
-/** 连续创建：清空表单、结果与当前 Run 视图，保留本工具的配置项。 */
-function resetForm(): void {
+/** 只重置待创建的表单字段，保留右侧最近一次结果；配置项（如擦除范围/OCR 精度）沿用。 */
+function clearForm(): void {
   projectName.value = "";
   videoFile.value = null;
   video.value = null;
   showErrors.value = false;
   mediaPathError.value = "";
-  resultError.value = "";
-  resultAssets.value = [];
-  saveBusy.value = "";
-  saveMessage.value = null;
-  saveError.value = null;
-  resetRun();
 }
 
-const { hasProject, canOpenProject, primaryLabel, onPrimary, openProject, startNew } = useCreationFlow({
+const { hasProject, primaryLabel, onPrimary, openProject } = useCreationFlow({
   projectId: () => currentRun.value?.projectId,
   busy: () => runBusy.value,
   create,
-  reset: resetForm,
 });
 
 const projectName = ref("");
@@ -103,8 +96,9 @@ const {
   issues: runIssues,
   error: runError,
   partial: runPartial,
+  trackingActive,
   start: startRun,
-  reset: resetRun,
+  restore: restoreRun,
 } = useToolRun();
 
 // 艺术字擦除等待模型能力落地，先只保留对白字幕擦除。
@@ -112,15 +106,21 @@ const scopeOptions = computed(() => [
   { value: "dialog_only", label: t("tools.erase.scope.dialog") },
 ]);
 
+const missingFields = computed(() => {
+  const missing: string[] = [];
+  if (!projectName.value.trim()) missing.push(t("tools.common.projectName"));
+  if (!video.value) missing.push(t("tools.erase.video.label"));
+  return missing;
+});
+const canCreate = computed(
+  () => !runBusy.value && !createBlocked.value && missingFields.value.length === 0,
+);
 const footerStatus = computed(() => {
   if (runWaiting.value) return t("state.waitingResource");
   if (runBusy.value) return t("creation.footer.running");
   if (createBlocked.value) return createBlockedText.value;
-  const missing: string[] = [];
-  if (!projectName.value.trim()) missing.push(t("tools.common.projectName"));
-  if (!video.value) missing.push(t("tools.erase.video.label"));
-  return missing.length
-    ? t("creation.footer.missing", { items: missing.join(" · ") })
+  return missingFields.value.length
+    ? t("creation.footer.missing", { items: missingFields.value.join(" · ") })
     : t("creation.footer.ready");
 });
 const projectError = computed(() =>
@@ -135,7 +135,7 @@ const runNodes = computed(() =>
 );
 const { byNode: runTasksByNode, waiting: runWaiting } = useRunNodeTasks(
   () => currentRun.value?.id,
-  () => runBusy.value,
+  () => trackingActive.value,
 );
 const runNodeRows = computed(() =>
   runNodes.value.map((node) => {
@@ -199,8 +199,10 @@ async function create(): Promise<void> {
     return;
   }
   showErrors.value = false;
+  const submittedName = projectName.value.trim();
+  const submittedFile = videoFile.value;
   const result = await startRun({
-    projectName: projectName.value.trim(),
+    projectName: submittedName,
     filePath,
     payload: {
       template: "tool_erase",
@@ -209,11 +211,28 @@ async function create(): Promise<void> {
       extract: { mode: "ocr", ocrLanguage: selectedOCR, ocrQuality: ocrQuality.value },
       eraseMode: scope.value,
     },
+    onSubmitted: () => {
+      // 只清空仍与本次提交一致的表单；提交期间已修改的新输入必须保留。
+      if (projectName.value.trim() === submittedName && videoFile.value === submittedFile) {
+        clearForm();
+      }
+    },
   });
   if (!result) return;
+  await loadEraseResult(result.run.id, result.project.id);
+}
+
+/** 加载指定 Run 的擦除产物；Run 已切换（例如用户又提交了新任务）时丢弃旧结果。 */
+async function loadEraseResult(runId: string, projectId: string): Promise<void> {
+  const apply = (): boolean => !currentRun.value || currentRun.value.id === runId;
+  resultError.value = "";
+  resultAssets.value = [];
   try {
-    resultAssets.value = await loadNodeArtifacts(result.run.id, result.project.id, "05_erase");
+    const assets = await loadNodeArtifacts(runId, projectId, "05_erase");
+    if (!apply()) return;
+    resultAssets.value = assets;
   } catch (err) {
+    if (!apply()) return;
     resultError.value = errorText(err);
     return;
   }
@@ -241,8 +260,18 @@ async function saveAsset(asset: Asset): Promise<void> {
   }
 }
 
+/** 返回擦除页时恢复最近一次 Run：已结束直接回看结果，进行中继续轮询直到终态。 */
+async function restoreLastRun(): Promise<void> {
+  await restoreRun("tool_erase", {
+    onSettled: async ({ projectId, run }) => {
+      await loadEraseResult(run.id, projectId);
+    },
+  });
+}
+
 onMounted(() => {
   void caps.load().catch(() => undefined);
+  void restoreLastRun();
 });
 </script>
 
@@ -253,29 +282,21 @@ onMounted(() => {
     :subtitle="t('tools.erase.intro')"
     :title="t('tools.erase.title')"
     :primary-label="primaryLabel"
-    :primary-icon="canOpenProject ? 'folder-open' : 'plus'"
+    primary-icon="plus"
     primary-shortcut
-    :primary-disabled="runBusy || (!hasProject && createBlocked)"
+    :primary-loading="runBusy"
+    :primary-disabled="!canCreate"
     @primary="onPrimary"
   >
     <template #footer-actions>
       <YmButton
-        v-if="hasProject && runBusy"
+        v-if="hasProject"
         variant="secondary"
         size="lg"
         icon="folder-open"
         @click="openProject"
       >
         {{ t("common.seeDetails") }}
-      </YmButton>
-      <YmButton
-        v-else-if="hasProject"
-        variant="secondary"
-        size="lg"
-        icon="refresh"
-        @click="startNew"
-      >
-        {{ t("creation.result.again") }}
       </YmButton>
     </template>
     <template #config>

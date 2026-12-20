@@ -1,4 +1,4 @@
-import { ref } from "vue";
+import { computed, onScopeDispose, ref } from "vue";
 import { api, ApiError } from "@/api";
 import type { CreateWorkflowRunInput } from "@/api/types";
 import { useProjectsStore } from "@/stores/projects";
@@ -56,6 +56,8 @@ export interface ToolRunOptions {
     projectId: string;
     assetIds: string[];
   }) => Promise<{ reuseSubtitleTrackId?: string } | void>;
+  /** Run 已成功提交（后台继续轮询）后立即回调：用于清空待创建表单、释放 UI。 */
+  onSubmitted?: (ctx: { project: Project; run: WorkflowRun }) => void;
   /**
    * 轮询到 WAITING_REVIEW 时调用；解析后继续轮询。审核等待不消耗运行超时。
    * 未提供时按普通轮询处理，超时失败。
@@ -121,6 +123,14 @@ export async function loadAllNodeArtifacts(
  * 工具页共享的 Core 流程：创建项目 → 导入 → preflight → 创建 Run → 轮询终态。
  * 只读取 Core 状态，不在本地推进节点或伪造成功。
  */
+export interface ToolRunRestoreOptions {
+  pollMs?: number;
+  timeoutMs?: number;
+  waitForReview?: ToolRunOptions["waitForReview"];
+  /** 恢复的 Run 进入成功/部分成功终态后调用；页面在此时加载结果产物。 */
+  onSettled?: (ctx: { projectId: string; run: WorkflowRun }) => Promise<void> | void;
+}
+
 export function useToolRun() {
   const projectsStore = useProjectsStore();
   const busy = ref(false);
@@ -132,15 +142,28 @@ export function useToolRun() {
   const error = ref<DisplayErrorFields | null>(null);
   /** PARTIAL 是终态但仍有已完成结果；页面据此显示部分完成警告。 */
   const partial = ref(false);
+  /** 当前跟踪的 Run 是否仍未到终态；用于节点/任务/日志轮询。 */
+  const trackingActive = computed(() => {
+    const current = run.value;
+    return current !== null && !TERMINAL_RUN_STATUSES.has(current.status);
+  });
+  // 每次创建/重置都会递增代次：重置后旧请求与旧轮询静默退场，绝不覆盖新表单状态。
+  let generation = 0;
+  // 页面卸载后停止后台轮询，避免离开页面仍持续请求 Core。
+  onScopeDispose(() => {
+    generation += 1;
+  });
 
   async function pollRun(
     runId: string,
     pollMs: number,
     timeoutMs: number,
+    active: () => boolean,
     waitForReview?: ToolRunOptions["waitForReview"],
   ): Promise<WorkflowRun | null> {
     let deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
+      if (!active()) return null;
       let current: WorkflowRun;
       try {
         current = await api.getRun(runId);
@@ -149,12 +172,15 @@ export function useToolRun() {
         // 在超时预算内继续轮询，等 Core 恢复后读取真实终态。
         if (!isRetryable(err)) throw err;
         await delay(Math.min(pollMs * 2, 2_000));
+        if (!active()) return null;
         continue;
       }
+      if (!active()) return null;
       run.value = current;
       if (TERMINAL_RUN_STATUSES.has(current.status)) return current;
       if (current.status === "WAITING_REVIEW" && waitForReview) {
         await waitForReview({ projectId: projectId.value, run: current });
+        if (!active()) return null;
         // 人工审核不占运行超时；放行后重新计时，并留出 Core 推进的间隔。
         deadline = Date.now() + timeoutMs;
         await delay(pollMs);
@@ -165,26 +191,81 @@ export function useToolRun() {
     return null;
   }
 
+  async function settleSuccess(ctx: {
+    projectId: string;
+    run: WorkflowRun;
+  }, options?: ToolRunRestoreOptions): Promise<void> {
+    try {
+      await options?.onSettled?.(ctx);
+    } catch {
+      // 结果加载失败由页面自行展示；恢复流程本身不因此变成运行失败。
+    }
+  }
+
   /**
-   * 恢复该工具上一次已结束的 Run，供返回页面后回看进度与执行过程。
-   * 运行中的 Run 不恢复：静态卡片会误导为仍在自动推进。
+   * 恢复该工具上一次 Run：
+   * - 已结束：直接展示终态并加载结果；
+   * - 进行中：继续后台轮询真实状态，终态后再加载结果，避免静态卡片误导。
    */
-  async function restore(template: string): Promise<WorkflowRun | null> {
+  async function restore(
+    template: string,
+    options?: ToolRunRestoreOptions,
+  ): Promise<WorkflowRun | null> {
     if (run.value) return run.value;
     const lastRunId = readLastRun(template);
     if (!lastRunId) return null;
     try {
       const previous = await api.getRun(lastRunId);
-      if (!TERMINAL_RUN_STATUSES.has(previous.status)) return null;
       projectId.value = previous.projectId;
       run.value = previous;
       partial.value = previous.status === "PARTIAL";
-      if (previous.status === "SUCCEEDED" || previous.status === "PARTIAL") {
-        phase.value = "done";
-      } else {
-        phase.value = "failed";
-        error.value = { messageKey: "tools.flow.runFailed" };
+      issues.value = [];
+      if (TERMINAL_RUN_STATUSES.has(previous.status)) {
+        if (previous.status === "SUCCEEDED" || previous.status === "PARTIAL") {
+          phase.value = "done";
+          error.value = null;
+          await settleSuccess({ projectId: previous.projectId, run: previous }, options);
+        } else {
+          phase.value = "failed";
+          error.value = { messageKey: "tools.flow.runFailed" };
+        }
+        return previous;
       }
+      phase.value = "running";
+      error.value = null;
+      const currentGeneration = ++generation;
+      const active = (): boolean => generation === currentGeneration;
+      void (async () => {
+        try {
+          const final = await pollRun(
+            previous.id,
+            options?.pollMs ?? 500,
+            options?.timeoutMs ?? 60 * 60 * 1000,
+            active,
+            options?.waitForReview,
+          );
+          if (!active()) return;
+          await projectsStore.load();
+          if (!active()) return;
+          if (!final) {
+            error.value = { messageKey: "tools.flow.timeout" };
+            phase.value = "failed";
+            return;
+          }
+          if (final.status !== "SUCCEEDED" && final.status !== "PARTIAL") {
+            error.value = { messageKey: "tools.flow.runFailed" };
+            phase.value = "failed";
+            return;
+          }
+          partial.value = final.status === "PARTIAL";
+          phase.value = "done";
+          await settleSuccess({ projectId: final.projectId, run: final }, options);
+        } catch (err) {
+          if (!active()) return;
+          error.value = displayErrorFields(err);
+          phase.value = "failed";
+        }
+      })();
       return previous;
     } catch {
       // 项目或 Run 已删除：忘掉这个会话记录，不把它当成业务错误。
@@ -194,6 +275,8 @@ export function useToolRun() {
   }
 
   async function start(opts: ToolRunOptions): Promise<{ project: Project; run: WorkflowRun } | null> {
+    const currentGeneration = ++generation;
+    const active = (): boolean => generation === currentGeneration;
     busy.value = true;
     phase.value = "importing";
     projectId.value = "";
@@ -209,7 +292,7 @@ export function useToolRun() {
       if (!createdProjectId || runStarted) return;
       const orphan = createdProjectId;
       createdProjectId = "";
-      projectId.value = "";
+      if (active()) projectId.value = "";
       try {
         await api.deleteProject(orphan);
       } catch {
@@ -221,15 +304,27 @@ export function useToolRun() {
     try {
       const project = await api.createProject({ name: opts.projectName });
       createdProjectId = project.id;
+      if (!active()) {
+        await discardOrphanProject();
+        return null;
+      }
       projectId.value = project.id;
       // 工具页直接调用 Core，不经过 projects store；创建后立即刷新列表，
       // 避免「任务已完成但项目页看不到」。
       await projectsStore.load();
+      if (!active()) {
+        await discardOrphanProject();
+        return null;
+      }
       const imported = await api.importAssets({
         projectId: project.id,
         paths: [opts.filePath],
         copyMode: true,
       });
+      if (!active()) {
+        await discardOrphanProject();
+        return null;
+      }
       if (imported.assetIds.length === 0) {
         error.value = { messageKey: "tools.flow.importEmpty" };
         phase.value = "failed";
@@ -239,6 +334,10 @@ export function useToolRun() {
       let afterImport: { reuseSubtitleTrackId?: string } | void | undefined;
       if (opts.afterImport) {
         afterImport = await opts.afterImport({ projectId: project.id, assetIds: imported.assetIds });
+      }
+      if (!active()) {
+        await discardOrphanProject();
+        return null;
       }
 
       const payload: CreateWorkflowRunInput = {
@@ -252,6 +351,10 @@ export function useToolRun() {
       };
       phase.value = "preflighting";
       const preflight = await api.preflight(payload);
+      if (!active()) {
+        await discardOrphanProject();
+        return null;
+      }
       const uniqueIssues = dedupePreflightIssues(preflight.issues);
       issues.value = uniqueIssues;
       if (uniqueIssues.some((issue) => issue.severity === "blocker")) {
@@ -264,16 +367,24 @@ export function useToolRun() {
       phase.value = "running";
       const created = await api.createWorkflowRun(payload);
       runStarted = true;
+      if (!active()) return null;
       run.value = created;
       rememberLastRun(payload.template, created.id);
+      // Run 已提交即释放创建表单：左侧可立即准备下一项目，右侧继续后台轮询该任务。
+      busy.value = false;
+      opts.onSubmitted?.({ project, run: created });
       await projectsStore.load();
+      if (!active()) return null;
       const final = await pollRun(
         created.id,
         opts.pollMs ?? 500,
         opts.timeoutMs ?? 60 * 60 * 1000,
+        active,
         opts.waitForReview,
       );
+      if (!active()) return null;
       await projectsStore.load();
+      if (!active()) return null;
       if (!final) {
         error.value = { messageKey: "tools.flow.timeout" };
         phase.value = "failed";
@@ -287,19 +398,23 @@ export function useToolRun() {
       partial.value = final.status === "PARTIAL";
       phase.value = "done";
       const fresh = await api.getProject(project.id);
+      if (!active()) return null;
       return { project: fresh, run: final };
     } catch (err) {
+      if (!active()) return null;
       error.value = displayErrorFields(err);
       phase.value = "failed";
       await discardOrphanProject();
       return null;
     } finally {
-      busy.value = false;
+      if (active()) busy.value = false;
     }
   }
 
   /** 连续创建：清空当前 Run 视图，但保留已创建的项目（可在项目页查看/删除）。 */
   function reset(): void {
+    // 递增代次：旧提交/轮询在下一个等待点发现已失活后静默退出。
+    generation += 1;
     busy.value = false;
     phase.value = "idle";
     projectId.value = "";
@@ -309,5 +424,17 @@ export function useToolRun() {
     partial.value = false;
   }
 
-  return { busy, phase, projectId, run, issues, error, partial, start, restore, reset };
+  return {
+    busy,
+    phase,
+    projectId,
+    run,
+    issues,
+    error,
+    partial,
+    trackingActive,
+    start,
+    restore,
+    reset,
+  };
 }

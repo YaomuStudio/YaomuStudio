@@ -150,7 +150,7 @@ const caps = useCapabilitiesStore();
 const { blocked: createBlocked, blockedText: createBlockedText } = useCreateGuard("tool-custom");
 
 /** 连续创建：清空表单、结果与当前 Run 视图，保留本工具的配置项。 */
-function resetForm(): void {
+function clearForm(): void {
   projectName.value = "";
   mediaFile.value = null;
   media.value = null;
@@ -159,17 +159,12 @@ function resetForm(): void {
   showErrors.value = false;
   mediaPathError.value = "";
   subtitleLanguageError.value = "";
-  resultError.value = "";
-  resultProject.value = null;
-  exporting.value = {};
-  resetRun();
 }
 
-const { hasProject, canOpenProject, primaryLabel, onPrimary, openProject, startNew } = useCreationFlow({
+const { hasProject, primaryLabel, onPrimary, openProject } = useCreationFlow({
   projectId: () => currentRun.value?.projectId,
   busy: () => runBusy.value,
   create,
-  reset: resetForm,
 });
 
 const projectName = ref("");
@@ -226,8 +221,9 @@ const {
   issues: runIssues,
   error: runError,
   partial: runPartial,
+  trackingActive,
   start: startRun,
-  reset: resetRun,
+  restore: restoreRun,
 } = useToolRun();
 
 const selectedSet = computed(() => new Set(selectedFunctions.value));
@@ -264,10 +260,10 @@ const blockedFeatures = computed(() =>
   ),
 );
 const hasBlockedSelection = computed(() => blockedFeatures.value.length > 0);
-const footerStatus = computed(() => {
-  if (runWaiting.value) return t("state.waitingResource");
-  if (runBusy.value) return t("creation.footer.running");
-  if (createBlocked.value) return createBlockedText.value;
+const blockedFeatureNames = computed(() =>
+  blockedFeatures.value.map((feature) => functionLabel(feature)).join(" · "),
+);
+const missingFields = computed(() => {
   const missing: string[] = [];
   if (!projectName.value.trim()) missing.push(t("tools.common.projectName"));
   if (!media.value) missing.push(t("tools.custom.media.label"));
@@ -275,16 +271,46 @@ const footerStatus = computed(() => {
   if (needsText.value && selectedLanguages.value.length === 0) {
     missing.push(t("tools.translate.languages.label"));
   }
-  if (hasBlockedSelection.value || noAvailableFeatures.value) {
-    missing.push(t("tools.common.capability"));
+  return missing;
+});
+/** 译文字幕必须逐个标明目标语言且属于已选目标语言；页脚与字段提示共用这一判定。 */
+const translatedLanguageIssue = computed(() => {
+  const missingLanguage = translatedSubtitles.value.find((item) => !item.language);
+  if (missingLanguage) return t("tools.custom.subtitle.languageRequired");
+  const outsideTargets = translatedSubtitles.value.find(
+    (item) => item.language && !selectedLanguages.value.includes(item.language),
+  );
+  if (outsideTargets) {
+    return t("tools.custom.subtitle.languageNotTarget", {
+      language: languageLabel(outsideTargets.language),
+    });
   }
-  return missing.length
-    ? t("creation.footer.missing", { items: missing.join(" · ") })
+  return "";
+});
+/** 与 canCreate 同源的原因文案：按钮禁用时页脚必须说明原因。 */
+const createIssue = computed(() => {
+  if (hasBlockedSelection.value) {
+    return t("access.featureUnavailable", { features: blockedFeatureNames.value });
+  }
+  if (noAvailableFeatures.value) return t("access.customUnavailable");
+  return translatedLanguageIssue.value;
+});
+const canCreate = computed(
+  () =>
+    !runBusy.value &&
+    !createBlocked.value &&
+    !createIssue.value &&
+    missingFields.value.length === 0,
+);
+const footerStatus = computed(() => {
+  if (runWaiting.value) return t("state.waitingResource");
+  if (runBusy.value) return t("creation.footer.running");
+  if (createBlocked.value) return createBlockedText.value;
+  if (createIssue.value) return createIssue.value;
+  return missingFields.value.length
+    ? t("creation.footer.missing", { items: missingFields.value.join(" · ") })
     : t("creation.footer.ready");
 });
-const blockedFeatureNames = computed(() =>
-  blockedFeatures.value.map((feature) => functionLabel(feature)).join(" · "),
-);
 
 function featureAvailable(value: CustomPipelineFeature): boolean {
   return featureAccess.value[value].level !== "hidden";
@@ -358,7 +384,7 @@ const runNodes = computed(() =>
 );
 const { byNode: runTasksByNode, waiting: runWaiting } = useRunNodeTasks(
   () => currentRun.value?.id,
-  () => runBusy.value,
+  () => trackingActive.value,
 );
 const runNodeRows = computed(() =>
   runNodes.value.map((node) => {
@@ -667,17 +693,8 @@ function validate(): boolean {
     return false;
   }
   if (needsText.value && selectedLanguages.value.length === 0) return false;
-  if (translatedSubtitles.value.some((item) => !item.language)) {
-    subtitleLanguageError.value = t("tools.custom.subtitle.languageRequired");
-    return false;
-  }
-  const outsideTargets = translatedSubtitles.value.find(
-    (item) => item.language && !selectedLanguages.value.includes(item.language),
-  );
-  if (outsideTargets) {
-    subtitleLanguageError.value = t("tools.custom.subtitle.languageNotTarget", {
-      language: languageLabel(outsideTargets.language),
-    });
+  if (translatedLanguageIssue.value) {
+    subtitleLanguageError.value = translatedLanguageIssue.value;
     return false;
   }
   const filePath = resolveFilePath(mediaFile.value);
@@ -699,15 +716,49 @@ async function importSubtitle(projectId: string, file: File, language: string, t
   return track.id;
 }
 
+async function waitForRunReview(projectId: string, runId: string): Promise<void> {
+  const gates = await api.listReviews(projectId, runId);
+  pendingReviews.value = gates.filter((gate) => gate.status === "pending");
+  if (pendingReviews.value.length === 0) return;
+  await new Promise<void>((resolve) => {
+    reviewResolver = resolve;
+  });
+}
+
 async function create(): Promise<void> {
   if (!validate()) {
     void revealFirstFieldError();
     return;
   }
+  // 提交期间表单仍可编辑：载荷、导入、审核与结果加载全部使用提交瞬间的快照。
   const features = [...selectedFunctions.value];
   const languageText = needsText.value;
+  const languages = languageText ? [...selectedLanguages.value] : [];
   const erase = eraseSelected.value;
-  const clone = cloneSelected.value;
+  const submittedName = projectName.value.trim();
+  const submittedFile = mediaFile.value as File;
+  const submittedPath = resolveFilePath(submittedFile);
+  const submittedOriginal = originalSubtitle.value;
+  const submittedTranslated = translatedSubtitles.value.map((item) => ({
+    item,
+    language: item.language,
+  }));
+  const submittedSourceLanguage = sourceLanguage.value || "und";
+  const submittedPayloadSource = resolvedSourceLanguage() || undefined;
+  const submittedEraseScope = eraseScope.value;
+  const submittedOCR = selectedOCR.value;
+  const submittedQuality = ocrQuality.value;
+  const submittedValidate = validateTimestamps.value;
+  const submittedAdjust = adjustDuration.value;
+  const styleSnapshot = subtitleStyle.value;
+  const submittedStyle =
+    selectedSet.value.has("mix") && Object.keys(styleSnapshot).length > 0
+      ? {
+          ...styleSnapshot,
+          outline: styleSnapshot.outline ? { ...styleSnapshot.outline } : undefined,
+          shadow: styleSnapshot.shadow ? { ...styleSnapshot.shadow } : undefined,
+        }
+      : undefined;
   resultProject.value = null;
   separationAssets.value = [];
   eraseAssets.value = [];
@@ -717,69 +768,99 @@ async function create(): Promise<void> {
   pendingReviews.value = [];
 
   const result = await startRun({
-    projectName: projectName.value.trim(),
-    filePath: resolveFilePath(mediaFile.value as File),
+    projectName: submittedName,
+    filePath: submittedPath,
     payload: {
       template: "custom_pipeline",
       features,
-      sourceLanguage: resolvedSourceLanguage() || undefined,
-      targetLanguages: languageText ? [...selectedLanguages.value] : [],
-      eraseMode: erase ? eraseScope.value : undefined,
-      extract: erase ? { mode: "ocr", ocrLanguage: selectedOCR.value, ocrQuality: ocrQuality.value } : undefined,
-      validateTimestamps: validateTimestamps.value,
-      adjustDuration: adjustDuration.value,
-      subtitleStyle:
-        selectedSet.value.has("mix") && Object.keys(subtitleStyle.value).length > 0
-          ? subtitleStyle.value
-          : undefined,
+      sourceLanguage: submittedPayloadSource,
+      targetLanguages: languages,
+      eraseMode: erase ? submittedEraseScope : undefined,
+      extract: erase ? { mode: "ocr", ocrLanguage: submittedOCR, ocrQuality: submittedQuality } : undefined,
+      validateTimestamps: submittedValidate,
+      adjustDuration: submittedAdjust,
+      subtitleStyle: submittedStyle,
     },
     afterImport: async ({ projectId }) => {
       let reuseSubtitleTrackId: string | undefined;
-      if (languageText && originalSubtitle.value) {
+      if (languageText && submittedOriginal) {
         reuseSubtitleTrackId = await importSubtitle(
           projectId,
-          originalSubtitle.value.file,
-          sourceLanguage.value || "und",
+          submittedOriginal.file,
+          submittedSourceLanguage,
           "transcription",
         );
       }
       if (languageText) {
-        for (const item of translatedSubtitles.value) {
-          await importSubtitle(projectId, item.file, item.language, "translation");
+        for (const item of submittedTranslated) {
+          await importSubtitle(projectId, item.item.file, item.language, "translation");
         }
       }
       return reuseSubtitleTrackId ? { reuseSubtitleTrackId } : undefined;
     },
-    waitForReview: async ({ projectId }) => {
-      const gates = await api.listReviews(projectId, currentRun.value?.id);
-      pendingReviews.value = gates.filter((gate) => gate.status === "pending");
-      if (pendingReviews.value.length === 0) return;
-      await new Promise<void>((resolve) => {
-        reviewResolver = resolve;
-      });
+    waitForReview: async ({ projectId, run }) => {
+      await waitForRunReview(projectId, run.id);
+    },
+    onSubmitted: () => {
+      rememberTargetLanguages("custom", languages);
+      const sameTranslated =
+        translatedSubtitles.value.length === submittedTranslated.length &&
+        translatedSubtitles.value.every(
+          (item, index) =>
+            item === submittedTranslated[index].item &&
+            item.language === submittedTranslated[index].language,
+        );
+      if (
+        projectName.value.trim() === submittedName &&
+        mediaFile.value === submittedFile &&
+        originalSubtitle.value === submittedOriginal &&
+        sameTranslated
+      ) {
+        clearForm();
+      }
     },
   });
   if (!result) return;
-  rememberTargetLanguages("custom", selectedLanguages.value);
-  resultProject.value = result.project;
-  await loadResults(result.project, result.run);
+  await loadResults(result.project, result.run, features, languages);
 }
 
-async function loadResults(project: Project, run: WorkflowRun): Promise<void> {
+/** 从 Run 节点反推自定义流程勾选的功能，用于返回页面后恢复结果展示。 */
+function featuresFromRun(run: WorkflowRun): CustomPipelineFeature[] {
+  const present = new Set(run.nodes.map((node) => node.key));
+  const features: CustomPipelineFeature[] = [];
+  if (present.has("03_separate")) features.push("separation");
+  if (present.has("05_erase")) features.push("erase");
+  if (present.has("06_translate")) features.push("translate");
+  if (present.has("07_clone")) features.push("clone");
+  if (present.has("08_mix")) features.push("mix");
+  return features;
+}
+
+async function loadResults(
+  project: Project,
+  run: WorkflowRun,
+  features: CustomPipelineFeature[],
+  languages: string[],
+): Promise<void> {
+  // Run 已切换（例如用户又提交了新任务）时丢弃旧结果。
+  const apply = (): boolean => !currentRun.value || currentRun.value.id === run.id;
+  if (!apply()) return;
+  resultProject.value = project;
   resultError.value = "";
-  const features = selectedFunctions.value;
+  const needsText = features.includes("translate");
   const [separation, erase, mix] = await Promise.all([
     features.includes("separation") ? loadAllNodeArtifacts(run.id, project.id, "03_separate") : Promise.resolve([]),
     features.includes("erase") ? loadAllNodeArtifacts(run.id, project.id, "05_erase") : Promise.resolve([]),
     features.includes("mix") ? loadAllNodeArtifacts(run.id, project.id, "08_mix") : Promise.resolve([]),
   ]);
+  if (!apply()) return;
   separationAssets.value = separation;
   eraseAssets.value = erase;
   mixAssets.value = mix;
 
   const tracks: TrackResult[] = [];
-  if (needsText.value) {
-    for (const language of selectedLanguages.value) {
+  if (needsText) {
+    for (const language of languages) {
       const track = project.tracks.find(
         (item) => item.type === "translation" && item.language === language,
       );
@@ -791,7 +872,8 @@ async function loadResults(project: Project, run: WorkflowRun): Promise<void> {
   }
   translatedTracks.value = tracks;
 
-  const fullDub = cloneSelected.value ? await loadFullDubAssets(run.id, project.id) : [];
+  const fullDub = features.includes("clone") ? await loadFullDubAssets(run.id, project.id) : [];
+  if (!apply()) return;
   fullDubAssets.value = fullDub;
 
   if (features.includes("separation") && separation.length === 0) {
@@ -800,11 +882,28 @@ async function loadResults(project: Project, run: WorkflowRun): Promise<void> {
     resultError.value = t("tools.custom.result.eraseMissing");
   } else if (features.includes("mix") && mix.length === 0) {
     resultError.value = t("tools.custom.result.mixMissing");
-  } else if (needsText.value && tracks.length < selectedLanguages.value.length) {
+  } else if (needsText && tracks.length < languages.length) {
     resultError.value = t("tools.custom.result.translationMissing");
-  } else if (cloneSelected.value && fullDub.length === 0) {
+  } else if (features.includes("clone") && fullDub.length === 0) {
     resultError.value = t("tools.custom.result.candidatesMissing");
   }
+}
+
+/** 返回自定义页时恢复最近一次 Run：已结束直接回看结果，进行中继续轮询直到终态。 */
+async function restoreLastRun(): Promise<void> {
+  await restoreRun("custom_pipeline", {
+    waitForReview: async ({ projectId, run }) => {
+      await waitForRunReview(projectId, run.id);
+    },
+    onSettled: async ({ projectId, run }) => {
+      try {
+        const project = await api.getProject(projectId);
+        await loadResults(project, run, featuresFromRun(run), run.languages);
+      } catch {
+        // Run 与执行过程仍可用；结果读不到时不伪造。
+      }
+    },
+  });
 }
 
 async function loadFullDubAssets(runId: string, projectId: string): Promise<Asset[]> {
@@ -956,6 +1055,7 @@ async function approveGate(gate: ReviewGate): Promise<void> {
 onMounted(() => {
   void caps.load().catch(() => undefined);
   void resolveOutputDir().catch(() => undefined);
+  void restoreLastRun();
 });
 </script>
 
@@ -966,30 +1066,21 @@ onMounted(() => {
     :subtitle="t('tools.custom.intro')"
     :title="t('tools.custom.title')"
     :primary-label="primaryLabel"
-    :primary-icon="canOpenProject ? 'folder-open' : 'plus'"
+    primary-icon="plus"
     :primary-loading="runBusy"
     primary-shortcut
-    :primary-disabled="runBusy || hasBlockedSelection || noAvailableFeatures || (!hasProject && createBlocked)"
+    :primary-disabled="!canCreate"
     @primary="onPrimary"
   >
     <template #footer-actions>
       <YmButton
-        v-if="hasProject && runBusy"
+        v-if="hasProject"
         variant="secondary"
         size="lg"
         icon="folder-open"
         @click="openProject"
       >
         {{ t("common.seeDetails") }}
-      </YmButton>
-      <YmButton
-        v-else-if="hasProject"
-        variant="secondary"
-        size="lg"
-        icon="refresh"
-        @click="startNew"
-      >
-        {{ t("creation.result.again") }}
       </YmButton>
     </template>
     <template #config>
@@ -1175,7 +1266,7 @@ onMounted(() => {
             <YmField
               :label="t('tools.custom.subtitle.translated')"
               :hint="t('tools.custom.subtitle.translatedHint')"
-              :error="subtitleLanguageError"
+              :error="subtitleLanguageError || translatedLanguageIssue"
             >
               <YmDropzone
                 multiple

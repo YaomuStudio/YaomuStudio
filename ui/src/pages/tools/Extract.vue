@@ -12,6 +12,7 @@ import type {
   ExportRecord,
   Project,
   SubtitleTrack,
+  WorkflowRun,
 } from "@/domain/types";
 import {
   nodeStatusLabelKey,
@@ -86,24 +87,18 @@ const caps = useCapabilitiesStore();
 const { blocked: createBlocked, blockedText: createBlockedText } = useCreateGuard("tool-extract");
 
 /** 连续创建：清空表单、结果与当前 Run 视图，保留本工具的配置项。 */
-function resetForm(): void {
+function clearForm(): void {
   projectName.value = "";
   mediaFile.value = null;
   media.value = null;
   showErrors.value = false;
   mediaPathError.value = "";
-  resultError.value = "";
-  resultProject.value = null;
-  exporting.value = false;
-  exportRecord.value = null;
-  resetRun();
 }
 
-const { hasProject, canOpenProject, primaryLabel, onPrimary, openProject, startNew } = useCreationFlow({
+const { hasProject, primaryLabel, onPrimary, openProject } = useCreationFlow({
   projectId: () => currentRun.value?.projectId,
   busy: () => runBusy.value,
   create,
-  reset: resetForm,
 });
 
 const projectName = ref("");
@@ -156,9 +151,9 @@ const {
   issues: runIssues,
   error: runError,
   partial: runPartial,
+  trackingActive,
   start: startRun,
   restore: restoreRun,
-  reset: resetRun,
 } = useToolRun();
 
 const extensionOf = (name: string): string => {
@@ -224,18 +219,6 @@ const methodOptions = computed<MethodOption[]>(() =>
   })),
 );
 const noExtractMode = computed(() => availableModes.value.length === 0);
-const footerStatus = computed(() => {
-  if (extractTask.value?.status === "WAITING_RESOURCE") return t("state.waitingResource");
-  if (runBusy.value) return t("creation.footer.running");
-  if (createBlocked.value) return createBlockedText.value;
-  const missing: string[] = [];
-  if (!projectName.value.trim()) missing.push(t("tools.common.projectName"));
-  if (!media.value) missing.push(t("tools.extract.media.label"));
-  if (noExtractMode.value) missing.push(t("tools.common.capability"));
-  return missing.length
-    ? t("creation.footer.missing", { items: missing.join(" · ") })
-    : t("creation.footer.ready");
-});
 
 const languageOptions = computed<LanguageOption[]>(() => {
   if (mode.value === "ocr") {
@@ -295,6 +278,36 @@ const relatedCapabilities = computed<Capability[]>(() =>
     .filter((cap): cap is Capability => cap !== undefined),
 );
 
+const missingFields = computed(() => {
+  const missing: string[] = [];
+  if (!projectName.value.trim()) missing.push(t("tools.common.projectName"));
+  if (!media.value) missing.push(t("tools.extract.media.label"));
+  if (noExtractMode.value) missing.push(t("tools.common.capability"));
+  if (!selectedOption.value) missing.push(t("tools.extract.language.label"));
+  return missing;
+});
+/** 当前提取方式缺少可用 OCR 语种时给出明确原因，避免按钮禁用但页脚仍显示可创建。 */
+const formIssue = computed(() =>
+  mode.value !== "asr" && !ocrLanguageForCurrentMode()
+    ? t("tools.extract.language.err")
+    : "",
+);
+const canCreate = computed(
+  () =>
+    !runBusy.value &&
+    !createBlocked.value &&
+    !formIssue.value &&
+    missingFields.value.length === 0,
+);
+const footerStatus = computed(() => {
+  if (extractTask.value?.status === "WAITING_RESOURCE") return t("state.waitingResource");
+  if (runBusy.value) return t("creation.footer.running");
+  if (createBlocked.value) return createBlockedText.value;
+  if (formIssue.value) return formIssue.value;
+  return missingFields.value.length
+    ? t("creation.footer.missing", { items: missingFields.value.join(" · ") })
+    : t("creation.footer.ready");
+});
 const projectError = computed(() =>
   showErrors.value && !projectName.value.trim() ? t("tools.common.projectNameErr") : "",
 );
@@ -327,7 +340,7 @@ const runNodeRows = computed(() =>
 const extractTask = useRunTask(
   () => currentRun.value?.id,
   "04_extract",
-  () => runBusy.value,
+  () => trackingActive.value,
 );
 const resultTrack = computed<SubtitleTrack | undefined>(() =>
   resultProject.value?.tracks.find((track) => track.type === "transcription"),
@@ -425,8 +438,10 @@ async function create(): Promise<void> {
     return;
   }
   showErrors.value = false;
+  const submittedName = projectName.value.trim();
+  const submittedFile = mediaFile.value;
   const result = await startRun({
-    projectName: projectName.value.trim(),
+    projectName: submittedName,
     filePath,
     payload: {
       template: "tool_extract",
@@ -438,12 +453,24 @@ async function create(): Promise<void> {
         ocrQuality: mode.value === "asr" ? undefined : ocrQuality.value,
       },
     },
+    onSubmitted: () => {
+      if (projectName.value.trim() === submittedName && mediaFile.value === submittedFile) {
+        clearForm();
+      }
+    },
   });
   if (!result) return;
-  resultProject.value = result.project;
+  applyExtractResult(result.project, result.run);
+}
+
+/** 应用提取结果；Run 已切换（例如用户又提交了新任务）时丢弃旧结果。 */
+function applyExtractResult(project: Project, run: WorkflowRun): void {
+  if (currentRun.value && currentRun.value.id !== run.id) return;
+  resultProject.value = project;
   exportRecord.value = null;
+  resultError.value = "";
   if (!resultTrack.value || !resultRevision.value) {
-    const extractFailed = result.run.nodes.some(
+    const extractFailed = run.nodes.some(
       (node) => node.key === "04_extract" && node.status === "failed",
     );
     // 导入成功、提取失败时 Run 是 PARTIAL。没有原文轨是失败结果，不是成功但漏轨。
@@ -487,7 +514,8 @@ async function exportSrt(): Promise<void> {
       projectId: resultProject.value.id,
       kind: "subtitle",
       format: "srt",
-      language: selectedCode.value,
+      // 导出语言跟随当前展示的 Run 原文轨，而不是左侧正在填写的下一份表单语种。
+      language: resultTrack.value?.language ?? selectedCode.value,
       inputRevisionId: revision.id,
       outputDir: exportDir.value.trim(),
       namingTemplate: namingTemplate.value.trim(),
@@ -521,15 +549,18 @@ onMounted(() => {
   void restoreLastRun();
 });
 
-/** 返回提取页时恢复上次已结束的 Run，让「执行过程」可回看。 */
+/** 返回提取页时恢复最近一次 Run：已结束直接回看结果，进行中继续轮询直到终态。 */
 async function restoreLastRun(): Promise<void> {
-  const restored = await restoreRun("tool_extract");
-  if (!restored) return;
-  try {
-    resultProject.value = await api.getProject(restored.projectId);
-  } catch {
-    // Run 与执行过程仍可用；结果读不到时不伪造。
-  }
+  await restoreRun("tool_extract", {
+    onSettled: async ({ projectId, run }) => {
+      try {
+        const project = await api.getProject(projectId);
+        applyExtractResult(project, run);
+      } catch {
+        // Run 与执行过程仍可用；结果读不到时不伪造。
+      }
+    },
+  });
 }
 </script>
 
@@ -540,30 +571,21 @@ async function restoreLastRun(): Promise<void> {
     :subtitle="t('tools.extract.intro')"
     :title="t('tools.extract.title')"
     :primary-label="primaryLabel"
-    :primary-icon="canOpenProject ? 'folder-open' : 'plus'"
+    primary-icon="plus"
     primary-shortcut
     :primary-loading="runBusy"
-    :primary-disabled="runBusy || noExtractMode || (!hasProject && createBlocked)"
+    :primary-disabled="!canCreate"
     @primary="onPrimary"
   >
     <template #footer-actions>
       <YmButton
-        v-if="hasProject && runBusy"
+        v-if="hasProject"
         variant="secondary"
         size="lg"
         icon="folder-open"
         @click="openProject"
       >
         {{ t("common.seeDetails") }}
-      </YmButton>
-      <YmButton
-        v-else-if="hasProject"
-        variant="secondary"
-        size="lg"
-        icon="refresh"
-        @click="startNew"
-      >
-        {{ t("creation.result.again") }}
       </YmButton>
     </template>
     <template #config>
@@ -781,7 +803,7 @@ async function restoreLastRun(): Promise<void> {
 
         <ExecutionLogPanel
           :task-id="extractTask?.id"
-          :active="runBusy"
+          :active="trackingActive"
           :task-status="extractTask?.status"
           :waiting-message-key="extractTask?.error?.messageKey"
         />

@@ -1,37 +1,115 @@
 import { expect, test } from "@playwright/test";
 import { SAMPLE_MEDIA, seedOnboardedSettings } from "./support";
 
-test("creation page offers project navigation and continuous creation", async ({ page }) => {
+test("creation page resets form after success and keeps next upload", async ({ page }) => {
   await seedOnboardedSettings(page);
   await page.goto("/#/tools/separate");
   await page.getByPlaceholder("Project name").fill("E2E continuous create");
   await page.locator('input[type="file"]').setInputFiles(SAMPLE_MEDIA);
   await page.getByRole("button", { name: "Create" }).click();
 
-  // 提交完成后：主按钮切到「查看详情」，旁边提供「再建一个」。
-  await expect(page.getByRole("button", { name: "Create another" })).toBeVisible({
-    timeout: 20_000,
-  });
   // 创建后保持当前页面：右侧进度/结果面板不能一闪而过或自动跳转。
-  await expect(page).toHaveURL(/#\/tools\/separate$/);
   await expect(page.locator(".results-stack")).toBeVisible();
   await expect(
     page.locator(".results-stack").getByText("E2E continuous create").first(),
-  ).toBeVisible();
-  // 运行中只用次级「查看详情」离开；完成后主按钮才是「查看详情」，不出现两个同名按钮。
-  await expect(page.getByRole("button", { name: "View details" })).toHaveCount(1);
+  ).toBeVisible({ timeout: 20_000 });
+  await expect(page).toHaveURL(/#\/tools\/separate$/);
 
-  // 「再建一个」清空表单，回到可再次创建的状态。
-  await page.getByRole("button", { name: "Create another" }).click();
+  // 提交成功后自动清空左侧表单，底部只保留查看入口；空表单时主按钮禁用直到再次填完整。
   await expect(page.getByPlaceholder("Project name")).toHaveValue("");
-  await expect(page.getByRole("button", { name: "Create another" })).toHaveCount(0);
   await expect(page.locator(".ym-file-row")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "View details" })).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Create another" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Create", exact: true })).toBeDisabled();
 
-  // 创建出的项目确实进入项目页。
+  // 用户直接上传下一份素材并点击 Create：新内容不会被清空，且应直接建出第二个项目。
+  await page.getByPlaceholder("Project name").fill("E2E second create");
+  await page.locator('input[type="file"]').setInputFiles(SAMPLE_MEDIA);
+  await expect(page.locator(".ym-file-row")).toHaveCount(1);
+  await expect(page.getByPlaceholder("Project name")).toHaveValue("E2E second create");
+  await expect(page.getByRole("button", { name: "Create", exact: true })).toBeEnabled();
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(
+    page.locator(".results-stack").getByText("E2E second create").first(),
+  ).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByPlaceholder("Project name")).toHaveValue("");
+
+  // 两个创建出的项目都确实进入项目页。
   await page.goto("/#/projects");
   await expect(
     page.locator("article.recent-card").filter({ hasText: "E2E continuous create" }),
   ).toBeVisible();
+  await expect(
+    page.locator("article.recent-card").filter({ hasText: "E2E second create" }),
+  ).toBeVisible();
+});
+
+test("creation page releases form after submission while run continues", async ({ page }) => {
+  await seedOnboardedSettings(page);
+  await page.addInitScript(() => {
+    const scope = window as unknown as { __yaomuMock?: Record<string, unknown> };
+    (scope.__yaomuMock ??= {}).toolRunDelayMs = 5_000;
+  });
+  await page.goto("/#/tools/extract");
+  await page.getByPlaceholder("Project name").fill("E2E running create");
+  await page.locator('input[type="file"]').setInputFiles(SAMPLE_MEDIA);
+  await expect(page.getByRole("button", { name: "Create", exact: true })).toBeEnabled();
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+
+  // 任务已提交但仍在运行：左侧表单立刻释放，右侧持续显示该任务，底部可查看详情。
+  await expect(
+    page.locator(".results-stack").getByText("E2E running create").first(),
+  ).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByPlaceholder("Project name")).toHaveValue("");
+  await expect(page.locator(".ym-file-row")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "View details" })).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Create another" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Create", exact: true })).toBeDisabled();
+
+  // 不等上一任务完成，马上上传并创建下一个项目；上一任务继续在后台执行。
+  await page.getByPlaceholder("Project name").fill("E2E next create");
+  await page.locator('input[type="file"]').setInputFiles(SAMPLE_MEDIA);
+  await expect(page.getByRole("button", { name: "Create", exact: true })).toBeEnabled();
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(
+    page.locator(".results-stack").getByText("E2E next create").first(),
+  ).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByPlaceholder("Project name")).toHaveValue("");
+  await expect(page.getByRole("button", { name: "Create", exact: true })).toBeDisabled();
+});
+
+test("creation page restores an in-flight run after leaving and returning", async ({ page }) => {
+  await seedOnboardedSettings(page);
+  await page.addInitScript(() => {
+    const scope = window as unknown as { __yaomuMock?: Record<string, unknown> };
+    (scope.__yaomuMock ??= {}).toolRunDelayMs = 4_000;
+  });
+  await page.goto("/#/tools/extract");
+  await page.getByPlaceholder("Project name").fill("E2E restore in flight");
+  await page.locator('input[type="file"]').setInputFiles(SAMPLE_MEDIA);
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+
+  // 提交后离开再回来：恢复同一个进行中的 Run 并继续轮询，而不是回到空白结果页。
+  await expect(page.getByPlaceholder("Project name")).toHaveValue("");
+  await expect(
+    page.locator(".results-stack").getByText("E2E restore in flight").first(),
+  ).toBeVisible({ timeout: 10_000 });
+  await page.evaluate(() => {
+    location.hash = "#/";
+  });
+  await expect(page.getByRole("heading", { level: 1, name: "Workbench" })).toBeVisible();
+  await page.evaluate(() => {
+    location.hash = "#/tools/extract";
+  });
+  await expect(page.getByRole("heading", { level: 1, name: "Subtitle extraction" })).toBeVisible();
+  await expect(
+    page.locator(".results-stack").getByText("E2E restore in flight").first(),
+  ).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByRole("button", { name: "View details" })).toHaveCount(1);
+  await expect(page.getByPlaceholder("Project name")).toHaveValue("");
+  // 恢复后仍能拿到终态结果与执行日志。
+  await expect(page.getByText("Extracted line one.")).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText("ASR 完成，生成 2 条字幕")).toBeVisible();
 });
 
 test("projects page creation entry picks a task type", async ({ page }) => {

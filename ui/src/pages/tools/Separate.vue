@@ -49,25 +49,18 @@ const caps = useCapabilitiesStore();
 const { blocked: createBlocked, blockedText: createBlockedText } = useCreateGuard("tool-separate");
 
 /** 连续创建：清空表单、结果与当前 Run 视图，保留本工具的配置项。 */
-function resetForm(): void {
+function clearForm(): void {
   projectName.value = "";
   mediaFile.value = null;
   media.value = null;
   showErrors.value = false;
   mediaPathError.value = "";
-  resultError.value = "";
-  resultAssets.value = [];
-  saveBusy.value = "";
-  saveMessage.value = null;
-  saveError.value = null;
-  resetRun();
 }
 
-const { hasProject, canOpenProject, primaryLabel, onPrimary, openProject, startNew } = useCreationFlow({
+const { hasProject, primaryLabel, onPrimary, openProject } = useCreationFlow({
   projectId: () => currentRun.value?.projectId,
   busy: () => runBusy.value,
   create,
-  reset: resetForm,
 });
 
 const projectName = ref("");
@@ -98,11 +91,20 @@ const {
   issues: runIssues,
   error: runError,
   partial: runPartial,
+  trackingActive,
   start: startRun,
   restore: restoreRun,
-  reset: resetRun,
 } = useToolRun();
 
+const missingFields = computed(() => {
+  const missing: string[] = [];
+  if (!projectName.value.trim()) missing.push(t("tools.common.projectName"));
+  if (!media.value) missing.push(t("tools.separate.media.label"));
+  return missing;
+});
+const canCreate = computed(
+  () => !runBusy.value && !createBlocked.value && missingFields.value.length === 0,
+);
 const projectError = computed(() =>
   showErrors.value && !projectName.value.trim() ? t("tools.common.projectNameErr") : "",
 );
@@ -133,22 +135,19 @@ const runNodeRows = computed(() =>
     }),
 );
 const runPhaseLabel = computed(() => t(`tools.flow.${runPhase.value}`));
+const separateTask = useRunTask(
+  () => currentRun.value?.id,
+  "03_separate",
+  () => trackingActive.value,
+);
 const footerStatus = computed(() => {
   if (separateTask.value?.status === "WAITING_RESOURCE") return t("state.waitingResource");
   if (runBusy.value) return t("creation.footer.running");
   if (createBlocked.value) return createBlockedText.value;
-  const missing: string[] = [];
-  if (!projectName.value.trim()) missing.push(t("tools.common.projectName"));
-  if (!media.value) missing.push(t("tools.separate.media.label"));
-  return missing.length
-    ? t("creation.footer.missing", { items: missing.join(" · ") })
+  return missingFields.value.length
+    ? t("creation.footer.missing", { items: missingFields.value.join(" · ") })
     : t("creation.footer.ready");
 });
-const separateTask = useRunTask(
-  () => currentRun.value?.id,
-  "03_separate",
-  () => runBusy.value,
-);
 
 function resolveFilePath(file: File): string {
   if (desktopApi) {
@@ -187,19 +186,37 @@ async function create(): Promise<void> {
     return;
   }
   showErrors.value = false;
+  const submittedName = projectName.value.trim();
+  const submittedFile = mediaFile.value;
   const result = await startRun({
-    projectName: projectName.value.trim(),
+    projectName: submittedName,
     filePath,
     payload: {
       template: "tool_separate",
       sourceLanguage: "und",
       targetLanguages: [],
     },
+    onSubmitted: () => {
+      if (projectName.value.trim() === submittedName && mediaFile.value === submittedFile) {
+        clearForm();
+      }
+    },
   });
   if (!result) return;
+  await loadSeparateResult(result.run.id, result.project.id);
+}
+
+/** 加载指定 Run 的分离产物；Run 已切换（例如用户又提交了新任务）时丢弃旧结果。 */
+async function loadSeparateResult(runId: string, projectId: string): Promise<void> {
+  const apply = (): boolean => !currentRun.value || currentRun.value.id === runId;
+  resultError.value = "";
+  resultAssets.value = [];
   try {
-    resultAssets.value = await loadNodeArtifacts(result.run.id, result.project.id, "03_separate");
+    const assets = await loadNodeArtifacts(runId, projectId, "03_separate");
+    if (!apply()) return;
+    resultAssets.value = assets;
   } catch (err) {
+    if (!apply()) return;
     resultError.value = errorText(err);
     return;
   }
@@ -232,19 +249,13 @@ onMounted(() => {
   void restoreLastRun();
 });
 
-/** 返回分离页时恢复上次已结束的 Run，让「执行过程」可回看。 */
+/** 返回分离页时恢复最近一次 Run：已结束直接回看结果，进行中继续轮询直到终态。 */
 async function restoreLastRun(): Promise<void> {
-  const restored = await restoreRun("tool_separate");
-  if (!restored) return;
-  try {
-    resultAssets.value = await loadNodeArtifacts(
-      restored.id,
-      restored.projectId,
-      "03_separate",
-    );
-  } catch {
-    // Run 与执行过程仍可用；产物读不到时不伪造。
-  }
+  await restoreRun("tool_separate", {
+    onSettled: async ({ projectId, run }) => {
+      await loadSeparateResult(run.id, projectId);
+    },
+  });
 }
 </script>
 
@@ -255,29 +266,21 @@ async function restoreLastRun(): Promise<void> {
     :subtitle="t('tools.separate.intro')"
     :title="t('tools.separate.title')"
     :primary-label="primaryLabel"
-    :primary-icon="canOpenProject ? 'folder-open' : 'plus'"
+    primary-icon="plus"
     primary-shortcut
-    :primary-disabled="runBusy || (!hasProject && createBlocked)"
+    :primary-loading="runBusy"
+    :primary-disabled="!canCreate"
     @primary="onPrimary"
   >
     <template #footer-actions>
       <YmButton
-        v-if="hasProject && runBusy"
+        v-if="hasProject"
         variant="secondary"
         size="lg"
         icon="folder-open"
         @click="openProject"
       >
         {{ t("common.seeDetails") }}
-      </YmButton>
-      <YmButton
-        v-else-if="hasProject"
-        variant="secondary"
-        size="lg"
-        icon="refresh"
-        @click="startNew"
-      >
-        {{ t("creation.result.again") }}
       </YmButton>
     </template>
     <template #config>
@@ -412,7 +415,7 @@ async function restoreLastRun(): Promise<void> {
 
         <ExecutionLogPanel
           :task-id="separateTask?.id"
-          :active="runBusy"
+          :active="trackingActive"
           :task-status="separateTask?.status"
           :waiting-message-key="separateTask?.error?.messageKey"
         />

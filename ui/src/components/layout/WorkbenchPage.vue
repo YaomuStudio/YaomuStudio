@@ -84,7 +84,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onShortcut));
       v-if="scaffold && (primaryLabel || $slots.footer || $slots['footer-actions'])"
       class="wb-page__footer"
     >
-      <div class="wb-page__footer-status">
+      <div class="wb-page__footer-status" role="status" aria-live="polite">
         <slot name="footer" />
       </div>
       <div class="wb-page__footer-actions">
@@ -224,10 +224,13 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onShortcut));
 .wb-page__footer-status {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: var(--space-2);
+  flex: 1 1 auto;
   min-width: 0;
   color: var(--color-text-muted);
   font-size: var(--font-size-sm);
+  overflow-wrap: anywhere;
 }
 .wb-page__footer-actions {
   display: flex;

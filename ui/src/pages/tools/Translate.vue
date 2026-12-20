@@ -13,6 +13,7 @@ import type {
   Project,
   SubtitleRevision,
   SubtitleTrack,
+  WorkflowRun,
 } from "@/domain/types";
 import {
   nodeStatusLabelKey,
@@ -78,23 +79,18 @@ const caps = useCapabilitiesStore();
 const { blocked: createBlocked, blockedText: createBlockedText } = useCreateGuard("tool-translate");
 
 /** 连续创建：清空表单、结果与当前 Run 视图，保留本工具的配置项。 */
-function resetForm(): void {
+function clearForm(): void {
   projectName.value = "";
   sourceFile.value = null;
   sourceSubtitle.value = null;
   showErrors.value = false;
   mediaPathError.value = "";
-  resultError.value = "";
-  resultProject.value = null;
-  exporting.value = {};
-  resetRun();
 }
 
-const { hasProject, canOpenProject, primaryLabel, onPrimary, openProject, startNew } = useCreationFlow({
+const { hasProject, primaryLabel, onPrimary, openProject } = useCreationFlow({
   projectId: () => currentRun.value?.projectId,
   busy: () => runBusy.value,
   create,
-  reset: resetForm,
 });
 
 const projectName = ref("");
@@ -124,25 +120,23 @@ const {
   issues: runIssues,
   error: runError,
   partial: runPartial,
+  trackingActive,
   start: startRun,
   restore: restoreRun,
-  reset: resetRun,
 } = useToolRun();
 
 const targetOptions = computed(() => TARGET_LANGUAGES);
 
-const footerStatus = computed(() => {
-  if (translateTask.value?.status === "WAITING_RESOURCE") return t("state.waitingResource");
-  if (runBusy.value) return t("creation.footer.running");
-  if (createBlocked.value) return createBlockedText.value;
+const missingFields = computed(() => {
   const missing: string[] = [];
   if (!projectName.value.trim()) missing.push(t("tools.common.projectName"));
-  if (!sourceSubtitle.value) missing.push(t("tools.translate.source.label"));
+  if (!sourceSubtitle.value || !sourceFile.value) missing.push(t("tools.translate.source.label"));
   if (targetLanguages.value.length === 0) missing.push(t("tools.translate.languages.label"));
-  return missing.length
-    ? t("creation.footer.missing", { items: missing.join(" · ") })
-    : t("creation.footer.ready");
+  return missing;
 });
+const canCreate = computed(
+  () => !runBusy.value && !createBlocked.value && missingFields.value.length === 0,
+);
 const projectError = computed(() =>
   showErrors.value && !projectName.value.trim() ? t("tools.common.projectNameErr") : "",
 );
@@ -177,8 +171,16 @@ const runPhaseLabel = computed(() => t(`tools.flow.${runPhase.value}`));
 const translateTask = useRunTask(
   () => currentRun.value?.id,
   "06_translate",
-  () => runBusy.value,
+  () => trackingActive.value,
 );
+const footerStatus = computed(() => {
+  if (translateTask.value?.status === "WAITING_RESOURCE") return t("state.waitingResource");
+  if (runBusy.value) return t("creation.footer.running");
+  if (createBlocked.value) return createBlockedText.value;
+  return missingFields.value.length
+    ? t("creation.footer.missing", { items: missingFields.value.join(" · ") })
+    : t("creation.footer.ready");
+});
 
 // 翻译等云端步骤没有逐句进度，06 节点会长时间停在 0%。展示已运行时长，
 // 让用户能区分“仍在处理”和“真卡住”，不伪造进度百分比。
@@ -330,28 +332,51 @@ async function create(): Promise<void> {
     return;
   }
   showErrors.value = false;
+  // 提交期间表单仍可编辑：载荷、导入钩子与清空判定全部使用提交瞬间的快照。
+  const submittedName = projectName.value.trim();
+  const submittedFile = sourceFile.value;
+  const submittedSubtitle = sourceSubtitle.value;
+  const submittedLanguage = sourceLanguage.value;
+  const submittedTargets = [...targetLanguages.value];
   const result = await startRun({
-    projectName: projectName.value.trim(),
+    projectName: submittedName,
     filePath,
     payload: {
       template: "tool_translate",
-      sourceLanguage: sourceLanguage.value,
-      targetLanguages: [...targetLanguages.value],
+      sourceLanguage: submittedLanguage,
+      targetLanguages: submittedTargets,
     },
     afterImport: async ({ projectId, assetIds }) => {
       await api.importSubtitleTrack({
         projectId,
         assetId: assetIds[0],
-        language: sourceLanguage.value,
+        language: submittedLanguage,
       });
+    },
+    onSubmitted: () => {
+      rememberTargetLanguages("translate", submittedTargets);
+      if (
+        projectName.value.trim() === submittedName &&
+        sourceFile.value === submittedFile &&
+        sourceSubtitle.value === submittedSubtitle
+      ) {
+        clearForm();
+      }
     },
   });
   if (!result) return;
-  rememberTargetLanguages("translate", targetLanguages.value);
-  resultProject.value = result.project;
+  applyTranslateResult(result.project, result.run);
+}
+
+/** 应用翻译结果；Run 已切换（例如用户又提交了新任务）时丢弃旧结果。 */
+function applyTranslateResult(project: Project, run: WorkflowRun): void {
+  if (currentRun.value && currentRun.value.id !== run.id) return;
+  resultProject.value = project;
+  resultError.value = "";
   // 无轨、无 revision 或空句段都视为失败，不展示成功结果。
   // 一个语种都没产出时不能说“翻译完成”，需指向凭据/执行日志。
-  const missing = resultLanguages.value.some(
+  const languages = run.languages.length > 0 ? run.languages : targetLanguages.value;
+  const missing = languages.some(
     (code) => !resultTracks.value.some((item) => item.code === code),
   );
   if (missing) {
@@ -427,15 +452,18 @@ onMounted(() => {
   void restoreLastRun();
 });
 
-/** 返回翻译页时恢复上次已结束的 Run，让「执行过程」可回看。 */
+/** 返回翻译页时恢复最近一次 Run：已结束直接回看结果，进行中继续轮询直到终态。 */
 async function restoreLastRun(): Promise<void> {
-  const restored = await restoreRun("tool_translate");
-  if (!restored) return;
-  try {
-    resultProject.value = await api.getProject(restored.projectId);
-  } catch {
-    // Run 与执行过程仍可用；结果读不到时不伪造。
-  }
+  await restoreRun("tool_translate", {
+    onSettled: async ({ projectId, run }) => {
+      try {
+        const project = await api.getProject(projectId);
+        applyTranslateResult(project, run);
+      } catch {
+        // Run 与执行过程仍可用；结果读不到时不伪造。
+      }
+    },
+  });
 }
 </script>
 
@@ -446,30 +474,21 @@ async function restoreLastRun(): Promise<void> {
     :subtitle="t('tools.translate.intro')"
     :title="t('tools.translate.title')"
     :primary-label="primaryLabel"
-    :primary-icon="canOpenProject ? 'folder-open' : 'plus'"
+    primary-icon="plus"
     primary-shortcut
     :primary-loading="runBusy"
-    :primary-disabled="runBusy || (!hasProject && createBlocked)"
+    :primary-disabled="!canCreate"
     @primary="onPrimary"
   >
     <template #footer-actions>
       <YmButton
-        v-if="hasProject && runBusy"
+        v-if="hasProject"
         variant="secondary"
         size="lg"
         icon="folder-open"
         @click="openProject"
       >
         {{ t("common.seeDetails") }}
-      </YmButton>
-      <YmButton
-        v-else-if="hasProject"
-        variant="secondary"
-        size="lg"
-        icon="refresh"
-        @click="startNew"
-      >
-        {{ t("creation.result.again") }}
       </YmButton>
     </template>
     <template #config>
@@ -612,7 +631,7 @@ async function restoreLastRun(): Promise<void> {
 
         <ExecutionLogPanel
           :task-id="translateTask?.id"
-          :active="runBusy"
+          :active="trackingActive"
           :task-status="translateTask?.status"
           :waiting-message-key="translateTask?.error?.messageKey"
         />

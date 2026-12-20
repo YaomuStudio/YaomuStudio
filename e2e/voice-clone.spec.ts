@@ -77,8 +77,9 @@ test("requires a project name before creating a clone run", async ({ page }) => 
   await chooseTargets(page, ["简体中文"]);
   await page.locator('input[accept=".srt"][multiple]').setInputFiles(SAMPLE_TRANSLATED_SRT);
 
-  await page.getByRole("button", { name: "Create" }).click();
-  await expect(page.getByText("Enter a project name.")).toBeVisible();
+  // 表单未完成时主按钮直接禁用，并在页脚列出缺失项。
+  await expect(page.getByRole("button", { name: "Create", exact: true })).toBeDisabled();
+  await expect(page.locator(".wb-page__footer-status")).toContainText("Project name");
   expect(await probe<RunInputProbe>(page, "lastRunInput")).toBeNull();
 });
 
@@ -93,13 +94,17 @@ test("rejects duplicate translated-file languages before creating a run", async 
     { ...SAMPLE_TRANSLATED_SRT, name: "e2e-sample.zh-CN.copy.srt" },
   ]);
 
-  await createRun(page);
-
   await expect(
-    page.getByText(
-      "Each translated file needs a unique target language; add more target languages or remove extra files.",
-    ),
+    page.locator(".ym-field__error").filter({
+      hasText:
+        "Each translated file needs a unique target language; add more target languages or remove extra files.",
+    }),
   ).toBeVisible();
+  // 页脚也必须解释按钮为何禁用，不能只显示“Ready to create”。
+  await expect(page.locator(".wb-page__footer-status")).toContainText(
+    "Each translated file needs a unique target language; add more target languages or remove extra files.",
+  );
+  await expect(page.getByRole("button", { name: "Create", exact: true })).toBeDisabled();
   expect(await probe<RunInputProbe>(page, "lastRunInput")).toBeNull();
 });
 
@@ -215,13 +220,15 @@ test("requires one translated subtitle per target language", async ({ page }) =>
   await chooseTargets(page, ["简体中文", "日本語"]);
   await page.locator('input[accept=".srt"][multiple]').setInputFiles(SAMPLE_TRANSLATED_SRT);
 
-  await createRun(page);
-
   await expect(
-    page.getByText(
-      "Target languages and translated subtitles must match one-to-one (2 languages, 1 files).",
-    ),
+    page.locator(".ym-field__error").filter({
+      hasText: "Target languages and translated subtitles must match one-to-one (2 languages, 1 files).",
+    }),
   ).toBeVisible();
+  await expect(page.locator(".wb-page__footer-status")).toContainText(
+    "Target languages and translated subtitles must match one-to-one (2 languages, 1 files).",
+  );
+  await expect(page.getByRole("button", { name: "Create", exact: true })).toBeDisabled();
   expect(await probe<RunInputProbe>(page, "lastRunInput")).toBeNull();
 });
 
