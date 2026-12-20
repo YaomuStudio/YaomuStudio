@@ -89,7 +89,7 @@ export const OCR_LANGUAGES: Language[] = [
 
 /**
  * 译制/配音目标语言（多选）。清单与传参 code 对齐网页端（mls）支持语言接口：
- * ISO 639-1 小写；繁中/台湾 zh-tw、巴西葡语 pt-br、墨西哥西语 es-mx、粤语 chinese-粤语。
+ * ISO 639-1 小写；粤语 chinese-粤语。
  * 名称固定中文 + 本地化名，与 UI 界面语言（UI_LANGUAGES）是两套口径，勿混用。
  */
 export interface TargetLanguage extends Language {
@@ -104,9 +104,6 @@ export const TARGET_LANGUAGES: TargetLanguage[] = [
   { code: "de", name: "德语", nativeName: "Deutsch", popular: true },
   { code: "it", name: "意大利语", nativeName: "Italiano", popular: true },
   { code: "ru", name: "俄语", nativeName: "Русский", popular: true },
-  { code: "pt-br", name: "巴西葡萄牙语", nativeName: "Português (Brasil)", popular: true },
-  { code: "es-mx", name: "墨西哥西班牙语", nativeName: "Español (México)", popular: true },
-  { code: "zh-tw", name: "普通话（台湾）", nativeName: "普通话（台湾）", popular: true },
   { code: "chinese-粤语", name: "粤语", nativeName: "粤语", popular: true },
   // 桌面端兼容：简体中文目标码沿用现有翻译/核心链路；mls 目标表未单列。
   { code: "zh-CN", name: "简体中文", nativeName: "简体中文", popular: true },
@@ -121,18 +118,28 @@ export const TARGET_LANGUAGES: TargetLanguage[] = [
   { code: "pl", name: "波兰语", nativeName: "Polski" },
   { code: "nl", name: "荷兰语", nativeName: "Nederlands" },
   { code: "tr", name: "土耳其语", nativeName: "Türkçe" },
-  { code: "uk", name: "乌克兰语", nativeName: "Українська" },
   { code: "sv", name: "瑞典语", nativeName: "Svenska" },
   { code: "da", name: "丹麦语", nativeName: "Dansk" },
   { code: "fi", name: "芬兰语", nativeName: "Suomi" },
   { code: "no", name: "挪威语", nativeName: "Norsk" },
-  { code: "cs", name: "捷克语", nativeName: "Čeština" },
-  { code: "hu", name: "匈牙利语", nativeName: "Magyar" },
   { code: "el", name: "希腊语", nativeName: "Ελληνικά" },
   { code: "he", name: "希伯来语", nativeName: "עברית" },
   { code: "sw", name: "斯瓦希里语", nativeName: "Kiswahili" },
   { code: "kk", name: "哈萨克语", nativeName: "Қазақша" },
   { code: "uz", name: "乌兹别克语", nativeName: "Oʻzbekcha" },
+];
+
+/**
+ * 已下架目标语言：不得出现在目标语言选择器、最近使用记录或识别候选中，
+ * 仅保留展示名与别名解析，保证历史 Run / 产物的语种名称不退化。
+ */
+const LEGACY_TARGET_LANGUAGES: TargetLanguage[] = [
+  { code: "pt-br", name: "巴西葡萄牙语", nativeName: "Português (Brasil)" },
+  { code: "es-mx", name: "墨西哥西班牙语", nativeName: "Español (México)" },
+  { code: "zh-tw", name: "普通话（台湾）", nativeName: "普通话（台湾）" },
+  { code: "uk", name: "乌克兰语", nativeName: "Українська" },
+  { code: "cs", name: "捷克语", nativeName: "Čeština" },
+  { code: "hu", name: "匈牙利语", nativeName: "Magyar" },
 ];
 
 /**
@@ -204,22 +211,34 @@ const TARGET_LANGUAGE_NAME_ALIASES: Record<string, string> = {
   cantonese: "chinese-粤语",
 };
 
+function findTargetLanguage(code: string): TargetLanguage | undefined {
+  const lower = code.toLowerCase();
+  return (
+    TARGET_LANGUAGES.find((l) => l.code.toLowerCase() === lower) ??
+    LEGACY_TARGET_LANGUAGES.find((l) => l.code.toLowerCase() === lower)
+  );
+}
+
 function resolveTargetLanguage(code: string): TargetLanguage | undefined {
   const raw = (code ?? "").trim();
   if (!raw) return undefined;
   const lower = raw.toLowerCase();
-  const direct = TARGET_LANGUAGES.find((l) => l.code.toLowerCase() === lower);
+  const direct = findTargetLanguage(raw);
   if (direct) return direct;
   const alias = TARGET_LANGUAGE_ALIASES[lower] ?? TARGET_LANGUAGE_NAME_ALIASES[lower];
-  if (alias) return TARGET_LANGUAGES.find((l) => l.code.toLowerCase() === alias.toLowerCase());
+  if (alias) return findTargetLanguage(alias);
   // 再按本地名与中文名精确匹配，覆盖“繁體中文”等显示名。
-  const byLocalName = TARGET_LANGUAGES.find(
-    (l) => l.name.toLowerCase() === lower || (l.nativeName ?? "").toLowerCase() === lower,
-  );
+  const byLocalName =
+    TARGET_LANGUAGES.find(
+      (l) => l.name.toLowerCase() === lower || (l.nativeName ?? "").toLowerCase() === lower,
+    ) ??
+    LEGACY_TARGET_LANGUAGES.find(
+      (l) => l.name.toLowerCase() === lower || (l.nativeName ?? "").toLowerCase() === lower,
+    );
   if (byLocalName) return byLocalName;
   try {
     const display = new Intl.DisplayNames(["en"], { type: "language" });
-    const byEnglishName = TARGET_LANGUAGES.find(
+    const byEnglishName = [...TARGET_LANGUAGES, ...LEGACY_TARGET_LANGUAGES].find(
       (l) => (display.of(l.code) ?? "").toLowerCase() === lower,
     );
     if (byEnglishName) return byEnglishName;
@@ -329,7 +348,7 @@ export const targetLanguageName = (code: string, locale: string): string => {
 
 /**
  * 项目卡/结果名称里的语种名：中文界面显示「中文 / 繁体中文」，
- * 与语言选择器里的「简体中文 / 普通话（台湾）」区分；其他界面语言沿用本地化名。
+ * 与语言选择器里的「简体中文」区分；其他界面语言沿用本地化名。
  */
 export const displayLanguageName = (code: string, locale: string): string => {
   const lower = (locale || "").toLowerCase();

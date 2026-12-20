@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { TARGET_LANGUAGES } from "../ui/src/domain/languages";
 import { seedOnboardedSettings } from "./support";
 
 function srt(text: string): string {
@@ -54,10 +55,8 @@ test("detects every target language from subtitle content", async ({ page }) => 
     fr: "Bonjour, le monde est avec vous. Je ne sais pas quoi faire mais nous sommes ici.",
     de: "Der Mann und die Frau sind nicht hier, aber wir haben das gesehen.",
     it: "Ciao, il mondo è con voi. Non so cosa fare ma siamo qui.",
-    "pt-br": "Olá, o mundo está com você. Não sei o que fazer, mas estamos aqui.",
     nl: "Hallo, de wereld is met jullie. Ik weet niet wat we moeten doen maar we zijn hier.",
     pl: "Cześć, świat jest z tobą. Nie wiem, co robić, ale jesteśmy tutaj.",
-    cs: "Ahoj, svět je s tebou. Nevím, co dělat, ale jsme tady.",
     da: "Hej, verden er med dig. Jeg ved ikke, hvad vi skal gøre, men vi er her.",
     no: "Hei, verden er med deg. Jeg vet ikke hva vi skal gjøre, men vi er her.",
     sv: "Hej, världen är med dig. Jag vet inte vad vi ska göra, men vi är här.",
@@ -66,14 +65,11 @@ test("detects every target language from subtitle content", async ({ page }) => 
     vi: "Xin chào, thế giới đang ở với bạn. Tôi không biết phải làm gì nhưng chúng tôi đang ở đây.",
     id: "Halo, dunia bersamamu. Saya tidak tahu apa yang harus kita lakukan tetapi kita ada di sini.",
     ms: "Helo, dunia bersama awak. Saya tidak tahu apa yang perlu kita lakukan tetapi kita ada di sini.",
-    hu: "Szia, a világ veled van. Nem tudom, mit kellene tennünk, de itt vagyunk.",
     sw: "Habari, dunia iko nawe. Sijui nini cha kufanya lakini tuko hapa.",
     uz: "Salom, dunyo siz bilan. Nima qilishni bilmayman, lekin biz shu yerdamiz.",
     kk: "Сәлем, әлем сенімен. Мен не істеу керектігін білмеймін, бірақ біз осындамыз. Қалай?",
     ru: "Привет, мир с тобой. Я не знаю, что делать, но мы здесь.",
-    uk: "Привіт, світ з тобою. Я не знаю, що робити, але ми тут.",
     "zh-CN": "你好，这是简体中文字幕。我们今天去哪里？",
-    "zh-tw": "你好，這是繁體中文字幕。我們今天去哪裡？",
     "chinese-粤语": "唔該，佢哋喺度做咩？我哋而家去邊度？",
     ja: "こんにちは、これは日本語の字幕です。今日はどこに行きますか？",
     ko: "안녕하세요, 이것은 한국어 자막입니다. 오늘 어디에 갈까요?",
@@ -83,6 +79,9 @@ test("detects every target language from subtitle content", async ({ page }) => 
     el: "Γεια σου, αυτό είναι ελληνικός υπότιτλος. Πού πάμε σήμερα;",
     he: "שלום, זו כתובית בעברית. לאן נלך היום?",
   };
+
+  // 样例句必须覆盖当前全部目标语言，避免清单变更后漏测。
+  expect(Object.keys(samples).sort()).toEqual(TARGET_LANGUAGES.map((language) => language.code).sort());
 
   const detected = await page.evaluate(async (entries) => {
     const mod = await import("/src/domain/subtitleLanguage.ts");

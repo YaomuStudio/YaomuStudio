@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { getLocale, t } from "@/i18n";
 import type { Language } from "@/domain/types";
-import { targetLanguageLabel } from "@/domain/languages";
+import { targetLanguageLabel, targetLanguageName } from "@/domain/languages";
 import YmIcon from "@/components/ui/YmIcon.vue";
 import YmTextInput from "@/components/ui/YmTextInput.vue";
 
@@ -27,7 +27,8 @@ const selected = computed(() => new Set(props.modelValue));
 const selectedLabels = computed(() =>
   props.modelValue.map((code) => {
     const language = props.options.find((item) => item.code === code);
-    return language ? targetLanguageLabel(language, getLocale()) : code;
+    // 历史 Run / 模板可能仍带已下架的目标语言 code，选项里没有时也要显示语种名而不是裸码。
+    return language ? targetLanguageLabel(language, getLocale()) : targetLanguageName(code, getLocale());
   }),
 );
 
