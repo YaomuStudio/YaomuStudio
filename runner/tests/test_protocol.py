@@ -253,6 +253,21 @@ class ExecutePayloadTests(unittest.TestCase):
                 with self.assertRaises(ProtocolError):
                     validate_execute_payload(valid_execute_payload(output_dir=bad))
 
+    def test_cache_dir_is_optional_but_validated_when_present(self):
+        request = validate_execute_payload(valid_execute_payload())
+        self.assertEqual(request.cache_dir, "")
+        request = validate_execute_payload(
+            valid_execute_payload(cache_dir="/var/lib/yaomu/staging/task-1/cache")
+        )
+        self.assertEqual(
+            request.cache_dir,
+            os.path.normpath("/var/lib/yaomu/staging/task-1/cache"),
+        )
+        for bad in ("relative/cache", "/var/tmp/../etc", "/"):
+            with self.subTest(cache_dir=bad):
+                with self.assertRaises(ProtocolError):
+                    validate_execute_payload(valid_execute_payload(cache_dir=bad))
+
     def test_input_asset_ids_validation(self):
         with self.assertRaises(ProtocolError):
             validate_execute_payload(valid_execute_payload(input_asset_ids="asset-1"))

@@ -73,6 +73,9 @@ type Request struct {
 	Params        map[string]any
 	InputAssetIDs []string
 	OutputDir     string
+	// CacheDir 是 Core 授权的任务级可复用缓存目录（跨 attempt 保留）。
+	// 仅显式支持的适配器使用；不能作为结果产物路径。
+	CacheDir string
 }
 
 // Payload 把请求编码为 execute 帧载荷（字段与协议对端一致）。
@@ -87,7 +90,7 @@ func (r Request) Payload() map[string]any {
 			params[key] = value
 		}
 	}
-	return map[string]any{
+	payload := map[string]any{
 		"workspace":       r.Workspace,
 		"server_epoch":    strconv.FormatInt(r.ServerEpoch, 10),
 		"task_id":         r.TaskID,
@@ -100,6 +103,11 @@ func (r Request) Payload() map[string]any {
 		"input_asset_ids": assets,
 		"output_dir":      r.OutputDir,
 	}
+	// 仅支持的适配器显式携带任务级缓存目录，避免扩大其它适配器载荷。
+	if r.CacheDir != "" {
+		payload["cache_dir"] = r.CacheDir
+	}
+	return payload
 }
 
 // Binding 是执行结果携带的绑定信息，用于丢弃迟到结果。

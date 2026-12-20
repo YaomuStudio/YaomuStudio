@@ -794,6 +794,17 @@ func (s *Scheduler) execute(parent context.Context, cl *claim) bool {
 		}
 	}
 	params = projectFileInputParam(parent, s.store, cl.task, adapter.ID, params, eraseModel, cloneModel)
+	// 擦除支持窗口级断点续跑：任务级缓存目录跨 attempt 保留，成功后由 Runner 清理。
+	cacheDir := ""
+	if adapter.ID == subtitleEraseAdapterID && s.workDir != "" {
+		cacheDir = filepath.Join(s.workDir, cl.task.ID, "cache")
+		if err := os.MkdirAll(cacheDir, 0o777); err != nil {
+			s.logError("scheduler", "scheduler.cache_dir_failed", err)
+			s.executionPreparationFailed(cl, err)
+			return true
+		}
+		_ = os.Chmod(cacheDir, 0o777)
+	}
 	req := execadapter.Request{
 		Workspace:   s.workspace,
 		ServerEpoch: s.epoch,
@@ -808,6 +819,7 @@ func (s *Scheduler) execute(parent context.Context, cl *claim) bool {
 		// 不解释具体类型，真实适配器接入时再按资产投影。
 		InputAssetIDs: toStrings(cl.task.InputRevisionIDs),
 		OutputDir:     outputDir,
+		CacheDir:      cacheDir,
 	}
 	progress := newProgressReporter(ctx, s.store, s.bus, s.log, cl, s.now)
 	// 兜底关闭；正常路径在 Execute 返回后、任何终态/prepare 之前立即关闭。

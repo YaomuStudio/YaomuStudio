@@ -700,6 +700,10 @@ class ServeClient:
         self._info = self._json(response, "server info")
         return self._info
 
+    def trace_event(self, event: str, **fields: Any) -> None:
+        """Write a structured timing/metrics event into the attempt gateway trace."""
+        self._trace.write(event, **fields)
+
     @property
     def max_frames(self) -> Optional[int]:
         limits = self.info().get("limits") or {}

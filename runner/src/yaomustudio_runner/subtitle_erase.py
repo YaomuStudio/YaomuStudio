@@ -17,6 +17,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -66,6 +67,10 @@ ENV_GATEWAY_MODEL = "FLASHCLI_ERASE_MODEL"
 ENV_ERASE_PROGRESS_FILE = "YAOMU_ERASE_PROGRESS_FILE"
 ENV_GATEWAY_TRACE_FILE = "YAOMU_GATEWAY_TRACE_FILE"
 PROGRESS_POLL_S = 0.5
+ERASE_CACHE_SCHEMA = 1
+ERASE_CACHE_DIR_NAME = "subtitle_erase"
+ERASE_CACHE_PRUNE_AGE_S = 7 * 24 * 3600
+ERASE_CACHE_KEEP_ENTRIES = 4
 
 
 def _trace_append(path: Path | None, event: str, **fields: Any) -> None:
@@ -195,6 +200,74 @@ def bundled_subtitle_remover_root() -> Path:
     return Path(__file__).resolve().parent / "resources" / _PACKAGE_NAME
 
 
+def _sha256_file(path: str | os.PathLike[str]) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def build_erase_source_fingerprint(
+    *,
+    input_path: str,
+    base_path: str | None,
+    positions_path: str,
+    subtitle_positions: str | None,
+    fps: float,
+    model: str,
+    max_pixels: int,
+    crop_expansion: int,
+    gateway_info: Mapping[str, Any] | None,
+) -> str:
+    """计算擦除窗口缓存的源指纹：素材/位置/参数/网关模型任一变化都会失效。"""
+    info = gateway_info if isinstance(gateway_info, Mapping) else {}
+    limits = info.get("limits") if isinstance(info.get("limits"), Mapping) else {}
+    runtime = info.get("runtime") if isinstance(info.get("runtime"), Mapping) else {}
+    payload = {
+        "schema": ERASE_CACHE_SCHEMA,
+        "input_sha256": _sha256_file(input_path),
+        "base_sha256": _sha256_file(base_path) if base_path else "",
+        "positions_sha256": _sha256_file(positions_path),
+        "subtitle_positions_sha256": _sha256_file(subtitle_positions) if subtitle_positions else "",
+        "fps": round(float(fps), 6),
+        "model": str(model or ""),
+        "max_pixels": int(max_pixels),
+        "crop_expansion": int(crop_expansion),
+        "gateway": {
+            "engine": str(info.get("engine") or ""),
+            "model": str(info.get("model") or ""),
+            "version": str(info.get("version") or ""),
+            "precision": str(runtime.get("precision") or ""),
+            "route": str(runtime.get("route") or ""),
+            "max_frames": int(limits.get("max_frames") or 0),
+            "max_pixels": int(limits.get("max_pixels") or 0),
+        },
+    }
+    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _prune_erase_cache(cache_root: Path, *, now: float | None = None) -> None:
+    """清理过期/超量的窗口缓存目录（每个任务只保留最近少量指纹）。"""
+    try:
+        children = [child for child in cache_root.iterdir() if child.is_dir()]
+    except OSError:
+        return
+    entries: list[tuple[float, Path]] = []
+    for child in children:
+        try:
+            entries.append((child.stat().st_mtime, child))
+        except OSError:
+            continue
+    entries.sort(key=lambda item: item[0])
+    cutoff = (time.time() if now is None else now) - ERASE_CACHE_PRUNE_AGE_S
+    excess = max(0, len(entries) - ERASE_CACHE_KEEP_ENTRIES)
+    for index, (mtime, child) in enumerate(entries):
+        if mtime < cutoff or index < excess:
+            shutil.rmtree(child, ignore_errors=True)
+
+
 def build_subtitle_remover_argv(
     python_bin: str,
     *,
@@ -205,6 +278,8 @@ def build_subtitle_remover_argv(
     server_url: str,
     model: str = "",
     crop_fixed_expansion_px: int | None = None,
+    checkpoint_root: str | None = None,
+    source_fingerprint: str = "",
 ) -> list[str]:
     """随包擦除客户端 argv；固定四个业务参数，必要时附带网关模型/裁剪扩展值。"""
 
@@ -226,6 +301,15 @@ def build_subtitle_remover_argv(
         argv.extend(["--model", model])
     if crop_fixed_expansion_px is not None:
         argv.extend(["--crop-fixed-expansion-px", str(int(crop_fixed_expansion_px))])
+    if checkpoint_root and source_fingerprint:
+        argv.extend(
+            [
+                "--checkpoint-root",
+                str(checkpoint_root),
+                "--source-fingerprint",
+                str(source_fingerprint),
+            ]
+        )
     return argv
 
 
@@ -1110,10 +1194,26 @@ class SubtitleEraseAdapter:
         heartbeat = _start_heartbeat(log, heartbeat_stop)
         client: ManagedFlashCliProcess | None = None
         tracker: _EraseProgressTracker | None = None
+        cache_root_path: Path | None = None
+        succeeded = False
         try:
             if work_dir.exists():
                 shutil.rmtree(work_dir, ignore_errors=True)
             work_dir.mkdir(parents=True, exist_ok=True)
+            raw_cache_dir = str(getattr(request, "cache_dir", "") or "").strip()
+            if raw_cache_dir and (
+                not os.path.isabs(raw_cache_dir)
+                or ".." in Path(raw_cache_dir).parts
+                or Path(raw_cache_dir) == Path(Path(raw_cache_dir).anchor)
+            ):
+                raw_cache_dir = ""
+            if raw_cache_dir:
+                try:
+                    cache_root_path = Path(raw_cache_dir) / ERASE_CACHE_DIR_NAME
+                    cache_root_path.mkdir(parents=True, exist_ok=True)
+                    _prune_erase_cache(cache_root_path)
+                except OSError:
+                    cache_root_path = None
             frames_dir = work_dir / "frames"
             erased_dir = work_dir / "erased"
             progress_path = work_dir / "progress.jsonl"
@@ -1196,6 +1296,23 @@ class SubtitleEraseAdapter:
                 subtitle_positions_path=subtitle_positions,
                 max_pixels=max_pixels,
             )
+            source_fingerprint = ""
+            if cache_root_path is not None:
+                try:
+                    source_fingerprint = build_erase_source_fingerprint(
+                        input_path=input_path,
+                        base_path=base_path,
+                        positions_path=positions_path,
+                        subtitle_positions=subtitle_positions,
+                        fps=fps,
+                        model=model,
+                        max_pixels=max_pixels,
+                        crop_expansion=crop_expansion,
+                        gateway_info=gateway_info,
+                    )
+                except OSError:
+                    cache_root_path = None
+                    source_fingerprint = ""
 
             erased_dir.mkdir(parents=True, exist_ok=True)
             client_argv = build_subtitle_remover_argv(
@@ -1207,6 +1324,8 @@ class SubtitleEraseAdapter:
                 server_url=base_url,
                 model=model,
                 crop_fixed_expansion_px=crop_expansion,
+                checkpoint_root=str(cache_root_path) if cache_root_path is not None else None,
+                source_fingerprint=source_fingerprint,
             )
             client = (
                 self._client_factory(client_argv, env=env)
@@ -1219,6 +1338,7 @@ class SubtitleEraseAdapter:
                 fps=fps,
                 max_pixels=max_pixels,
                 crop_expansion=crop_expansion,
+                checkpoint_enabled=bool(source_fingerprint),
                 client_argv=client_argv,
                 gateway_info=dict(gateway_info) if isinstance(gateway_info, Mapping) else None,
                 gateway_env={
@@ -1271,6 +1391,7 @@ class SubtitleEraseAdapter:
             if log is not None:
                 log("runner", "擦除完成，干净视频已生成")
 
+            succeeded = True
             _trace_append(
                 gateway_trace_path,
                 "erase.done",
@@ -1315,6 +1436,8 @@ class SubtitleEraseAdapter:
             if client is not None:
                 client.terminate()
             shutil.rmtree(work_dir, ignore_errors=True)
+            if succeeded and cache_root_path is not None:
+                shutil.rmtree(cache_root_path, ignore_errors=True)
 
     def cancel(self, *, term_grace_s: float = 1.0, kill_grace_s: float = 5.0) -> bool:
         del term_grace_s, kill_grace_s

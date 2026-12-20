@@ -206,5 +206,70 @@ class EraseBatchingTests(unittest.TestCase):
         self.assertEqual(self.module._canonical_frame_bucket(130, 121), 130)
 
 
+class EraseWindowCacheTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.module = load_remover()
+
+    def test_window_cache_key_is_stable_and_param_sensitive(self) -> None:
+        source = "a" * 64
+        params = {"segment_frames": 114, "seed": 42}
+        first = self.module.build_window_cache_key(source, params)
+        second = self.module.build_window_cache_key(source, dict(reversed(list(params.items()))))
+        self.assertEqual(first, second)
+        self.assertEqual(len(first), 64)
+        self.assertNotEqual(first, self.module.build_window_cache_key(source, {"segment_frames": 113, "seed": 42}))
+        self.assertNotEqual(first, self.module.build_window_cache_key("b" * 64, params))
+        for bad in ("", "A" * 64, "g" * 64, "a" * 63):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    self.module.build_window_cache_key(bad, params)
+
+    def test_store_restore_round_trip_and_corruption_rejection(self) -> None:
+        import tempfile
+
+        key = "c" * 64
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "cache"
+            output = Path(tmp) / "out"
+            root.mkdir()
+            output.mkdir()
+            payloads = {"1.png": b"one", "2.png": b"two"}
+            for name, data in payloads.items():
+                (output / name).write_bytes(data)
+
+            self.assertTrue(
+                self.module._store_cached_unit(root, key, 1, list(payloads), output)
+            )
+            for name in payloads:
+                (output / name).unlink()
+
+            self.assertTrue(
+                self.module._restore_cached_unit(root, key, 1, list(payloads), output)
+            )
+            for name, data in payloads.items():
+                self.assertEqual((output / name).read_bytes(), data)
+
+            # 错误 key / 帧清单不匹配必须拒绝并重算。
+            self.assertFalse(
+                self.module._restore_cached_unit(root, "d" * 64, 1, list(payloads), output)
+            )
+            self.assertFalse(
+                self.module._restore_cached_unit(root, key, 1, ["1.png"], output)
+            )
+
+            # 内容被篡改（同尺寸但哈希不同）必须拒绝，不能复用坏帧。
+            unit_dir = root / "unit-0002"
+            self.assertTrue(
+                self.module._store_cached_unit(root, key, 2, list(payloads), output)
+            )
+            self.assertTrue(unit_dir.is_dir())
+            (unit_dir / "1.png").write_bytes(b"bad")
+            self.assertFalse(
+                self.module._restore_cached_unit(root, key, 2, list(payloads), output)
+            )
+            self.assertFalse(unit_dir.exists())
+
+
 if __name__ == "__main__":
     unittest.main()

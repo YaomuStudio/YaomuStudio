@@ -22,6 +22,7 @@ positions 解析、镜头切分、矩形/精确文字 mask、4n+1 推理窗口�
 """
 
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -56,6 +57,145 @@ DEFAULT_SHAPE_BUCKET = True
 # 网关默认最多缓存 max_graphs=4 个 CUDA Graph；未命中形状时要重新捕获，
 # 代价远高于一次推理。把每次推理统一到同一画布/帧数后，整条视频只需捕获一次。
 FRAME_BUCKET_TEMPORAL = 4  # VAE 要求 4n+1 帧
+
+# 窗口级断点续跑缓存：只缓存与当前输入/参数/模型完全匹配的已完成窗口输出。
+# 修改任何会改变像素结果的算法时必须提升该 schema，使旧缓存全部失效。
+ERASE_CACHE_SCHEMA = 1
+
+
+def build_window_cache_key(source_fingerprint: str, params: Dict[str, Any]) -> str:
+    """由 Runner 的源指纹与客户端全部生效参数派生稳定的窗口缓存 key。"""
+    text = str(source_fingerprint or "").strip()
+    if len(text) != 64 or any(ch not in "0123456789abcdef" for ch in text):
+        raise ValueError("--source-fingerprint 必须是 64 位小写十六进制字符串")
+    raw = json.dumps(
+        {"schema": ERASE_CACHE_SCHEMA, "source": text, "params": params},
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _cache_sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _link_or_copy_file(src: Path, dst: Path) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        if dst.exists() or dst.is_symlink():
+            dst.unlink()
+    except OSError:
+        pass
+    try:
+        os.link(src, dst)
+    except OSError:
+        shutil.copy2(src, dst)
+
+
+def _store_cached_unit(
+    cache_root: Path,
+    cache_key: str,
+    unit_index: int,
+    frame_names: Sequence[str],
+    output_dir: Path,
+) -> bool:
+    """把已完成的窗口输出原子写入缓存；任何失败都只放弃缓存，不影响结果。"""
+    unit_dir = cache_root / f"unit-{unit_index:04d}"
+    temp_dir = cache_root / f".tmp-unit-{unit_index:04d}-{os.getpid()}-{time.time_ns()}"
+    try:
+        temp_dir.mkdir(parents=True, exist_ok=False)
+        frames: List[Dict[str, Any]] = []
+        for name in frame_names:
+            src = output_dir / name
+            if not src.is_file():
+                shutil.rmtree(temp_dir, ignore_errors=True)
+                return False
+            dst = temp_dir / name
+            _link_or_copy_file(src, dst)
+            frames.append({
+                "name": name,
+                "size": dst.stat().st_size,
+                "sha256": _cache_sha256_file(dst),
+            })
+        manifest = {
+            "schema": ERASE_CACHE_SCHEMA,
+            "key": cache_key,
+            "unit": int(unit_index),
+            "frames": frames,
+        }
+        (temp_dir / "manifest.json").write_text(
+            json.dumps(manifest, ensure_ascii=False, separators=(",", ":")),
+            encoding="utf-8",
+        )
+        if unit_dir.exists():
+            shutil.rmtree(unit_dir, ignore_errors=True)
+        os.replace(temp_dir, unit_dir)
+        return True
+    except OSError:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+        return False
+
+
+def _client_trace(client: Any, event: str, **fields: Any) -> None:
+    trace = getattr(client, "trace_event", None)
+    if not callable(trace):
+        return
+    try:
+        trace(event, **fields)
+    except Exception:
+        # 观测数据不得影响擦除主流程。
+        pass
+
+
+def _restore_cached_unit(
+    cache_root: Path,
+    cache_key: str,
+    unit_index: int,
+    frame_names: Sequence[str],
+    output_dir: Path,
+) -> bool:
+    """校验并复用缓存的窗口输出；指纹、帧列表、尺寸或哈希任一不符即丢弃重算。"""
+    unit_dir = cache_root / f"unit-{unit_index:04d}"
+    manifest_path = unit_dir / "manifest.json"
+    if not manifest_path.is_file():
+        return False
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if (
+            not isinstance(manifest, dict)
+            or manifest.get("schema") != ERASE_CACHE_SCHEMA
+            or manifest.get("key") != cache_key
+            or manifest.get("unit") != int(unit_index)
+        ):
+            raise ValueError("cache manifest mismatch")
+        entries = manifest.get("frames")
+        if not isinstance(entries, list):
+            raise ValueError("cache manifest frames")
+        expected_names = list(frame_names)
+        names = [str(item.get("name") or "") for item in entries if isinstance(item, dict)]
+        if names != expected_names:
+            raise ValueError("cache frame list mismatch")
+        for item in entries:
+            name = str(item["name"])
+            cached = unit_dir / name
+            if not cached.is_file():
+                raise ValueError("cache frame missing")
+            if cached.stat().st_size != int(item.get("size", -1)):
+                raise ValueError("cache frame size mismatch")
+            if _cache_sha256_file(cached) != str(item.get("sha256") or ""):
+                raise ValueError("cache frame digest mismatch")
+        for item in entries:
+            _link_or_copy_file(unit_dir / str(item["name"]), output_dir / str(item["name"]))
+        return True
+    except (OSError, ValueError, TypeError, json.JSONDecodeError):
+        shutil.rmtree(unit_dir, ignore_errors=True)
+        return False
 
 # 模型根目录（原版用于加载 diffusers 权重；serve 版不再使用，保留以兼容
 # 可能引用该常量的外部脚本/文档）。
@@ -1376,6 +1516,7 @@ def _process_one_segment(
     seg_len = len(seg_paths)
     if seg_len == 0:
         return []
+    phase_started = time.perf_counter()
 
     def _save_one_rgb(arr_u8: np.ndarray, dst_path: Path) -> None:
         Image.fromarray(arr_u8, mode="RGB").save(dst_path)
@@ -1583,6 +1724,8 @@ def _process_one_segment(
             crop_height=crop_h,
         )
 
+    prepare_ms = (time.perf_counter() - phase_started) * 1000.0
+    serve_started = time.perf_counter()
     serve_result = client.erase_frames(
         frames_infer,
         masks_infer_u8,
@@ -1592,6 +1735,7 @@ def _process_one_segment(
         mask_threshold=0,
         label=req_label,
     )
+    serve_ms = (time.perf_counter() - serve_started) * 1000.0
     returned = serve_result.frames
     if returned.shape != (total_len, infer_h, infer_w, 3):
         raise ServeError(
@@ -1600,6 +1744,19 @@ def _process_one_segment(
             job_id=serve_result.job_id, code="invalid_server_output",
         )
     print(f"    serve: {serve_result.summary()}")
+    serve_timing = getattr(serve_result, "timing", {}) or {}
+    _client_trace(
+        client,
+        "erase.window_timing",
+        label=req_label,
+        frames=total_len,
+        prepare_ms=round(prepare_ms, 1),
+        serve_ms=round(serve_ms, 1),
+        inference_ms=serve_timing.get("inference_ms"),
+        server_e2e_ms=serve_timing.get("e2e_ms"),
+        upload_bytes=getattr(serve_result, "upload_bytes", None),
+        download_bytes=getattr(serve_result, "download_bytes", None),
+    )
 
     if layout is not None:
         result_real = returned[
@@ -1687,6 +1844,7 @@ def _process_one_segment(
     # 避免每帧对整块 crop 重复做膨胀/羽化（输出完全一致）。
     cached_alpha_mask: Optional[np.ndarray] = None
     cached_alpha: Optional[np.ndarray] = None
+    save_started = time.perf_counter()
 
     with ThreadPoolExecutor(max_workers=save_workers) as ex:
         for wi in save_indices:
@@ -1744,6 +1902,14 @@ def _process_one_segment(
 
         for fut in pending:
             fut.result()
+    _client_trace(
+        client,
+        "erase.save_timing",
+        label=req_label,
+        frames=seg_len,
+        save_ms=round((time.perf_counter() - save_started) * 1000.0, 1),
+        fallback=fallback_start_local is not None,
+    )
 
     if fallback_start_local is None:
         return []
@@ -1775,6 +1941,8 @@ def process_and_save_by_segments(
     seed: int = DEFAULT_SEED,
     progress: Optional[EraseProgress] = None,
     shape_bucket: bool = DEFAULT_SHAPE_BUCKET,
+    checkpoint_root: Optional[Path] = None,
+    checkpoint_key: str = "",
 ) -> None:
     """
     按镜头切分，每个镜头内出现的所有字幕合并为一次擦除（局部裁剪 + 16 倍数对齐）。
@@ -1918,6 +2086,16 @@ def process_and_save_by_segments(
         f"  共 {num_subtitle_items} 条字幕，拆成 {len(work_units)} 个推理段"
         "（同镜头内多条字幕合并一次擦除）"
     )
+    cache_enabled = checkpoint_root is not None and bool(checkpoint_key)
+    # 每个 key 独立子目录，避免不同参数/源指纹互相覆盖，也让 Runner 按指纹目录清理。
+    cache_root: Optional[Path] = None
+    if cache_enabled and checkpoint_root is not None:
+        cache_root = checkpoint_root / checkpoint_key
+        try:
+            cache_root.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            cache_root = None
+    reused_units = 0
 
     for unit_idx, (
         item_list,
@@ -1947,9 +2125,31 @@ def process_and_save_by_segments(
                 frames=len(seg_paths),
             )
 
+        unit_frame_names = [path.name for path in seg_paths]
+        if cache_root is not None and _restore_cached_unit(
+            cache_root,
+            checkpoint_key,
+            unit_idx,
+            unit_frame_names,
+            output_dir,
+        ):
+            reused_units += 1
+            print(f"    [cache] 复用已完成窗口 {unit_idx}（{len(unit_frame_names)} 帧）")
+            _client_trace(
+                client,
+                "erase.cache_hit",
+                unit=unit_idx,
+                total=len(work_units),
+                frames=len(unit_frame_names),
+            )
+            if progress is not None:
+                progress.emit("unit_done", index=unit_idx, total=len(work_units))
+            continue
+
         remaining = seg_paths
         cursor_global = global_start_idx
         debug_dir = output_dir / "_debug_model_output" if save_debug_inpaint else None
+        unit_fallback = False
         while remaining:
             unfinished = _process_one_segment(
                 client=client,
@@ -1986,6 +2186,7 @@ def process_and_save_by_segments(
                 break
             if len(unfinished) >= len(remaining):
                 print("  警告: 推理结果帧数不足且未能前进，跳过本段剩余帧并直接复制。")
+                unit_fallback = True
                 for path in unfinished:
                     dst = output_dir / path.name
                     src = _resolve_frame_input_path(path, output_dir)
@@ -1998,9 +2199,27 @@ def process_and_save_by_segments(
                 i for i, p in enumerate(image_paths) if int(p.stem) == remain_fn
             )
             print(f"    推理输出不足，从帧 {remain_fn} 起重试剩余 {len(remaining)} 帧")
+        if cache_root is not None and not unit_fallback:
+            stored = _store_cached_unit(
+                cache_root,
+                checkpoint_key,
+                unit_idx,
+                unit_frame_names,
+                output_dir,
+            )
+            if stored:
+                _client_trace(
+                    client,
+                    "erase.cache_store",
+                    unit=unit_idx,
+                    total=len(work_units),
+                    frames=len(unit_frame_names),
+                )
         if progress is not None:
             progress.emit("unit_done", index=unit_idx, total=len(work_units))
 
+    if cache_root is not None and reused_units:
+        print(f"  [cache] 本次复用 {reused_units}/{len(work_units)} 个已完成窗口")
     summary = getattr(client, "summary", None)
     if callable(summary):
         print(f"  serve 汇总: {summary()}")
@@ -2037,6 +2256,18 @@ def parse_args() -> argparse.Namespace:
         type=str,
         required=True,
         help="输出帧文件夹路径",
+    )
+    parser.add_argument(
+        "--checkpoint-root",
+        type=str,
+        default="",
+        help="窗口级断点续跑缓存根目录（由 Runner 传入；缺省关闭缓存）",
+    )
+    parser.add_argument(
+        "--source-fingerprint",
+        type=str,
+        default="",
+        help="Runner 计算的源指纹（64 位小写十六进制）；与参数共同派生缓存 key",
     )
     parser.add_argument(
         "--segment-frames",
@@ -2367,6 +2598,50 @@ def main() -> None:
                 json.dump(scenes, f, ensure_ascii=False, indent=2)
             print(f"  已写入镜头检测缓存: {cache_path}")
 
+    checkpoint_root: Optional[Path] = None
+    checkpoint_key = ""
+    if args.checkpoint_root:
+        if not args.source_fingerprint:
+            raise SystemExit("错误: --checkpoint-root 需要同时提供 --source-fingerprint")
+        scenes_digest = hashlib.sha256(
+            json.dumps(scenes, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+        try:
+            checkpoint_key = build_window_cache_key(
+                args.source_fingerprint,
+                {
+                    "segment_frames": int(args.segment_frames),
+                    "crop_fixed_expansion_px": int(args.crop_fixed_expansion_px),
+                    "lookback_frames": int(args.lookback_frames),
+                    "mask_dilate_iterations": int(args.mask_dilate_iterations),
+                    "blend_feather_radius": int(args.blend_feather_radius),
+                    "pipeline_mask_iterations": int(args.pipeline_mask_iterations),
+                    "frame_expand_frames": int(args.frame_expand_frames),
+                    "max_merge_area_ratio": float(args.max_merge_area_ratio),
+                    "gap_merge_frames": DEFAULT_GAP_MERGE_FRAMES,
+                    "text_mask": bool(args.text_mask),
+                    "text_mask_feather_px": int(args.text_mask_feather_px),
+                    "backfill_expansion_px": int(args.backfill_expansion_px),
+                    "num_inference_steps": int(args.num_inference_steps),
+                    "seed": int(args.seed),
+                    "shape_bucket": bool(args.shape_bucket),
+                    "scene_threshold": float(args.scene_threshold),
+                    "min_scene_len": int(args.min_scene_len),
+                    "scenes_sha256": scenes_digest,
+                },
+            )
+        except ValueError as exc:
+            raise SystemExit(f"错误: {exc}") from exc
+        checkpoint_root = Path(args.checkpoint_root)
+        try:
+            checkpoint_root.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            print(f"  警告: 无法创建窗口缓存目录，本次关闭断点续跑: {exc}")
+            checkpoint_root = None
+            checkpoint_key = ""
+        else:
+            print(f"  窗口缓存: 已启用（key={checkpoint_key[:12]}…）")
+
     if not args.server_url:
         raise SystemExit(
             "错误: 输入包含需要擦除的字幕，但未提供 --server-url。\n"
@@ -2451,6 +2726,8 @@ def main() -> None:
             seed=args.seed,
             progress=progress,
             shape_bucket=args.shape_bucket,
+            checkpoint_root=checkpoint_root,
+            checkpoint_key=checkpoint_key,
         )
     except ServeError as exc:
         progress.emit("error", code=exc.code or "serve_error")

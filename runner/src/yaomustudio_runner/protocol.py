@@ -103,6 +103,8 @@ class ExecutionRequest:
     params: Mapping[str, Any]
     input_asset_ids: tuple[str, ...]
     output_dir: str
+    # Core 授权的任务级可复用缓存目录；为空表示该适配器未获得缓存目录。
+    cache_dir: str = ""
 
     def binding(self) -> dict[str, Any]:
         """Core 用来核对迟到结果的绑定信息。"""
@@ -142,8 +144,10 @@ _EXECUTE_KEYS = frozenset(
         "params",
         "input_asset_ids",
         "output_dir",
+        "cache_dir",
     }
 )
+_EXECUTE_REQUIRED_KEYS = _EXECUTE_KEYS - {"cache_dir"}
 _CANCEL_KEYS = frozenset({"task_id", "attempt", "step_id"})
 
 
@@ -235,7 +239,7 @@ def validate_execute_payload(payload: Mapping[str, Any]) -> ExecutionRequest:
     unknown = set(payload) - _EXECUTE_KEYS
     if unknown:
         raise ProtocolError(ERR_INVALID_REQUEST, f"execute 载荷含未知字段: {sorted(unknown)}")
-    missing = _EXECUTE_KEYS - set(payload)
+    missing = _EXECUTE_REQUIRED_KEYS - set(payload)
     if missing:
         raise ProtocolError(ERR_INVALID_REQUEST, f"execute 载荷缺少字段: {sorted(missing)}")
 
@@ -263,6 +267,8 @@ def validate_execute_payload(payload: Mapping[str, Any]) -> ExecutionRequest:
         raise ProtocolError(ERR_INVALID_REQUEST, "input_asset_ids 不得重复")
 
     output_dir = _validate_output_dir(payload.get("output_dir"))
+    raw_cache_dir = payload.get("cache_dir", "")
+    cache_dir = _validate_output_dir(raw_cache_dir) if raw_cache_dir not in ("", None) else ""
 
     return ExecutionRequest(
         workspace=workspace,
@@ -276,6 +282,7 @@ def validate_execute_payload(payload: Mapping[str, Any]) -> ExecutionRequest:
         params=params,
         input_asset_ids=asset_ids,
         output_dir=output_dir,
+        cache_dir=cache_dir,
     )
 
 

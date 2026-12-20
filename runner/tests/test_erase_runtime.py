@@ -248,5 +248,103 @@ class CancelRemoteJobsTests(unittest.TestCase):
             thread.join(timeout=2)
 
 
+class EraseCheckpointRuntimeTests(unittest.TestCase):
+    def test_source_fingerprint_is_stable_and_changes_with_inputs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "input.mp4").write_bytes(b"video")
+            (root / "base.mp4").write_bytes(b"base")
+            (root / "positions.json").write_text("[]", encoding="utf-8")
+            gateway = {
+                "engine": "flashrt-minimax-remover",
+                "model": "zibojia/minimax-remover",
+                "version": 1,
+                "limits": {"max_frames": 121, "max_pixels": 103680},
+                "runtime": {"precision": "int8", "route": "int8-graph"},
+            }
+            kwargs = dict(
+                input_path=str(root / "input.mp4"),
+                base_path=str(root / "base.mp4"),
+                positions_path=str(root / "positions.json"),
+                subtitle_positions=None,
+                fps=30.0,
+                model="zibojia/minimax-remover",
+                max_pixels=103680,
+                crop_expansion=0,
+                gateway_info=gateway,
+            )
+            first = subtitle_erase.build_erase_source_fingerprint(**kwargs)
+            self.assertEqual(len(first), 64)
+            self.assertEqual(first, subtitle_erase.build_erase_source_fingerprint(**kwargs))
+
+            changed = dict(kwargs, model="other/model")
+            self.assertNotEqual(first, subtitle_erase.build_erase_source_fingerprint(**changed))
+            changed_gateway = dict(gateway, version=2)
+            self.assertNotEqual(
+                first,
+                subtitle_erase.build_erase_source_fingerprint(
+                    **dict(kwargs, gateway_info=changed_gateway)
+                ),
+            )
+            (root / "positions.json").write_text("[{}]", encoding="utf-8")
+            self.assertNotEqual(
+                first, subtitle_erase.build_erase_source_fingerprint(**kwargs)
+            )
+
+    def test_prune_erase_cache_keeps_recent_entries_and_drops_old_or_excess(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            now = 2_000_000_000.0
+            for index, age_s in enumerate([100, 200, 300, 400, 500]):
+                child = root / f"entry-{index}"
+                child.mkdir()
+                import os
+
+                os.utime(child, (now - age_s, now - age_s))
+            old = root / "old"
+            old.mkdir()
+            import os
+
+            os.utime(
+                old,
+                (now - subtitle_erase.ERASE_CACHE_PRUNE_AGE_S - 1,) * 2,
+            )
+            subtitle_erase._prune_erase_cache(root, now=now)
+            remaining = sorted(p.name for p in root.iterdir())
+            self.assertNotIn("old", remaining)
+            self.assertLessEqual(len(remaining), subtitle_erase.ERASE_CACHE_KEEP_ENTRIES)
+            self.assertNotIn("entry-4", remaining)
+            self.assertIn("entry-0", remaining)
+
+    def test_argv_includes_checkpoint_only_when_both_values_present(self) -> None:
+        base = dict(
+            python_bin="python3",
+            script_path="/script.py",
+            frames_dir="/frames",
+            positions_file="/positions.json",
+            output_dir="/out",
+            server_url="http://127.0.0.1:8790",
+            model="zibojia/minimax-remover",
+            crop_fixed_expansion_px=0,
+        )
+        plain = subtitle_erase.build_subtitle_remover_argv(**base)
+        self.assertNotIn("--checkpoint-root", plain)
+        self.assertNotIn("--source-fingerprint", plain)
+        with_checkpoint = subtitle_erase.build_subtitle_remover_argv(
+            **base,
+            checkpoint_root="/cache/subtitle_erase",
+            source_fingerprint="a" * 64,
+        )
+        self.assertIn("--checkpoint-root", with_checkpoint)
+        self.assertEqual(
+            with_checkpoint[with_checkpoint.index("--checkpoint-root") + 1],
+            "/cache/subtitle_erase",
+        )
+        self.assertEqual(
+            with_checkpoint[with_checkpoint.index("--source-fingerprint") + 1],
+            "a" * 64,
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

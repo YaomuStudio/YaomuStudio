@@ -112,7 +112,17 @@ _ADMITTED_CLONE_SCRIPT_FLAGS = frozenset({"--input"})
 # subtitle_erase.py 启动随包 subtitle_remover 客户端（非 FlashCLI 模型参数）；
 # 走 flashserver 网关时用 --model 传 ?model= 选择器。
 _ADMITTED_ERASE_CLIENT_FLAGS = frozenset(
-    {"--model", "--frames-dir", "--positions-file", "--output-dir", "--server-url", "--crop-fixed-expansion-px"}
+    {
+        "--model",
+        "--frames-dir",
+        "--positions-file",
+        "--output-dir",
+        "--server-url",
+        "--crop-fixed-expansion-px",
+        # Runner 传给随包擦除客户端的窗口断点续跑参数（同仓库受控脚本契约）。
+        "--checkpoint-root",
+        "--source-fingerprint",
+    }
 )
 
 

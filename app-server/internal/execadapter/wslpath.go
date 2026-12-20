@@ -89,6 +89,9 @@ func WSLToWindows(p string) string {
 func translateRequestForWSL(req Request) Request {
 	out := req
 	out.OutputDir = WindowsToWSL(req.OutputDir)
+	if req.CacheDir != "" {
+		out.CacheDir = WindowsToWSL(req.CacheDir)
+	}
 	if len(req.Params) == 0 {
 		return out
 	}
