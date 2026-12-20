@@ -103,6 +103,40 @@ func TestRetryProjectReopensPartialRun(t *testing.T) {
 	}
 }
 
+// TestRetryProjectRetriesInterruptedTask 验证重启中断（INTERRUPTED）任务也能被
+// 项目级重试重新排队，而不是按“没有失败任务”拒绝。
+func TestRetryProjectRetriesInterruptedTask(t *testing.T) {
+	env := newExportTestEnv(t)
+	ctx := context.Background()
+	project := env.seedProject("retry-interrupted")
+	run := env.seedRun(project.ID)
+	_, task := markRunStatusAndSeedFailedTask(t, env, project, run, domain.RunStatusPartial)
+	if _, err := env.store.DB().ExecContext(ctx,
+		`UPDATE tasks SET status = 'INTERRUPTED', state_version = state_version + 1 WHERE id = ?`,
+		task.ID); err != nil {
+		t.Fatalf("mark task interrupted: %v", err)
+	}
+
+	resp, err := env.svc.RetryProject(ctx, Idem{}, string(project.ID))
+	if err != nil {
+		t.Fatalf("RetryProject: %v", err)
+	}
+	retried, ok := resp.Body.(domain.WorkflowRun)
+	if !ok {
+		t.Fatalf("resp.Body type = %T, want domain.WorkflowRun", resp.Body)
+	}
+	if retried.Status != domain.RunStatusRunning {
+		t.Fatalf("retried run status = %s, want RUNNING", retried.Status)
+	}
+	queued, err := env.store.GetTask(ctx, task.ID)
+	if err != nil {
+		t.Fatalf("reload task: %v", err)
+	}
+	if queued.Status != domain.TaskStatusQueued {
+		t.Fatalf("retried task status = %s, want QUEUED", queued.Status)
+	}
+}
+
 // TestRetryProjectRejectsNonRetryableRun 只有 FAILED/PARTIAL 可一键重试；
 // SUCCEEDED/CANCELED 明确拒绝。
 func TestRetryProjectRejectsNonRetryableRun(t *testing.T) {

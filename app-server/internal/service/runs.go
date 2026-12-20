@@ -1164,13 +1164,16 @@ func (s *Service) RetryProject(ctx context.Context, idem Idem, projectID string)
 					"error.task_not_retryable", "project %s latest run %s is %s, retry requires FAILED or PARTIAL",
 					projectID, current.ID, current.Status)
 			}
-			failedTasks, err := tx.ListTasksByStatuses(ctx, current.ID, domain.TaskStatusFailed)
+			// 重启中断的任务是 INTERRUPTED（而非 FAILED），与 TaskRetryable 一致，
+			// 项目级重试同样要把它们重新排队。
+			failedTasks, err := tx.ListTasksByStatuses(ctx, current.ID,
+				domain.TaskStatusFailed, domain.TaskStatusInterrupted)
 			if err != nil {
 				return nil, err
 			}
 			if len(failedTasks) == 0 {
 				return nil, errConflictf(domain.ErrorCodeRevisionConflict,
-					"error.task_not_retryable", "run %s has no failed task to retry", current.ID)
+					"error.task_not_retryable", "run %s has no failed or interrupted task to retry", current.ID)
 			}
 			updated, err := tx.UpdateRunStatus(ctx, current.ID, domain.RunStatusRunning, current.StateVersion, s.Now())
 			if err != nil {
