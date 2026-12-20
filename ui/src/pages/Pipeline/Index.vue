@@ -37,6 +37,11 @@ import { PIPELINE_NODE_KEYS } from "@/domain/capabilities";
 import { correctionCapabilities, hasCorrectionEntry } from "@/domain/correction";
 import { ASR_LANGUAGES, OCR_LANGUAGES, TARGET_LANGUAGES, displayLanguageName } from "@/domain/languages";
 import {
+  exportNamingExtension,
+  exportNamingPreview,
+  validateExportNamingTemplate,
+} from "@/domain/exportNaming";
+import {
   nodeStatusLabelKey,
   nodeStatusTone,
   runStatusLabelKey,
@@ -176,6 +181,8 @@ const deliveryConfirmed = ref(false);
 /** 本地确认绑定的当前导出选择（绑定 tuple 或语言+导出类型）；切换后自动失效。 */
 const deliveryConfirmedKey = ref("");
 const exportKind = ref<ExportKind>("video");
+const exportAudioFormat = ref<"wav" | "mp3">("wav");
+const exportSubtitleFormat = ref<"srt" | "ass">("srt");
 const bilingualSubtitleExport = ref(false);
 const exportLanguage = ref("");
 const { outputDir, resolve: resolveOutputDir } = useDefaultOutputDir();
@@ -479,15 +486,38 @@ const steps = computed(() => [
   { key: "export", label: t("pipeline.step.export") },
 ]);
 
+/**
+ * 与项目卡片/项目详情一致的“已完成”口径：WAITING_REVIEW 是 Core 内部的已完成中间态，
+ * 制作播报中（QUEUED/RUNNING/PAUSED）及失败类终态都不开放校正、审核或导出。
+ */
+const runCompleted = computed(() => {
+  const status = currentRun.value?.status;
+  return status === "WAITING_REVIEW" || status === "SUCCEEDED";
+});
+
 /** 人工校正只在项目完成后开放；运行中仍留在本页看进度。 */
 const correctionAvailable = computed(() => {
   const run = currentRun.value;
-  if (!run) return false;
-  if (run.status !== "WAITING_REVIEW" && run.status !== "SUCCEEDED") return false;
+  if (!run || !runCompleted.value) return false;
   return hasCorrectionEntry(
     correctionCapabilities([run], project.value?.tracks),
   );
 });
+
+/**
+ * 审核/交付投影只在 Run 结束人工阶段后展示：
+ * - WAITING_REVIEW / SUCCEEDED：已完成制作或等待审核；
+ * - PAUSED：暂停态允许登记审核记录，但不会派发执行（docs/workflow-and-review §8）。
+ * 制作中（QUEUED / RUNNING / PAUSE_REQUESTED）和失败类终态不提前展示交付/导出。
+ */
+const deliverySurfaceAvailable = computed(() => {
+  const status = currentRun.value?.status;
+  return status === "WAITING_REVIEW" || status === "SUCCEEDED" || status === "PAUSED";
+});
+
+const summaryActionsAvailable = computed(
+  () => correctionAvailable.value || deliverySurfaceAvailable.value,
+);
 
 const primaryLabel = computed(() => {
   if (!currentRun.value) return t("pipeline.primary.produce");
@@ -1259,28 +1289,53 @@ watch([() => currentRun.value?.id ?? "", deliveryLanguage, step, resultTab], () 
 
 
 const exportFormat = computed<ExportFormat>(() => {
-  if (exportKind.value === "audio") return "wav";
-  if (exportKind.value === "subtitle") return "srt";
+  if (exportKind.value === "audio") return exportAudioFormat.value;
+  if (exportKind.value === "subtitle") return exportSubtitleFormat.value;
   return "mp4_h264";
+});
+
+const exportFormatOptions = computed<SelectOption[]>(() => {
+  if (exportKind.value === "audio") {
+    return [
+      { value: "wav", label: "WAV" },
+      { value: "mp3", label: "MP3" },
+    ];
+  }
+  if (exportKind.value === "subtitle") {
+    return [
+      { value: "srt", label: "SRT" },
+      { value: "ass", label: "ASS" },
+    ];
+  }
+  return [];
 });
 
 /** 双语字幕需要项目内可用的原文字幕轨；Core 仍会做最终校验。 */
 const bilingualAvailable = computed(() => Boolean(transcriptionRevision.value));
 
 const exportFormatLabel = computed(() => {
-  if (exportKind.value === "audio") return t("pipeline.export.formatAudio");
-  if (exportKind.value === "subtitle") return t("pipeline.export.formatSubtitle");
-  return t("pipeline.export.formatVideo");
+  switch (exportFormat.value) {
+    case "mp4_h264":
+      return t("pipeline.export.formatVideo");
+    case "wav":
+      return "WAV";
+    case "mp3":
+      return "MP3";
+    case "srt":
+      return "SRT";
+    case "ass":
+      return "ASS";
+  }
 });
 
 const namingPreview = computed(() => {
-  const extension =
-    exportKind.value === "audio" ? ".wav" : exportKind.value === "subtitle" ? ".srt" : ".mp4";
   const language = exportLanguage.value || candidateLanguage.value;
-  const base = namingTemplate.value
-    .replaceAll("{project}", project.value?.name ?? "")
-    .replaceAll("{language}", language);
-  return `${base}${extension}`;
+  return exportNamingPreview(
+    project.value?.name ?? "",
+    language,
+    namingTemplate.value,
+    exportNamingExtension(exportFormat.value),
+  );
 });
 
 /**
@@ -1388,6 +1443,10 @@ const deliveryReviewHint = computed(() => {
 const exportBlockedNotice = computed<SafeNotice | null>(() => {
   const blocked = reviewBlockedNotice.value;
   if (blocked) return blocked;
+  if (!namingTemplate.value.trim()) return messageNotice("pipeline.export.emptyNaming");
+  if (!validateExportNamingTemplate(namingTemplate.value)) {
+    return messageNotice("mcs.export.namingInvalid");
+  }
   const selection = deliverySelectionBlockedNotice.value;
   if (selection) return selection;
   // 本次导出相关的 current pending 必须逐条放行；其他当前 track 不阻塞本次导出。
@@ -1847,10 +1906,6 @@ function setResultTab(next: string): void {
 
 function switchResultTab(next: ResultTabKey): void {
   resultTab.value = next;
-}
-
-function scrollToConfig(): void {
-  document.querySelector(".config-col")?.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
 function openManualCorrection(): void {
@@ -2355,6 +2410,16 @@ function setExportKind(value: string): void {
     if (value !== "subtitle") bilingualSubtitleExport.value = false;
   }
 }
+function setExportFormat(value: string): void {
+  if (exportKind.value === "audio" && (value === "wav" || value === "mp3")) {
+    exportAudioFormat.value = value;
+    return;
+  }
+  if (exportKind.value === "subtitle" && (value === "srt" || value === "ass")) {
+    exportSubtitleFormat.value = value;
+    if (value !== "srt") bilingualSubtitleExport.value = false;
+  }
+}
 function setBilingualSubtitleExport(value: boolean): void {
   bilingualSubtitleExport.value = value;
 }
@@ -2369,6 +2434,10 @@ async function startExport(): Promise<void> {
   if (!project.value || !projectId.value || exporting.value) return;
   if (!namingTemplate.value.trim()) {
     setNotice(messageNotice("pipeline.export.emptyNaming"), "error");
+    return;
+  }
+  if (!validateExportNamingTemplate(namingTemplate.value)) {
+    setNotice(messageNotice("mcs.export.namingInvalid"), "error");
     return;
   }
   if (!canExport.value) {
@@ -2400,7 +2469,10 @@ async function startExport(): Promise<void> {
       kind: exportKind.value,
       format: exportFormat.value,
       inputRevisionId: subtitleRevision?.id,
-      bilingual: exportKind.value === "subtitle" && bilingualSubtitleExport.value,
+      bilingual:
+        exportKind.value === "subtitle" &&
+        exportFormat.value === "srt" &&
+        bilingualSubtitleExport.value,
       outputDir: directory,
       namingTemplate: namingTemplate.value.trim(),
     });
@@ -2581,6 +2653,13 @@ onBeforeUnmount(() => {
         </div>
 
         <template v-else>
+          <p
+            v-if="configLocked"
+            class="config-locked-hint"
+            data-testid="pipeline-config-locked"
+          >
+            {{ t("runOptions.frozenHint") }}
+          </p>
           <div
             class="config-col__content"
             :class="{ 'is-locked': configLocked }"
@@ -2671,7 +2750,7 @@ onBeforeUnmount(() => {
         </div>
 
         <template v-else>
-          <div v-if="currentRun" class="summary">
+          <div v-if="currentRun" class="summary" data-testid="pipeline-summary">
             <div class="summary__head">
               <h2 class="summary__title">{{ t("pipeline.summary.title") }}</h2>
               <YmBadge :tone="runTone">{{ runLabel }}</YmBadge>
@@ -2714,20 +2793,17 @@ onBeforeUnmount(() => {
 
             <RunOptionsSummary :params="currentRun?.params" />
 
-            <YmBadge :tone="dirty ? 'warning' : 'success'">
-              {{ dirty ? t("pipeline.summary.unsaved") : t("pipeline.summary.saved") }}
-            </YmBadge>
-
             <div
               v-if="
-                translationCurrent ||
-                translationView.projectionUnknown ||
-                translationView.historicalGates.length > 0 ||
-                deliveryRows.length > 0 ||
-                deliveryView.projectionUnknown ||
-                deliveryView.historicalGates.length > 0 ||
-                reviewBlocked ||
-                reviewTerminalBlocked
+                deliverySurfaceAvailable &&
+                (translationCurrent ||
+                  translationView.projectionUnknown ||
+                  translationView.historicalGates.length > 0 ||
+                  deliveryRows.length > 0 ||
+                  deliveryView.projectionUnknown ||
+                  deliveryView.historicalGates.length > 0 ||
+                  reviewBlocked ||
+                  reviewTerminalBlocked)
               "
               class="review-gates"
             >
@@ -2852,14 +2928,29 @@ onBeforeUnmount(() => {
               </p>
             </div>
 
-            <div class="summary__actions">
-              <YmButton block variant="secondary" icon="edit" @click="scrollToConfig">
-                {{ t("pipeline.summary.editConfig") }}
-              </YmButton>
-              <YmButton block variant="ghost" icon="subtitles" @click="openManualCorrection">
+            <div
+              v-if="summaryActionsAvailable"
+              class="summary__actions"
+              data-testid="pipeline-summary-actions"
+            >
+              <YmButton
+                v-if="correctionAvailable"
+                block
+                variant="ghost"
+                icon="subtitles"
+                data-testid="pipeline-open-correction"
+                @click="openManualCorrection"
+              >
                 {{ t("pipeline.summary.openEditor") }}
               </YmButton>
-              <YmButton block variant="ghost" icon="download" @click="scrollToDelivery">
+              <YmButton
+                v-if="deliverySurfaceAvailable"
+                block
+                variant="ghost"
+                icon="download"
+                data-testid="pipeline-open-delivery"
+                @click="scrollToDelivery"
+              >
                 {{ t("pipeline.summary.openDelivery") }}
               </YmButton>
             </div>
@@ -2876,7 +2967,7 @@ onBeforeUnmount(() => {
             <YmEmpty icon="film" :title="guideTitle" :description="guideDesc" />
           </div>
 
-          <template v-else>
+          <template v-else-if="deliverySurfaceAvailable">
             <div id="pipeline-result-panel-delivery">
               <div class="delivery-stack">
                 <DeliveryPanel
@@ -2916,6 +3007,8 @@ onBeforeUnmount(() => {
                   :output-dir="outputDir"
                   :naming-template="namingTemplate"
                   :naming-preview="namingPreview"
+                  :format="exportFormat"
+                  :format-options="exportFormatOptions"
                   :format-label="exportFormatLabel"
                   :exporting="exporting"
                   :record="exportRecord"
@@ -2924,6 +3017,7 @@ onBeforeUnmount(() => {
                   :bilingual="bilingualSubtitleExport"
                   :bilingual-available="bilingualAvailable"
                   @update:kind="setExportKind"
+                  @update:format="setExportFormat"
                   @update:bilingual="setBilingualSubtitleExport"
                   @update:language="setExportLanguage"
                   @update:naming-template="setNamingTemplate"
@@ -2956,6 +3050,15 @@ onBeforeUnmount(() => {
 }
 .config-col__content.is-locked {
   opacity: 0.68;
+}
+.config-locked-hint {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-2);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-normal);
 }
 .results-col {
   padding-bottom: var(--space-4);

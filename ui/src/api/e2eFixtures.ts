@@ -3103,7 +3103,17 @@ export const fixtureApi: YaoMuApi = {
     setTimeout(() => {
       record.status = control?.exportFailure ? "FAILED" : "SUCCEEDED";
       if (record.status === "SUCCEEDED") {
-        record.outputPath = `outputs/${record.id}.srt`;
+        const extension =
+          record.format === "mp4_h264"
+            ? "mp4"
+            : record.format === "wav"
+              ? "wav"
+              : record.format === "mp3"
+                ? "mp3"
+                : record.format === "ass"
+                  ? "ass"
+                  : "srt";
+        record.outputPath = `outputs/${record.id}.${extension}`;
       }
       emit(record.status === "SUCCEEDED" ? "export.succeeded" : "export.failed", {
         projectId: input.projectId,

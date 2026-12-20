@@ -6,6 +6,11 @@ import { errorText, preflightIssueKey } from "@/i18n/errorDisplay";
 import { TARGET_LANGUAGES, displayLanguageName } from "@/domain/languages";
 import { revealFirstFieldError } from "@/domain/formFeedback";
 import { detectFileLanguage, targetLanguageCandidates } from "@/domain/subtitleLanguage";
+import {
+  DEFAULT_EXPORT_NAMING,
+  exportNamingPreview,
+  validateExportNamingTemplate,
+} from "@/domain/exportNaming";
 import type {
   Capability,
   CapabilitySlotKey,
@@ -47,6 +52,7 @@ import YmField from "@/components/ui/YmField.vue";
 import YmIcon from "@/components/ui/YmIcon.vue";
 import YmIconButton from "@/components/ui/YmIconButton.vue";
 import YmPanel from "@/components/ui/YmPanel.vue";
+import YmSegmented from "@/components/ui/YmSegmented.vue";
 import YmTextInput from "@/components/ui/YmTextInput.vue";
 import { useDefaultOutputDir } from "@/composables/useDefaultOutputDir";
 import { useToolRun } from "./useToolRun";
@@ -104,7 +110,20 @@ const resultError = ref("");
 const resultProject = ref<Project | null>(null);
 const exporting = ref<Record<string, ExportState>>({});
 const { outputDir: exportDir, resolve: resolveOutputDir } = useDefaultOutputDir();
-const namingTemplate = ref("{project}_{language}");
+const namingTemplate = ref(DEFAULT_EXPORT_NAMING);
+const subtitleFormat = ref<"srt" | "ass">("srt");
+const subtitleFormatOptions = [
+  { value: "srt", label: "SRT" },
+  { value: "ass", label: "ASS" },
+];
+const namingPreview = computed(() =>
+  exportNamingPreview(
+    resultProject.value?.name ?? "",
+    resultTracks.value[0]?.code ?? "",
+    namingTemplate.value,
+    `.${subtitleFormat.value}`,
+  ),
+);
 
 const relatedSlotKeys: CapabilitySlotKey[] = ["translate"];
 const relatedCapabilities = computed<Capability[]>(() =>
@@ -408,8 +427,16 @@ async function exportSrt(item: TrackResult): Promise<void> {
     setExportState(item.code, { error: t("tools.common.export.dirUnavailable") });
     return;
   }
-  if (!exportDir.value.trim() || !namingTemplate.value.trim()) {
+  if (!exportDir.value.trim()) {
     setExportState(item.code, { error: t("tools.translate.export.empty") });
+    return;
+  }
+  if (!namingTemplate.value.trim()) {
+    setExportState(item.code, { error: t("pipeline.export.emptyNaming") });
+    return;
+  }
+  if (!validateExportNamingTemplate(namingTemplate.value)) {
+    setExportState(item.code, { error: t("mcs.export.namingInvalid") });
     return;
   }
   setExportState(item.code, { busy: true, error: undefined, record: undefined });
@@ -417,7 +444,7 @@ async function exportSrt(item: TrackResult): Promise<void> {
     const created = await api.export({
       projectId: project.id,
       kind: "subtitle",
-      format: "srt",
+      format: subtitleFormat.value,
       language: item.code,
       inputRevisionId: item.revision.id,
       outputDir: exportDir.value.trim(),
@@ -652,6 +679,13 @@ async function restoreLastRun(): Promise<void> {
             <YmField :label="t('tools.translate.export.naming')">
               <YmTextInput v-model="namingTemplate" />
             </YmField>
+            <YmField :label="t('pipeline.export.format')">
+              <YmSegmented v-model="subtitleFormat" :options="subtitleFormatOptions" />
+            </YmField>
+            <p class="export-preview">
+              <span>{{ t("pipeline.export.preview") }}</span>
+              <code class="mono">{{ namingPreview }}</code>
+            </p>
           </div>
         </YmCard>
 
@@ -902,6 +936,19 @@ async function restoreLastRun(): Promise<void> {
   margin: 0;
   color: var(--color-success-strong);
   font-size: var(--font-size-xs);
+  overflow-wrap: anywhere;
+}
+.export-preview {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  color: var(--color-text-faint);
+  font-size: var(--font-size-xs);
+}
+.export-preview code {
+  color: var(--color-text-muted);
   overflow-wrap: anywhere;
 }
 </style>

@@ -48,3 +48,30 @@ test("shows a global export center with cross-project records and status", async
   await panel.getByRole("button", { name: "Open project" }).first().click();
   await expect(page).toHaveURL(/#\/projects\/proj-demo/);
 });
+
+test("keeps a global export entry under settings for all project types", async ({ page }) => {
+  await page.addInitScript(() => {
+    const scope = window as Window & { __yaomuMock?: Record<string, unknown> };
+    scope.__yaomuMock = {
+      ...(scope.__yaomuMock ?? {}),
+      seedExports: [
+        {
+          id: "exp-settings-1",
+          projectId: "proj-demo",
+          kind: "subtitle",
+          format: "srt",
+          status: "SUCCEEDED",
+          outputPath: "/tmp/demo.srt",
+          createdAt: "2026-01-01T00:00:00Z",
+        },
+      ],
+    };
+  });
+
+  await page.goto("/#/settings/general");
+  await page.getByRole("link", { name: "Export", exact: true }).click();
+  await expect(page).toHaveURL(/#\/settings\/exports$/);
+  await expect(page.getByRole("heading", { level: 1, name: "Export" })).toBeVisible();
+  await expect(page.locator(".export-record-list__item")).toContainText("Subtitle · srt");
+  await expect(page.locator(".export-record-list__item")).toContainText("/tmp/demo.srt");
+});

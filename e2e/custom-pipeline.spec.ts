@@ -89,7 +89,7 @@ test("runs translate+mix with reviews", async ({ page }) => {
   expect(input?.targetLanguages).toEqual(["zh-CN"]);
 
   const mixRow = page.locator(".asset-row").filter({ hasText: "zh-CN-mix.mp4" });
-  await mixRow.getByRole("button", { name: "Save" }).click();
+  await mixRow.getByRole("button", { name: "Save as" }).click();
   await expect(page.getByText(/Saved to ~\/Downloads\//)).toBeVisible();
   expect(await probe(page, "lastSaveAssetInput")).not.toBeNull();
 });
@@ -103,7 +103,7 @@ test("uses imported source and translated subtitles without a translation review
   await page.locator('.ym-select__option[data-value="zh-CN"]').click();
   await page.getByRole("button", { name: "Create" }).click();
 
-  await expect(page.getByRole("button", { name: "Export SRT" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Export subtitles" })).toBeVisible();
   await expect(page.locator(".asset-row__name").filter({ hasText: "简体中文" })).toBeVisible();
   await expect(page.getByText("Translation review")).toHaveCount(0);
 

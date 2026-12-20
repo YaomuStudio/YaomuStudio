@@ -148,7 +148,8 @@ test("shows frozen historical run options without replacing form defaults", asyn
   await expect(frozen.locator('[data-option="adjustDuration"]')).toContainText("On");
 
   // 打开配置页时仍使用新建表单默认值，不把历史冻结值回填为表单值。
-  await page.getByRole("button", { name: "Edit configuration" }).click();
+  await expect(page.getByTestId("pipeline-config-locked")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Edit configuration" })).toHaveCount(0);
   await expect(
     page.getByRole("checkbox", { name: "Validate subtitle timestamps" }),
   ).not.toBeChecked();

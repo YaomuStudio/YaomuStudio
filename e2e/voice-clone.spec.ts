@@ -128,7 +128,7 @@ test("clones translated lines and saves a candidate", async ({ page }) => {
   expect(input?.validateTimestamps).toBe(false);
   expect(input?.adjustDuration).toBe(false);
 
-  await page.getByRole("button", { name: "Save audio" }).first().click();
+  await page.getByRole("button", { name: "Save audio as" }).first().click();
   await expect(page.getByText(/Saved to ~\/Downloads\/clone-.*\.wav/)).toBeVisible();
   const saved = await probe<SaveAssetProbe>(page, "lastSaveAssetInput");
   expect(saved?.assetId).toBeTruthy();
@@ -151,7 +151,7 @@ test("does not show candidates when the clone run fails", async ({ page }) => {
   await createRun(page);
 
   await expect(page.getByText("The task did not succeed.")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Save audio" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Save audio as" })).toHaveCount(0);
 });
 
 test("shows a readable no-candidate state", async ({ page }) => {
@@ -160,7 +160,7 @@ test("shows a readable no-candidate state", async ({ page }) => {
   await createRun(page);
 
   await expect(page.getByText("Clone finished, but the full dubbing track was not produced.")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Save audio" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Save audio as" })).toHaveCount(0);
 });
 
 test("keeps duration adjustment off by default and shows frozen run options", async ({ page }) => {

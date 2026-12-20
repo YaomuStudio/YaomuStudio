@@ -86,7 +86,7 @@ test("imports an SRT, translates it, and exports without a run gate", async ({ p
   expect(input?.targetLanguages).toEqual(["zh-CN"]);
   expect(input?.inputRevisionIds?.length).toBe(1);
 
-  await page.getByRole("button", { name: "Export SRT" }).click();
+  await page.getByRole("button", { name: "Export subtitles" }).click();
   await expect(page.getByText(/Exported to outputs\/.*\.srt/)).toBeVisible();
   const exported = await probe<ExportInputProbe>(page, "lastExportInput");
   expect(exported?.kind).toBe("subtitle");
@@ -118,7 +118,7 @@ test("shows completed results and a warning for a partial run", async ({ page })
   await expect(page.getByText("Task partially completed. Completed results are shown below.")).toBeVisible();
   await expect(page.getByText("Translated zh-CN line one.")).toBeVisible();
   await expect(page.getByText("Translation finished but one or more target tracks were missing.")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Export SRT" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Export subtitles" })).toBeVisible();
 });
 
 test("shows elapsed time and an active marker while translation is running", async ({ page }) => {
@@ -155,7 +155,7 @@ test("does not claim translation finished when a partial run produced no tracks"
     page.getByText("Translation finished but one or more target tracks were missing."),
   ).toHaveCount(0);
   await expect(page.getByText("Translated zh-CN line one.")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Export SRT" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Export subtitles" })).toHaveCount(0);
 });
 
 test("does not show translations when the run fails", async ({ page }) => {
@@ -165,7 +165,7 @@ test("does not show translations when the run fails", async ({ page }) => {
 
   await expect(page.getByText("The task did not succeed.")).toBeVisible();
   await expect(page.getByText("Translated zh-CN line one.")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Export SRT" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Export subtitles" })).toHaveCount(0);
 });
 
 test("keeps translations visible when export fails", async ({ page }) => {
@@ -174,10 +174,24 @@ test("keeps translations visible when export fails", async ({ page }) => {
   await expect(page.getByText("Translated zh-CN line one.")).toBeVisible();
 
   await setMockFlag(page, "exportFailure");
-  await page.getByRole("button", { name: "Export SRT" }).click();
+  await page.getByRole("button", { name: "Export subtitles" }).click();
 
   await expect(page.getByText("Export failed.")).toBeVisible();
   await expect(page.getByText("Translated zh-CN line one.")).toBeVisible();
+});
+
+test("exports ASS subtitles with the selected subtitle format", async ({ page }) => {
+  await openTranslate(page);
+  await createRun(page);
+  await expect(page.getByText("Translated zh-CN line one.")).toBeVisible();
+
+  await page.getByRole("radio", { name: "ASS", exact: true }).click();
+  await page.getByRole("button", { name: "Export subtitles" }).click();
+  await expect(page.getByText(/Exported to outputs\/.*\.ass/)).toBeVisible();
+  const exported = await probe<ExportInputProbe>(page, "lastExportInput");
+  expect(exported?.kind).toBe("subtitle");
+  expect(exported?.format).toBe("ass");
+  expect(exported?.inputRevisionId).toBeTruthy();
 });
 
 test("remembers the last successful target languages for the feature", async ({ page }) => {

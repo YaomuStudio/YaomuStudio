@@ -1825,8 +1825,15 @@ function onPlaybackError(): void {
 
 // ---- 导出（默认 outputs；面板按 kind 校验当前交付绑定） ----
 const exportRevisionId = computed(() => translationRevision.value?.id);
-const exportRunId = computed(() => latestRunForLanguage.value?.id);
+/**
+ * 有 08 成片阶段的 Run 走交付审核门禁；纯字幕工具/克隆工具没有交付门禁，
+ * 字幕导出按无 run_id 的工具导出处理，不能伪造审核门槛。
+ */
+const exportRunId = computed(() =>
+  correctionCaps.value.style ? latestRunForLanguage.value?.id : undefined,
+);
 const bilingualAvailable = computed(() => Boolean(sourceRevision.value));
+const exportPanelAvailable = computed(() => Boolean(translationTrack.value));
 
 /** 打开导出面板时读取一次审核投影；晚回包不得覆盖已切换的语种/运行。 */
 async function loadReviews(): Promise<void> {
@@ -2915,7 +2922,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <YmIconButton
-        v-if="translationTrack"
+        v-if="exportPanelAvailable"
         class="mcs-top__export"
         name="gear"
         :label="t('pipeline.export.title')"
@@ -3165,6 +3172,7 @@ onBeforeUnmount(() => {
     </YmDialog>
 
     <YmDialog
+      v-if="exportPanelAvailable"
       :model-value="exportOpen"
       :title="t('pipeline.export.title')"
       @update:model-value="exportOpen = $event"

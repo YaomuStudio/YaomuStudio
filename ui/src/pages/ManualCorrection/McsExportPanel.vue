@@ -12,6 +12,12 @@ import { api } from "@/api";
 import { deliveryReviewView } from "@/pages/Pipeline/reviewBinding";
 import type { SelectOption } from "@/pages/Pipeline/types";
 import { taskStatusLabelKey, taskStatusTone, type Tone } from "@/domain/status";
+import {
+  DEFAULT_EXPORT_NAMING,
+  exportNamingExtension,
+  exportNamingPreview,
+  validateExportNamingTemplate,
+} from "@/domain/exportNaming";
 import { useDefaultOutputDir } from "@/composables/useDefaultOutputDir";
 import type {
   ExportFormat,
@@ -23,6 +29,7 @@ import YmBadge from "@/components/ui/YmBadge.vue";
 import YmButton from "@/components/ui/YmButton.vue";
 import YmCheckbox from "@/components/ui/YmCheckbox.vue";
 import YmField from "@/components/ui/YmField.vue";
+import YmSegmented from "@/components/ui/YmSegmented.vue";
 import YmSelect from "@/components/ui/YmSelect.vue";
 import YmTextInput from "@/components/ui/YmTextInput.vue";
 
@@ -56,13 +63,14 @@ const TERMINAL_EXPORT_STATUS = new Set<ExportRecord["status"]>([
   "CANCELED",
   "INTERRUPTED",
 ]);
-const DEFAULT_NAMING = "{project}_{language}";
 const TEMPLATE_TOKENS = ["{project}", "{language}"] as const;
 
 const { outputDir, resolve: resolveOutputDir } = useDefaultOutputDir();
 const selectedKinds = ref<ExportKind[]>([]);
+const audioFormat = ref<"wav" | "mp3">("wav");
+const subtitleFormat = ref<"srt" | "ass">("srt");
 const bilingual = ref(false);
-const naming = ref(DEFAULT_NAMING);
+const naming = ref(DEFAULT_EXPORT_NAMING);
 const exporting = ref(false);
 const notice = ref<SafeNotice | null>(null);
 const noticeTone = ref<"info" | "error">("info");
@@ -95,24 +103,40 @@ function kindLabel(kind: ExportKind): string {
   return t("pipeline.export.kindVideo");
 }
 
+const audioFormatOptions: SelectOption[] = [
+  { value: "wav", label: "WAV" },
+  { value: "mp3", label: "MP3" },
+];
+const subtitleFormatOptions: SelectOption[] = [
+  { value: "srt", label: "SRT" },
+  { value: "ass", label: "ASS" },
+];
+
 function formatFor(kind: ExportKind): ExportFormat {
-  if (kind === "audio") return "wav";
-  if (kind === "subtitle") return "srt";
+  if (kind === "audio") return audioFormat.value;
+  if (kind === "subtitle") return subtitleFormat.value;
   return "mp4_h264";
 }
 
 function formatLabelFor(kind: ExportKind): string {
-  if (kind === "audio") return t("pipeline.export.formatAudio");
-  if (kind === "subtitle") return t("pipeline.export.formatSubtitle");
-  return t("pipeline.export.formatVideo");
+  const format = formatFor(kind);
+  if (format === "mp4_h264") return t("pipeline.export.formatVideo");
+  if (format === "wav") return "WAV";
+  if (format === "mp3") return "MP3";
+  if (format === "srt") return "SRT";
+  return "ASS";
 }
 
 const formatLabel = computed(() => selectedKinds.value.map(formatLabelFor).join(" · "));
 
-function extensionFor(kind: ExportKind): string {
-  if (kind === "audio") return "wav";
-  if (kind === "subtitle") return "srt";
-  return "mp4";
+function setAudioFormat(value: string): void {
+  if (value === "wav" || value === "mp3") audioFormat.value = value;
+}
+
+function setSubtitleFormat(value: string): void {
+  if (value !== "srt" && value !== "ass") return;
+  subtitleFormat.value = value;
+  if (value !== "srt") bilingual.value = false;
 }
 
 /** 逐类型当前交付绑定；与 Core currentDeliveryDigests 同口径。 */
@@ -133,9 +157,14 @@ function blockedReasonFor(kind: ExportKind): string {
   if (props.busy) return t("pipeline.review.blockedSaving");
   if (props.hasErrors) return t("pipeline.review.blockedInvalid");
   if (props.dirty) return t("pipeline.review.blockedDirty");
+  if (!props.runId) {
+    // 无 08 交付阶段的工具 Run：仅字幕允许走无 run_id 的工具导出；媒体导出必须绑定 Run。
+    if (kind !== "subtitle") return t("pipeline.review.gateMissing");
+    if (!props.currentRevisionId) return t("mcs.noTranslation");
+    return "";
+  }
   if (props.reviewsLoading) return t("mcs.export.reviewLoading");
   if (props.reviewReadFailed) return t("pipeline.review.readFailed");
-  if (!props.runId) return t("pipeline.review.gateMissing");
   const view = deliveryViewFor(kind);
   if (view.projectionUnknown) return t("pipeline.review.projectionUnknown");
   if (!view.selectionMatched) return t("pipeline.review.deliveryUnmatched");
@@ -158,23 +187,20 @@ const blockedReason = computed(() => {
 const namingError = computed(() => {
   const value = naming.value.trim();
   if (!value) return t("pipeline.export.emptyNaming");
-  const tokens = value.match(/\{[^}]*\}/g) ?? [];
-  if (tokens.some((token) => !TEMPLATE_TOKENS.includes(token as (typeof TEMPLATE_TOKENS)[number]))) {
-    return t("mcs.export.namingInvalid");
-  }
-  // 未闭合/多余的括号同样不能用 Core 未定义的规则提交。
-  const rest = value.replace(/\{(?:project|language)\}/g, "");
-  if (/[{}]/.test(rest)) return t("mcs.export.namingInvalid");
-  return "";
+  return validateExportNamingTemplate(value) ? "" : t("mcs.export.namingInvalid");
 });
 
 const namingPreview = computed(() => {
-  const extension = selectedKinds.value[0] ? extensionFor(selectedKinds.value[0]) : "srt";
-  const base = naming.value
-    .replaceAll("{project}", props.projectName || "YaomuStudio")
-    .replaceAll("{language}", props.language || "lang")
-    .replace(/[\\/:*?"<>|]/g, "_");
-  return `${base}.${extension}`;
+  const firstKind = selectedKinds.value[0];
+  const extension = firstKind
+    ? exportNamingExtension(formatFor(firstKind))
+    : exportNamingExtension("srt");
+  return exportNamingPreview(
+    props.projectName || "YaomuStudio",
+    props.language || "lang",
+    naming.value,
+    extension,
+  );
 });
 
 const canStart = computed(
@@ -291,7 +317,8 @@ async function exportNow(): Promise<void> {
           kind: job.kind,
           format: formatFor(job.kind),
           inputRevisionId: job.kind === "subtitle" ? props.currentRevisionId : undefined,
-          bilingual: job.kind === "subtitle" && bilingual.value,
+          bilingual:
+            job.kind === "subtitle" && subtitleFormat.value === "srt" && bilingual.value,
           outputDir: directory,
           namingTemplate: naming.value.trim(),
         });
@@ -356,6 +383,26 @@ onBeforeUnmount(() => {
       </div>
     </YmField>
 
+    <YmField
+      v-if="selectedKinds.includes('audio')"
+      :label="`${t('pipeline.export.format')} · ${t('pipeline.export.kindAudio')}`"
+    >
+      <YmSegmented
+        :model-value="audioFormat"
+        :options="audioFormatOptions"
+        @update:model-value="setAudioFormat"
+      />
+    </YmField>
+    <YmField
+      v-if="selectedKinds.includes('subtitle')"
+      :label="`${t('pipeline.export.format')} · ${t('pipeline.export.kindSubtitle')}`"
+    >
+      <YmSegmented
+        :model-value="subtitleFormat"
+        :options="subtitleFormatOptions"
+        @update:model-value="setSubtitleFormat"
+      />
+    </YmField>
     <div v-if="formatLabel" class="export-panel__format">
       <span class="export-panel__format-label">{{ t("pipeline.export.format") }}</span>
       <span class="export-panel__format-value">{{ formatLabel }}</span>
@@ -375,7 +422,7 @@ onBeforeUnmount(() => {
     >
       <YmCheckbox
         :model-value="bilingual"
-        :disabled="!bilingualAvailable"
+        :disabled="!bilingualAvailable || subtitleFormat !== 'srt'"
         :label="t('pipeline.export.bilingualLabel')"
         @update:model-value="bilingual = $event"
       />

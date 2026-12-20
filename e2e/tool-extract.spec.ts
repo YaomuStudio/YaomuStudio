@@ -95,7 +95,7 @@ test("extracts a source into a transcription track and completes an SRT export",
   expect(input?.extract?.mode).toBe("asr");
   expect(input?.extract?.ocrLanguage).toBeUndefined();
 
-  await page.getByRole("button", { name: "Export SRT" }).click();
+  await page.getByRole("button", { name: "Export subtitles" }).click();
   await expect(page.getByText(/^Exported to /)).toBeVisible();
 
   const exportInput = await page.evaluate(() => {
@@ -195,7 +195,7 @@ test("does not show a result when the tool run fails", async ({ page }) => {
 
   await expect(page.getByText("The task did not succeed.")).toBeVisible();
   await expect(page.getByText("Extracted line one.")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Export SRT" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Export subtitles" })).toHaveCount(0);
 });
 
 test("shows an export failure without claiming success", async ({ page }) => {
@@ -207,7 +207,7 @@ test("shows an export failure without claiming success", async ({ page }) => {
     const control = (window as Window & { __yaomuMock?: { exportFailure?: boolean } }).__yaomuMock;
     if (control) control.exportFailure = true;
   });
-  await page.getByRole("button", { name: "Export SRT" }).click();
+  await page.getByRole("button", { name: "Export subtitles" }).click();
   await expect(page.getByText("Export failed.")).toBeVisible();
   await expect(page.getByText(/^Exported to /)).toHaveCount(0);
 });

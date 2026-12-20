@@ -21,6 +21,7 @@ import {
 import type { DomainEvent, ID, ProjectSummary, RunStatus, Task } from "@/domain/types";
 import { useInstallationsStore } from "./installations";
 import { useExecutionLogsStore } from "./executionLogs";
+import { useExportsStore } from "./exports";
 import { useProjectsStore } from "./projects";
 import { useNotificationsStore } from "./notifications";
 import { useSettingsStore } from "./settings";
@@ -464,6 +465,40 @@ export const useTasksStore = defineStore("tasks", () => {
     void notify(t(titleKey), body, "task").catch(() => undefined);
   }
 
+  function notifyExportFinished(event: DomainEvent): void {
+    const data = (event.data ?? {}) as Record<string, unknown>;
+    const exportId =
+      typeof data.export_id === "string" && data.export_id
+        ? data.export_id
+        : event.taskId ?? "";
+    if (!exportId) return;
+    const succeeded = event.type === "export.succeeded";
+    const prefs = useSettingsStore().notifications;
+    if (succeeded && !prefs.taskDone) return;
+    if (!succeeded && !prefs.taskFailed) return;
+    const summary = useProjectsStore().items.find((item) => item.id === event.projectId);
+    const title = t(succeeded ? "pipeline.export.title" : "pipeline.export.failed");
+    const body = summary?.name || t("notify.taskFallback");
+    useNotificationsStore().push({
+      id: `export:${exportId}`,
+      dedupeKey: `export:${exportId}`,
+      kind: "task",
+      tone: succeeded ? "success" : "error",
+      title,
+      body,
+      route: "/settings/exports",
+    });
+    const notify = typeof window !== "undefined" ? window.yaomu?.api?.notify : undefined;
+    if (notify) void notify(title, body, "task").catch(() => undefined);
+  }
+
+  function handleExportEvent(event: DomainEvent): void {
+    useExportsStore().handleEvent(event);
+    if (event.type === "export.succeeded" || event.type === "export.failed") {
+      notifyExportFinished(event);
+    }
+  }
+
   /** 合并短时间内的大量关键事件，避免初次回放或突发状态事件触发请求风暴。 */
   function scheduleReload(): void {
     if (reloadTimer) return;
@@ -499,6 +534,9 @@ export const useTasksStore = defineStore("tasks", () => {
     if (event.type.startsWith("installation.")) {
       useInstallationsStore().handleEvent(event);
       return;
+    }
+    if (event.type.startsWith("export.")) {
+      handleExportEvent(event);
     }
     if (event.type.startsWith("task.")) noteCriticalTaskEvent(event);
     if (event.type.startsWith("task.") || event.type.startsWith("run.")) scheduleReload();

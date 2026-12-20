@@ -180,7 +180,7 @@ test("voice clone save notices re-render on locale switch without resaving", asy
   await page.getByRole("button", { name: "Create" }).click();
   await expect(page.getByText("full-zh-CN.wav")).toBeVisible();
 
-  await page.getByRole("button", { name: "Save audio" }).first().click();
+  await page.getByRole("button", { name: "Save audio as" }).first().click();
   await expect(page.getByText(/Saved to ~\/Downloads\/clone-.*\.wav/)).toBeVisible();
   const saved = await readMockNumber(page, "saveAssetCalls");
 
@@ -192,7 +192,7 @@ test("voice clone save notices re-render on locale switch without resaving", asy
   expect(await readMockNumber(page, "saveAssetCalls")).toBe(saved);
 
   await setMockValue(page, "saveAssetFailure", true);
-  await page.getByRole("button", { name: "保存音频" }).first().click();
+  await page.getByRole("button", { name: "音频另存为" }).first().click();
   await expect(page.getByText("保存音频失败。")).toBeVisible();
   const failed = await readMockNumber(page, "saveAssetCalls");
   await switchLocale(page, "en");
@@ -225,7 +225,7 @@ test("separate save notices re-render on locale switch without resaving", async 
   expect(await readMockNumber(page, "saveAssetCalls")).toBe(saved);
 
   await setMockValue(page, "saveAssetFailure", true);
-  await page.getByRole("button", { name: "保存" }).first().click();
+  await page.getByRole("button", { name: "另存为" }).first().click();
   await expect(page.getByText("保存音轨失败。")).toBeVisible();
   const failed = await readMockNumber(page, "saveAssetCalls");
   await switchLocale(page, "en");
@@ -255,7 +255,7 @@ test("erase save notices re-render on locale switch without resaving", async ({ 
   expect(await readMockNumber(page, "saveAssetCalls")).toBe(saved);
 
   await setMockValue(page, "saveAssetFailure", true);
-  await page.getByRole("button", { name: "保存" }).click();
+  await page.getByRole("button", { name: "另存为" }).click();
   await expect(page.getByText("保存纯净视频失败。")).toBeVisible();
   const failed = await readMockNumber(page, "saveAssetCalls");
   await switchLocale(page, "en");
@@ -300,7 +300,7 @@ test("custom pipeline save notices re-render on locale switch without resaving",
   expect(await readMockNumber(page, "saveAssetCalls")).toBe(saved);
 
   await setMockValue(page, "saveAssetFailure", true);
-  await mixRow.getByRole("button", { name: "保存" }).click();
+  await mixRow.getByRole("button", { name: "另存为" }).click();
   await expect(page.getByText("保存失败。")).toBeVisible();
   const failed = await readMockNumber(page, "saveAssetCalls");
   await switchLocale(page, "en");
@@ -326,7 +326,7 @@ test("custom pipeline export failure re-renders on locale switch without re-expo
   await setMockValue(page, "exportFailure", true);
   await page.getByRole("button", { name: "Create" }).click();
 
-  const exportButton = page.getByRole("button", { name: "Export SRT" });
+  const exportButton = page.getByRole("button", { name: "Export subtitles" });
   await expect(exportButton).toBeVisible();
   await exportButton.click();
   await expect(page.getByText("Export failed.")).toBeVisible();
@@ -335,7 +335,7 @@ test("custom pipeline export failure re-renders on locale switch without re-expo
   await switchLocale(page, "zh-CN");
   await expect(page.getByText("导出失败。")).toBeVisible();
   expect(await readMockNumber(page, "exportCalls")).toBe(exported);
-  await expect(page.getByRole("button", { name: "导出 SRT" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "导出字幕" })).toBeEnabled();
 });
 
 // ---------------------------------------------------------------------------

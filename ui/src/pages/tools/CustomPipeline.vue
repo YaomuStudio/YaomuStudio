@@ -17,6 +17,11 @@ import {
 } from "@/domain/capabilityAccess";
 import { TARGET_LANGUAGES, targetLanguageLabel, displayLanguageName } from "@/domain/languages";
 import { detectFileLanguage, targetLanguageCandidates } from "@/domain/subtitleLanguage";
+import {
+  DEFAULT_EXPORT_NAMING,
+  exportNamingPreview,
+  validateExportNamingTemplate,
+} from "@/domain/exportNaming";
 import type {
   Asset,
   SubtitleStyle,
@@ -60,6 +65,7 @@ import YmField from "@/components/ui/YmField.vue";
 import YmIcon from "@/components/ui/YmIcon.vue";
 import YmIconButton from "@/components/ui/YmIconButton.vue";
 import YmPanel from "@/components/ui/YmPanel.vue";
+import YmSegmented from "@/components/ui/YmSegmented.vue";
 import YmSelect from "@/components/ui/YmSelect.vue";
 import YmSwitch from "@/components/ui/YmSwitch.vue";
 import YmTextInput from "@/components/ui/YmTextInput.vue";
@@ -207,7 +213,20 @@ const saveMessageText = computed(() => renderNotice(saveMessage.value));
 const saveErrorText = computed(() => renderNotice(saveError.value));
 
 const { outputDir: exportDir, resolve: resolveOutputDir } = useDefaultOutputDir();
-const namingTemplate = ref("{project}_{language}");
+const namingTemplate = ref(DEFAULT_EXPORT_NAMING);
+const subtitleFormat = ref<"srt" | "ass">("srt");
+const subtitleFormatOptions = [
+  { value: "srt", label: "SRT" },
+  { value: "ass", label: "ASS" },
+];
+const namingPreview = computed(() =>
+  exportNamingPreview(
+    resultProject.value?.name ?? "",
+    translatedTracks.value[0]?.language ?? "",
+    namingTemplate.value,
+    `.${subtitleFormat.value}`,
+  ),
+);
 const exporting = ref<Record<string, ExportState>>({});
 
 const pendingReviews = ref<ReviewGate[]>([]);
@@ -655,7 +674,11 @@ async function saveTemplate(): Promise<void> {
 function applyTemplate(template: CustomPipelineTemplate): void {
   selectedFunctions.value = template.features.filter(isCustomFeature);
   sourceLanguage.value = template.sourceLanguage || "";
-  selectedLanguages.value = template.languages.filter((code) => code !== sourceLanguage.value);
+  // 旧模板可能包含已下架的目标语言，应用时按当前目标语言清单过滤。
+  const allowedTargets = new Set(TARGET_LANGUAGES.map((language) => language.code));
+  selectedLanguages.value = template.languages.filter(
+    (code) => code !== sourceLanguage.value && allowedTargets.has(code),
+  );
   if (template.eraseMode === "dialog_only" || template.eraseMode === "dialog_and_art") {
     eraseScope.value = template.eraseMode;
   }
@@ -985,8 +1008,16 @@ async function exportSrt(item: TrackResult): Promise<void> {
     setExportState(item.language, { error: messageNotice("tools.common.export.dirUnavailable") });
     return;
   }
-  if (!exportDir.value.trim() || !namingTemplate.value.trim()) {
+  if (!exportDir.value.trim()) {
     setExportState(item.language, { error: messageNotice("tools.custom.export.empty") });
+    return;
+  }
+  if (!namingTemplate.value.trim()) {
+    setExportState(item.language, { error: messageNotice("pipeline.export.emptyNaming") });
+    return;
+  }
+  if (!validateExportNamingTemplate(namingTemplate.value)) {
+    setExportState(item.language, { error: messageNotice("mcs.export.namingInvalid") });
     return;
   }
   setExportState(item.language, { busy: true, error: undefined, record: undefined });
@@ -994,7 +1025,7 @@ async function exportSrt(item: TrackResult): Promise<void> {
     const created = await api.export({
       projectId: project.id,
       kind: "subtitle",
-      format: "srt",
+      format: subtitleFormat.value,
       language: item.language,
       inputRevisionId: item.revision.id,
       outputDir: exportDir.value.trim(),
@@ -1466,6 +1497,13 @@ onMounted(() => {
               <YmField :label="t('tools.custom.export.naming')">
                 <YmTextInput v-model="namingTemplate" />
               </YmField>
+              <YmField :label="t('pipeline.export.format')">
+                <YmSegmented v-model="subtitleFormat" :options="subtitleFormatOptions" />
+              </YmField>
+              <p class="export-preview">
+                <span>{{ t("pipeline.export.preview") }}</span>
+                <code class="mono">{{ namingPreview }}</code>
+              </p>
             </div>
             <ul class="asset-list">
               <li v-for="item in translatedTracks" :key="item.language" class="asset-row">
@@ -1847,6 +1885,19 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
+}
+.export-preview {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  color: var(--color-text-faint);
+  font-size: var(--font-size-xs);
+}
+.export-preview code {
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
 }
 .ocr-hint {
   margin: 0;

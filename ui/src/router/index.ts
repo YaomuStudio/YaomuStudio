@@ -15,6 +15,7 @@ import SettingsGeneral from "@/pages/Settings/General.vue";
 import SettingsLanguage from "@/pages/Settings/Language.vue";
 import SettingsAppearance from "@/pages/Settings/Appearance.vue";
 import SettingsStorage from "@/pages/Settings/Storage.vue";
+import SettingsExports from "@/pages/Settings/Exports.vue";
 import SettingsDevices from "@/pages/Settings/Devices.vue";
 import SettingsPrivacy from "@/pages/Settings/Privacy.vue";
 import SettingsLocalApi from "@/pages/Settings/LocalApi.vue";
@@ -98,6 +99,7 @@ const routes: RouteRecordRaw[] = [
       { path: "language", name: "settings-language", component: SettingsLanguage },
       { path: "appearance", name: "settings-appearance", component: SettingsAppearance },
       { path: "storage", name: "settings-storage", component: SettingsStorage },
+      { path: "exports", name: "settings-exports", component: SettingsExports },
       { path: "devices", name: "settings-devices", component: SettingsDevices },
       { path: "privacy", name: "settings-privacy", component: SettingsPrivacy },
       { path: "local-api", name: "settings-local-api", component: SettingsLocalApi },

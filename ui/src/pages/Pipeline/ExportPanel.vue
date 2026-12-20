@@ -19,6 +19,8 @@ const props = defineProps<{
   outputDir: string;
   namingTemplate: string;
   namingPreview: string;
+  format: string;
+  formatOptions: SelectOption[];
   formatLabel: string;
   exporting: boolean;
   record: ExportRecord | null;
@@ -32,6 +34,7 @@ const emit = defineEmits<{
   (e: "update:kind", v: string): void;
   (e: "update:language", v: string): void;
   (e: "update:namingTemplate", v: string): void;
+  (e: "update:format", v: string): void;
   (e: "update:bilingual", v: boolean): void;
   (e: "export"): void;
   (e: "openFolder"): void;
@@ -59,6 +62,9 @@ function onLanguage(v: string): void {
 function onNaming(v: string): void {
   emit("update:namingTemplate", v);
 }
+function onFormat(v: string): void {
+  emit("update:format", v);
+}
 function onBilingual(v: boolean): void {
   emit("update:bilingual", v);
 }
@@ -82,17 +88,23 @@ function onBilingual(v: boolean): void {
       />
     </YmField>
 
-    <div class="export__format">
+    <YmField v-if="formatOptions.length > 1" :label="t('pipeline.export.format')">
+      <YmSegmented
+        :model-value="format"
+        :options="formatOptions"
+        @update:model-value="onFormat"
+      />
+    </YmField>
+    <div v-else class="export__format">
       <span class="export__format-label">{{ t("pipeline.export.format") }}</span>
       <span class="export__format-value">{{ formatLabel }}</span>
     </div>
-    <p class="pending-note">{{ t("pipeline.export.formatPending") }}</p>
 
     <YmField v-if="kind === 'subtitle'" :label="t('pipeline.export.bilingual')">
       <div class="export__bilingual">
         <YmCheckbox
           :model-value="bilingual"
-          :disabled="!bilingualAvailable"
+          :disabled="!bilingualAvailable || format !== 'srt'"
           :label="t('pipeline.export.bilingualLabel')"
           @update:model-value="onBilingual"
         />

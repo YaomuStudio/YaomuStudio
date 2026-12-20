@@ -21,6 +21,10 @@ export const useExportsStore = defineStore("exports", () => {
   );
   const attentionCount = computed(() => activeCount.value + failedCount.value);
 
+  function handleEvent(_event: unknown): void {
+    void refresh();
+  }
+
   async function refresh(): Promise<void> {
     if (inFlight) {
       pending = true;
@@ -43,5 +47,5 @@ export const useExportsStore = defineStore("exports", () => {
     }
   }
 
-  return { items, loading, error, activeCount, failedCount, attentionCount, refresh };
+  return { items, loading, error, activeCount, failedCount, attentionCount, refresh, handleEvent };
 });

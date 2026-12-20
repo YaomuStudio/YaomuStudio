@@ -1,5 +1,9 @@
 import { expect, test } from "@playwright/test";
-import { seedMockControl, seedOnboardedSettings } from "./support";
+import {
+  seedMockControl,
+  seedOnboardedSettings,
+  seedReviewScenario,
+} from "./support";
 
 test.beforeEach(async ({ page }) => {
   await seedOnboardedSettings(page);
@@ -39,6 +43,60 @@ test("confirms delivery review and queues an export record", async ({ page }) =>
   await expect(record.getByText("Latest export")).toBeVisible();
   await expect(record.getByText("Queued", { exact: true })).toBeVisible();
   await expect(record.locator(".export__record-id")).toHaveText(/^exp-/);
+});
+
+test("keeps correction and delivery export hidden while the run is still producing", async ({
+  page,
+}) => {
+  await seedReviewScenario(page, { runStatus: "RUNNING" });
+  await page.goto("/#/pipeline?project=proj-demo");
+  await expect(page.getByRole("heading", { level: 1, name: "Full Pipeline" })).toBeVisible();
+  await expect(page.getByTestId("pipeline-summary")).toBeVisible();
+
+  // 制作中只应看到真实状态与节点进度，不能提前出现“校正已保存”、校正、交付审核或导出。
+  await expect(page.getByText("All corrections saved", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Edit configuration" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Subtitle correction" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Delivery & export" })).toHaveCount(0);
+  await expect(page.getByTestId("pipeline-summary-actions")).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Delivery review" })).toHaveCount(0);
+  await expect(page.locator(".export")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Start export" })).toHaveCount(0);
+});
+
+test("completed runs expose only valid correction and delivery actions", async ({ page }) => {
+  await page.goto("/#/pipeline?project=proj-demo");
+  await expect(page.getByRole("heading", { level: 1, name: "Full Pipeline" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Delivery review" })).toBeVisible();
+  await expect(page.getByTestId("pipeline-summary")).toBeVisible();
+  await expect(page.getByText("All corrections saved", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Edit configuration" })).toHaveCount(0);
+  await expect(page.getByTestId("pipeline-open-correction")).toBeVisible();
+  await expect(page.getByTestId("pipeline-open-delivery")).toBeVisible();
+  await expect(page.locator(".export")).toBeVisible();
+});
+
+test("exports audio as MP3 when the selected format is MP3", async ({ page }) => {
+  await seedMockControl(page);
+  await page.goto("/#/pipeline?project=proj-demo");
+  await expect(page.getByRole("heading", { name: "Delivery review" })).toBeVisible();
+  await page.getByRole("radio", { name: "Audio track", exact: true }).click();
+  await page.getByRole("radio", { name: "MP3", exact: true }).click();
+  await page
+    .getByText("I confirm the translation, voice selection and subtitle style", { exact: true })
+    .click();
+  const exportButton = page.getByRole("button", { name: "Start export" });
+  await expect(exportButton).toBeEnabled();
+  await exportButton.click();
+  await expect(page.getByRole("status").filter({ hasText: "Export queued" })).toBeVisible();
+  const sent = await page.evaluate(() => {
+    const scope = window as Window & {
+      __yaomuMock?: { lastExportInput?: { kind?: string; format?: string } };
+    };
+    return scope.__yaomuMock?.lastExportInput;
+  });
+  expect(sent?.kind).toBe("audio");
+  expect(sent?.format).toBe("mp3");
 });
 
 test("exports bilingual subtitles and sends the flag to Core", async ({ page }) => {

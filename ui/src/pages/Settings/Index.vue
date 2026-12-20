@@ -13,6 +13,7 @@ const items: NavItem[] = [
   { to: "/settings/language", key: "settings.nav.language", icon: "globe" },
   { to: "/settings/appearance", key: "settings.nav.appearance", icon: "moon" },
   { to: "/settings/storage", key: "settings.nav.storage", icon: "disk" },
+  { to: "/settings/exports", key: "common.export", icon: "download" },
   { to: "/settings/devices", key: "settings.nav.devices", icon: "cpu" },
   { to: "/settings/models", key: "settings.nav.models", icon: "box" },
   { to: "/settings/privacy", key: "settings.nav.privacy", icon: "shield" },
