@@ -10,6 +10,55 @@ import (
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/store"
 )
 
+// TestRestartInterruptedNodeTaskConvergesRun 覆盖重启恢复对节点任务的收敛：
+// 任务标记为 INTERRUPTED 的同时必须调用失败钩子把节点置为失败并把 Run 收敛到
+// PARTIAL，避免界面永久停留在“制作中”。
+func TestRestartInterruptedNodeTaskConvergesRun(t *testing.T) {
+	e := newEnv(t, envOptions{executor: &fakeExecutor{}})
+	ctx := context.Background()
+	projectID := e.seedProject()
+	run := e.seedRun(projectID)
+	task := e.seedTask(projectID, run.ID, domain.NodeKeyAnalyze)
+	if _, err := e.st.DB().ExecContext(ctx,
+		`UPDATE tasks SET status = 'RUNNING', state_version = state_version + 1 WHERE id = ?`,
+		task.ID); err != nil {
+		t.Fatalf("mark task running: %v", err)
+	}
+	if _, err := e.st.DB().ExecContext(ctx,
+		`UPDATE run_nodes SET status = 'done', progress = 100 WHERE run_id = ? AND key <> ?`,
+		run.ID, string(domain.NodeKeyAnalyze)); err != nil {
+		t.Fatalf("mark other nodes done: %v", err)
+	}
+	if _, err := e.st.DB().ExecContext(ctx,
+		`UPDATE run_nodes SET status = 'running', progress = 0 WHERE run_id = ? AND key = ?`,
+		run.ID, string(domain.NodeKeyAnalyze)); err != nil {
+		t.Fatalf("mark analyze node running: %v", err)
+	}
+
+	if err := e.sched.recoverInterrupted(ctx); err != nil {
+		t.Fatalf("recoverInterrupted: %v", err)
+	}
+	interrupted, err := e.st.GetTask(ctx, task.ID)
+	if err != nil {
+		t.Fatalf("GetTask: %v", err)
+	}
+	if interrupted.Status != domain.TaskStatusInterrupted {
+		t.Fatalf("task status = %s, want INTERRUPTED", interrupted.Status)
+	}
+	updated, err := e.st.GetWorkflowRun(ctx, run.ID)
+	if err != nil {
+		t.Fatalf("GetWorkflowRun: %v", err)
+	}
+	if updated.Status != domain.RunStatusPartial {
+		t.Fatalf("run status = %s, want PARTIAL", updated.Status)
+	}
+	for _, node := range updated.Nodes {
+		if node.Key == domain.NodeKeyAnalyze && node.Status != domain.NodeStatusFailed {
+			t.Fatalf("analyze node status = %s, want FAILED", node.Status)
+		}
+	}
+}
+
 // TestStartPropagatesRecoveryFailure 覆盖 Core 启动前任务恢复失败：Start 必须
 // 把存储错误返回给启动拥有者，且不启动调度循环；数据库事实不被改写。
 func TestStartPropagatesRecoveryFailure(t *testing.T) {

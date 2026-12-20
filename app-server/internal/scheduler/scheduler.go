@@ -245,7 +245,7 @@ func (s *Scheduler) loop() {
 // 控制面或开始新派发。导出记录的收敛仍按既有职责只记录日志，不改变恢复事务。
 func (s *Scheduler) recoverInterrupted(ctx context.Context) error {
 	var events []domain.DomainEvent
-	var interruptedExports []domain.Task
+	var interruptedTasks []domain.Task
 	err := s.store.DoTx(ctx, func(tx *store.Tx) error {
 		now := s.Now()
 		statuses := []domain.TaskStatus{
@@ -300,9 +300,7 @@ func (s *Scheduler) recoverInterrupted(ctx context.Context) error {
 					return err
 				}
 				events = append(events, ev)
-				if updated.Kind == domain.TaskKindExport {
-					interruptedExports = append(interruptedExports, updated)
-				}
+				interruptedTasks = append(interruptedTasks, updated)
 			}
 		}
 		return nil
@@ -311,17 +309,19 @@ func (s *Scheduler) recoverInterrupted(ctx context.Context) error {
 		return fmt.Errorf("store recovery: %w", err)
 	}
 	s.publish(events...)
-	// 恢复中失败的导出需要收敛导出记录（节点任务的失败标记维持既有不自动重跑语义）。
+	// 恢复中被终止的节点/导出任务同样需要收敛到钩子：标记节点失败、收敛 Run
+	// 为 PARTIAL/终态并更新导出记录，避免界面永久停留在“制作中”。这里只做
+	// 状态收敛，不自动重新派发（重试仍由用户显式触发）。
 	info := &domain.ErrorInfo{
 		Code:       domain.ErrorCodeWorkerExited,
 		MessageKey: "task.worker_lost_on_restart",
 		Retryable:  true,
 		ActionIDs:  []domain.ID{"retry_task"},
 	}
-	for _, task := range interruptedExports {
+	for _, task := range interruptedTasks {
 		if s.hooks.OnTaskFailed != nil {
 			if err := s.hooks.OnTaskFailed(ctx, task, info); err != nil {
-				s.logError("scheduler", "scheduler.recover_export_failed", err)
+				s.logError("scheduler", "scheduler.recover_failed", err)
 			}
 		}
 	}
