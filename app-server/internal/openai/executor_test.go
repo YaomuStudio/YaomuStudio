@@ -229,7 +229,7 @@ func TestExecutorVoiceCloneSegment(t *testing.T) {
 	executor := NewExecutor(New(server.URL, ""), registry)
 	req := execadapter.Request{
 		Workspace: "ws", ServerEpoch: 1, TaskID: "t1", StepID: "s1", Attempt: 1,
-		Adapter:   execadapter.ComponentRef{ID: "voice_clone"},
+		Adapter: execadapter.ComponentRef{ID: "voice_clone"},
 		Params: map[string]any{
 			"text": "你好", "voice_path": refWAV, "original_text": "hello",
 			"language": "zh-CN", "out": "candidate.wav", "start_ms": int64(0), "end_ms": int64(1000),
