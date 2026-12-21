@@ -1026,7 +1026,7 @@ export async function runSmoke(
             format: "srt",
             input_revision_id: saved.data.id,
             output_dir_grant: outputDir,
-            naming_template: "{project}_{language}_{timestamp}",
+            naming_template: "{project}_{language}",
           });
           if (!exported?.ok) return { saveOk: true, inputOk: false, styleOk: false, eraseOk: false, exportOk: false, outputDir, outputPath: "", error: exported?.error?.code };
           let record = exported.data;
@@ -1466,7 +1466,7 @@ export async function runSmoke(
                 kind,
                 format,
                 output_dir_grant: outputDir,
-                naming_template: "{project}_{language}_{timestamp}",
+                naming_template: "{project}_{language}",
               });
               return result?.ok ? "OK" : (result?.error?.code ?? "UNKNOWN");
             };
