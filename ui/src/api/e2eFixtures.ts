@@ -2304,7 +2304,9 @@ export const fixtureApi: YaoMuApi = {
     }
     if (
       features.includes("erase") &&
-      (!input.extract || input.extract.mode !== "ocr" || !input.extract.ocrLanguage)
+      (!input.extract ||
+        (input.extract.mode !== "ocr" && input.extract.mode !== "asr_ocr") ||
+        !input.extract.ocrLanguage)
     ) {
       issues.push({
         severity: "blocker",

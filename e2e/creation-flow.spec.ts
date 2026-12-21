@@ -134,6 +134,9 @@ test("project card shows an estimated remaining time while a run is producing", 
   await expect(producing).toContainText("Producing");
   await expect(producing).toContainText("min left");
   expect(await producing.innerText()).toMatch(/\d+/);
+  // 制作中封面只显示 loading + 剩余时间，不提供预览入口，避免和制作遮罩互相遮挡。
+  await expect(card.locator(".recent-card__producing-ring")).toBeVisible();
+  await expect(card.locator(".recent-card__play")).toHaveCount(0);
 });
 
 test("projects page creation entry picks a task type", async ({ page }) => {

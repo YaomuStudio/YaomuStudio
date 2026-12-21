@@ -32,7 +32,12 @@ import type {
 import {
   artifactDisplayName,
   buildProjectDownloadItems,
+  FILE_CATEGORY_ICON,
+  FILE_CATEGORY_LABEL_KEY,
+  FILE_CATEGORY_ORDER,
+  fileCategoryOf,
   fileSafe,
+  type FileCategory,
 } from "@/components/projectCardFiles";
 import PageHeader from "@/components/layout/PageHeader.vue";
 import YmBadge from "@/components/ui/YmBadge.vue";
@@ -147,19 +152,35 @@ const retryableTask = computed(() =>
   ),
 );
 
-/** FAILED/PARTIAL 且有失败任务时可原地重开最新 Run，只重派失败任务。 */
+/** 历史 asr_ocr 全流程 05 缺 OCR positions：项目重试会重新执行 04 提取恢复。 */
+const recoverableErasePositions = computed(
+  () =>
+    latestRun.value?.params?.extractMode === "asr_ocr" &&
+    runTasks.value.some(
+      (task) =>
+        task.nodeKey === "05_erase" &&
+        task.status === "FAILED" &&
+        task.error?.messageKey === "task.erase_positions_missing",
+    ),
+);
+
+/** FAILED/PARTIAL 且有可重试失败任务或可恢复的 05 positions 失败时可原地重开最新 Run。 */
 const canRetryRun = computed(() => {
   const status = latestRun.value?.status;
   return (
     (status === "FAILED" || status === "PARTIAL") &&
-    runTasks.value.some((task) => task.status === "FAILED")
+    (retryableTask.value !== undefined || recoverableErasePositions.value)
   );
 });
-const latestFailedTask = computed(() =>
-  [...runTasks.value]
-    .filter((task) => task.status === "FAILED" && task.error?.messageKey)
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0],
-);
+const latestFailedTask = computed(() => {
+  const failed = [...runTasks.value].filter(
+    (task) => task.status === "FAILED" && task.error?.messageKey,
+  );
+  // 08 的 mix_plan_invalid 常是上游媒体/翻译失败的合成占位，摘要优先展示根因。
+  const upstream = failed.filter((task) => task.nodeKey !== "08_mix");
+  const pool = upstream.length ? upstream : failed;
+  return pool.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+});
 const retryRunBusy = ref(false);
 
 async function loadRunTasks(runId: string | undefined): Promise<void> {
@@ -221,10 +242,40 @@ const statusTone = computed(() => STATUS_BUCKET_TONES[statusBucket.value]);
 const statusLabel = computed(() => t(`projects.filter.status.${statusBucket.value}`));
 const hasKnownType = computed(() => projectTypeKey.value !== "project");
 
+/**
+ * 跨 Run 重跑可能生成内容完全相同的非字幕产物（如分离音轨）；按 role/lang/type/sha256
+ * 只展示最新一份，避免详情页出现重复的“人声/背景音”历史版本。字幕版本仍全部保留。
+ */
+const displayAssets = computed<Asset[]>(() => {
+  const all = project.value?.assets ?? [];
+  const newest = new Map<string, Asset>();
+  const dedupeKey = (asset: Asset): string | null => {
+    if (!asset.runId || !asset.sha256) return null;
+    if (asset.type === "subtitle" || asset.role?.endsWith("_subtitle")) return null;
+    return `${asset.role ?? ""}|${asset.language ?? ""}|${asset.type}|${asset.sha256}`;
+  };
+  for (const asset of all) {
+    const key = dedupeKey(asset);
+    if (!key) continue;
+    const current = newest.get(key);
+    if (
+      !current ||
+      asset.importedAt > current.importedAt ||
+      (asset.importedAt === current.importedAt && asset.id > current.id)
+    ) {
+      newest.set(key, asset);
+    }
+  }
+  return all.filter((asset) => {
+    const key = dedupeKey(asset);
+    return key === null || newest.get(key)?.id === asset.id;
+  });
+});
+
 const projectStats = computed<StatItem[]>(() => {
   const current = project.value;
   const items: StatItem[] = [
-    { value: current?.assets.length ?? 0, label: t("projectDetail.summary.assets") },
+    { value: displayAssets.value.length, label: t("projectDetail.summary.assets") },
     { value: current?.tracks.length ?? 0, label: t("projectDetail.summary.tracks") },
   ];
   // 无 Run 时不展示恒为 0 的运行统计。
@@ -290,7 +341,7 @@ const downloadNames = computed<Map<string, string>>(() => {
   const names = new Map(
     buildProjectDownloadItems({
       projectName: current.name,
-      assets: current.assets,
+      assets: displayAssets.value,
       extractModeByRunId: extractModeByRunId.value,
       assetTaskMap: assetTaskMap.value,
       segmentIndexMap: segmentIndexMap.value,
@@ -305,19 +356,48 @@ const downloadNames = computed<Map<string, string>>(() => {
 
 /** 单句配音切片单独收进“配音切片”文件夹，避免详情页素材列表被几十条切片撑乱。 */
 const dubSliceAssets = computed(() =>
-  (project.value?.assets ?? []).filter((asset) => asset.role === "dub_audio"),
+  displayAssets.value.filter((asset) => asset.role === "dub_audio"),
 );
 const primaryAssets = computed(() =>
-  (project.value?.assets ?? []).filter((asset) => asset.role !== "dub_audio"),
+  displayAssets.value.filter((asset) => asset.role !== "dub_audio"),
 );
 const dubSlicesOpen = ref(false);
+
+interface AssetCategorySection {
+  category: FileCategory;
+  labelKey: string;
+  assets: Asset[];
+  sliceCount: number;
+}
+
+/** 详情素材按五类业务分区展示；配音切片仍折叠在配音区的文件夹行内。 */
+const assetCategorySections = computed<AssetCategorySection[]>(() => {
+  const sections: AssetCategorySection[] = FILE_CATEGORY_ORDER.map((category) => ({
+    category,
+    labelKey: FILE_CATEGORY_LABEL_KEY[category],
+    assets: [],
+    sliceCount: 0,
+  }));
+  const byCategory = new Map(sections.map((section) => [section.category, section]));
+  for (const asset of primaryAssets.value) {
+    byCategory.get(fileCategoryOf(asset))?.assets.push(asset);
+  }
+  if (dubSliceAssets.value.length) {
+    const dubbing = byCategory.get("dubbing");
+    if (dubbing) dubbing.sliceCount = dubSliceAssets.value.length;
+  }
+  return sections.filter((section) => section.assets.length > 0 || section.sliceCount > 0);
+});
+function assetSectionCount(section: AssetCategorySection): number {
+  return section.assets.length + section.sliceCount;
+}
 
 /** 素材页展示名与下载命名同一口径；同属性历史产物重复时补序号便于区分。 */
 const assetDisplayNames = computed<Map<string, string>>(() => {
   const names = new Map<string, string>();
   const seen = new Map<string, number>();
-  for (const asset of project.value?.assets ?? []) {
-    const label = artifactDisplayName(asset, project.value?.assets ?? [], {
+  for (const asset of displayAssets.value) {
+    const label = artifactDisplayName(asset, displayAssets.value, {
       extractModeByRunId: extractModeByRunId.value,
       assetTaskMap: assetTaskMap.value,
       segmentIndexMap: segmentIndexMap.value,
@@ -862,16 +942,17 @@ function assetStatusTone(status: AssetStatus): Tone {
       </YmNotice>
 
       <YmNotice
-        v-else-if="canRetryRun"
+        v-else-if="statusBucket === 'failed' && latestFailedTask"
         tone="error"
         :title="t('state.failed')"
       >
-        <p v-if="latestFailedTask?.error" class="muted">
+        <p v-if="latestFailedTask.error" class="muted">
           {{ t(latestFailedTask.error.messageKey) }}
         </p>
         <p v-if="retryErrorText" role="alert"><bdi>{{ retryErrorText }}</bdi></p>
         <template #actions>
           <YmButton
+            v-if="canRetryRun"
             size="sm"
             variant="primary"
             icon="refresh"
@@ -910,111 +991,132 @@ function assetStatusTone(status: AssetStatus): Tone {
           <div class="card-head">
             <h2 class="card-title">{{ t("projectDetail.assets.title") }}</h2>
             <span class="muted">
-              <bdi>{{ tCount("projectDetail.assets.count", project.assets.length) }}</bdi>
+              <bdi>{{ tCount("projectDetail.assets.count", displayAssets.length) }}</bdi>
             </span>
           </div>
         </template>
         <YmEmpty
-          v-if="!project.assets.length"
+          v-if="!displayAssets.length"
           icon="film"
           :title="t('projectDetail.assets.empty')"
         />
         <ul v-else class="row-list asset-list">
-          <li v-for="asset in primaryAssets" :key="asset.id" class="asset-row">
-            <span class="row-icon"><YmIcon :name="assetIcon(asset.type)" :size="18" /></span>
-            <div class="asset-row__main">
-              <button
-                v-if="canPreviewAsset(asset)"
-                type="button"
-                class="asset-row__name asset-row__name--action truncate"
-                :title="`${t('workbench.card.preview')} · ${asset.name}`"
-                @click="openAssetPreview(asset)"
-              >
-                <bdi dir="auto">{{ assetDisplayNames.get(asset.id) ?? asset.name }}</bdi>
-              </button>
-              <span v-else class="asset-row__name truncate" :title="asset.name">
-                <bdi dir="auto">{{ assetDisplayNames.get(asset.id) ?? asset.name }}</bdi>
+          <template
+            v-for="section in assetCategorySections"
+            :key="section.category"
+          >
+            <li
+              class="asset-group-row"
+              :data-category="section.category"
+              :data-testid="`project-detail-category-${section.category}`"
+            >
+              <h3 class="file-category-heading">
+                <span class="file-category-heading__icon">
+                  <YmIcon :name="FILE_CATEGORY_ICON[section.category]" :size="14" />
+                </span>
+                <span class="file-category-heading__label">{{ t(section.labelKey) }}</span>
+                <span class="file-category-heading__count">{{ assetSectionCount(section) }}</span>
+              </h3>
+            </li>
+            <li v-for="asset in section.assets" :key="asset.id" class="asset-row">
+              <span class="row-icon"><YmIcon :name="assetIcon(asset.type)" :size="18" /></span>
+              <div class="asset-row__main">
+                <button
+                  v-if="canPreviewAsset(asset)"
+                  type="button"
+                  class="asset-row__name asset-row__name--action truncate"
+                  :title="`${t('workbench.card.preview')} · ${asset.name}`"
+                  @click="openAssetPreview(asset)"
+                >
+                  <bdi dir="auto">{{ assetDisplayNames.get(asset.id) ?? asset.name }}</bdi>
+                </button>
+                <span v-else class="asset-row__name truncate" :title="asset.name">
+                  <bdi dir="auto">{{ assetDisplayNames.get(asset.id) ?? asset.name }}</bdi>
+                </span>
+                <span class="muted">{{ assetTypeLabel(asset) }}</span>
+                <span v-if="asset.status === 'missing' && runActive" class="asset-row__hint">
+                  {{ t("projectDetail.assetStatus.relocateAfterRun") }}
+                </span>
+                <span v-else-if="asset.status === 'corrupt'" class="asset-row__hint">
+                  {{ t("projectDetail.assetStatus.reimportCorrupt") }}
+                </span>
+              </div>
+              <span class="asset-row__status">
+                <YmBadge :tone="assetStatusTone(asset.status)">
+                  {{ t(`projectDetail.assetStatus.${asset.status}`) }}
+                </YmBadge>
               </span>
-              <span class="muted">{{ assetTypeLabel(asset) }}</span>
-              <span v-if="asset.status === 'missing' && runActive" class="asset-row__hint">
-                {{ t("projectDetail.assetStatus.relocateAfterRun") }}
+              <span class="asset-row__meta mono">
+                <bdi dir="ltr">{{ asset.meta ? formatDuration(asset.meta.durationMs) : "—" }}</bdi>
               </span>
-              <span v-else-if="asset.status === 'corrupt'" class="asset-row__hint">
-                {{ t("projectDetail.assetStatus.reimportCorrupt") }}
-              </span>
-            </div>
-            <span class="asset-row__status">
-              <YmBadge :tone="assetStatusTone(asset.status)">
-                {{ t(`projectDetail.assetStatus.${asset.status}`) }}
-              </YmBadge>
-            </span>
-            <span class="asset-row__meta mono">
-              <bdi dir="ltr">{{ asset.meta ? formatDuration(asset.meta.durationMs) : "—" }}</bdi>
-            </span>
-            <span class="asset-row__meta mono"><bdi dir="ltr">{{ formatBytes(asset.sizeBytes) }}</bdi></span>
-            <div class="asset-row__actions">
-              <YmButton
-                v-if="asset.status === 'missing' && !runActive"
-                size="sm"
-                variant="ghost"
-                icon="folder-open"
-                :title="t('pipeline.import.relocateHint')"
-                :data-testid="`project-detail-relocate-${asset.id}`"
-                @click="relocateAsset(asset)"
-              >
-                {{ t("pipeline.import.relocate") }}
-              </YmButton>
-              <YmButton
-                v-if="canPreviewAsset(asset)"
-                size="sm"
-                variant="ghost"
-                :icon="previewIcon(asset)"
-                :title="previewTitleForAsset(asset)"
-                :data-testid="`project-detail-preview-${asset.id}`"
-                @click="openAssetPreview(asset)"
-              >
-                {{ t("workbench.card.preview") }}
-              </YmButton>
-              <YmButton
-                v-if="isDownloadableAsset(asset)"
-                size="sm"
-                variant="ghost"
-                icon="download"
-                :data-testid="`project-detail-download-${asset.id}`"
-                @click="downloadAsset(asset)"
-              >
-                {{ t("workbench.card.download") }}
-              </YmButton>
-            </div>
-          </li>
-          <li v-if="dubSliceAssets.length" class="asset-row asset-row--folder">
-            <span class="row-icon"><YmIcon name="folder" :size="18" /></span>
-            <div class="asset-row__main">
-              <button
-                type="button"
-                class="asset-row__name asset-row__name--action truncate"
-                @click="dubSlicesOpen = true"
-              >
-                <bdi>{{ t("workbench.card.dl.dubSliceFolder", { count: dubSliceAssets.length }) }}</bdi>
-              </button>
-              <span class="muted">
-                <bdi>{{ tCount("projectDetail.assets.count", dubSliceAssets.length) }}</bdi>
-              </span>
-            </div>
-            <span class="asset-row__status"></span>
-            <span class="asset-row__meta mono"></span>
-            <span class="asset-row__meta mono"></span>
-            <div class="asset-row__actions">
-              <YmButton
-                size="sm"
-                variant="ghost"
-                icon="folder-open"
-                @click="dubSlicesOpen = true"
-              >
-                {{ t("common.seeDetails") }}
-              </YmButton>
-            </div>
-          </li>
+              <span class="asset-row__meta mono"><bdi dir="ltr">{{ formatBytes(asset.sizeBytes) }}</bdi></span>
+              <div class="asset-row__actions">
+                <YmButton
+                  v-if="asset.status === 'missing' && !runActive"
+                  size="sm"
+                  variant="ghost"
+                  icon="folder-open"
+                  :title="t('pipeline.import.relocateHint')"
+                  :data-testid="`project-detail-relocate-${asset.id}`"
+                  @click="relocateAsset(asset)"
+                >
+                  {{ t("pipeline.import.relocate") }}
+                </YmButton>
+                <YmButton
+                  v-if="canPreviewAsset(asset)"
+                  size="sm"
+                  variant="ghost"
+                  :icon="previewIcon(asset)"
+                  :title="previewTitleForAsset(asset)"
+                  :data-testid="`project-detail-preview-${asset.id}`"
+                  @click="openAssetPreview(asset)"
+                >
+                  {{ t("workbench.card.preview") }}
+                </YmButton>
+                <YmButton
+                  v-if="isDownloadableAsset(asset)"
+                  size="sm"
+                  variant="ghost"
+                  icon="download"
+                  :data-testid="`project-detail-download-${asset.id}`"
+                  @click="downloadAsset(asset)"
+                >
+                  {{ t("workbench.card.download") }}
+                </YmButton>
+              </div>
+            </li>
+            <li
+              v-if="section.category === 'dubbing' && section.sliceCount"
+              class="asset-row asset-row--folder"
+            >
+              <span class="row-icon"><YmIcon name="folder" :size="18" /></span>
+              <div class="asset-row__main">
+                <button
+                  type="button"
+                  class="asset-row__name asset-row__name--action truncate"
+                  @click="dubSlicesOpen = true"
+                >
+                  <bdi>{{ t("workbench.card.dl.dubSliceFolder", { count: dubSliceAssets.length }) }}</bdi>
+                </button>
+                <span class="muted">
+                  <bdi>{{ tCount("projectDetail.assets.count", dubSliceAssets.length) }}</bdi>
+                </span>
+              </div>
+              <span class="asset-row__status"></span>
+              <span class="asset-row__meta mono"></span>
+              <span class="asset-row__meta mono"></span>
+              <div class="asset-row__actions">
+                <YmButton
+                  size="sm"
+                  variant="ghost"
+                  icon="folder-open"
+                  @click="dubSlicesOpen = true"
+                >
+                  {{ t("common.seeDetails") }}
+                </YmButton>
+              </div>
+            </li>
+          </template>
         </ul>
       </YmCard>
 
@@ -1064,6 +1166,15 @@ function assetStatusTone(status: AssetStatus): Tone {
         @update:model-value="closeAssetPreview"
       >
         <div v-if="previewAsset" class="asset-preview">
+          <div class="asset-preview__caption">
+            <span class="asset-preview__category">
+              <YmIcon :name="FILE_CATEGORY_ICON[fileCategoryOf(previewAsset)]" :size="13" />
+              <span>{{ t(FILE_CATEGORY_LABEL_KEY[fileCategoryOf(previewAsset)]) }}</span>
+            </span>
+            <span class="asset-preview__title" dir="auto">
+              {{ assetDisplayNames.get(previewAsset.id) ?? previewAsset.name }}
+            </span>
+          </div>
           <video
             v-if="previewAsset.type === 'video'"
             :src="assetContentUrl(previewAsset.id)"
@@ -1253,6 +1364,18 @@ function assetStatusTone(status: AssetStatus): Tone {
   grid-column: 1 / -1;
   grid-template-columns: subgrid;
 }
+.asset-group-row {
+  grid-column: 1 / -1;
+  padding: var(--space-3) 0 var(--space-1);
+  list-style: none;
+}
+.asset-group-row:first-child {
+  padding-top: 0;
+}
+.asset-group-row:not(:first-child) {
+  margin-top: var(--space-1);
+  border-top: 1px solid var(--color-border);
+}
 .asset-row--folder {
   background: var(--color-surface-2);
   border-radius: var(--radius-md);
@@ -1312,6 +1435,31 @@ function assetStatusTone(status: AssetStatus): Tone {
   flex-direction: column;
   gap: var(--space-2);
   min-width: min(640px, 80vw);
+}
+.asset-preview__caption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.asset-preview__category {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--color-primary-soft);
+  color: var(--color-primary-ink);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+}
+.asset-preview__title {
+  min-width: 0;
+  color: var(--color-text);
+  font-size: var(--font-size-sm);
+  font-weight: 500;
+  overflow-wrap: anywhere;
 }
 .asset-preview video,
 .asset-preview img {

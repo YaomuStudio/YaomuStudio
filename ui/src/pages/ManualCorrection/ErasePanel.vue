@@ -15,6 +15,8 @@ const props = withDefaults(
     blocks: EraseBlock[];
     /** 有可绘制视频时为 true；否则保持只读说明。 */
     editable?: boolean;
+    /** 已进入待框选态：按钮切换为取消，并提示在画面上拖拽创建选框。 */
+    drawing?: boolean;
     /** 源视频帧率；用于毫秒与帧号互转。 */
     fps?: number;
     selectedId?: string | null;
@@ -33,6 +35,7 @@ const props = withDefaults(
   }>(),
   {
     editable: false,
+    drawing: false,
     fps: 30,
     selectedId: null,
     currentFrame: 0,
@@ -190,13 +193,14 @@ function stepFrame(block: EraseBlock, field: "start" | "end", delta: number): vo
 
     <div v-if="editable" class="erase-panel__action-bar">
       <YmButton
-        variant="secondary"
+        :variant="drawing ? 'primary' : 'secondary'"
         size="md"
-        icon="plus"
+        :icon="drawing ? 'x' : 'plus'"
+        :aria-pressed="drawing"
         data-testid="erase-add"
         @click="emit('add')"
       >
-        {{ t("mcs.erase.addRegion") }}
+        {{ drawing ? t("common.cancel") : t("mcs.erase.addRegion") }}
       </YmButton>
       <YmButton
         variant="primary"
@@ -218,6 +222,16 @@ function stepFrame(block: EraseBlock, field: "start" | "end", delta: number): vo
         {{ t("common.cancel") }}
       </YmButton>
     </div>
+
+    <p
+      v-if="editable && drawing"
+      class="erase-panel__drawing"
+      role="status"
+      data-testid="erase-drawing-hint"
+    >
+      <YmIcon name="eraser" :size="14" />
+      <span>{{ t("mcs.erase.tipCreate") }}</span>
+    </p>
 
     <div class="erase-panel__summary">
       <p v-if="blocks.length > 0" class="erase-panel__count">
@@ -460,6 +474,21 @@ function stepFrame(block: EraseBlock, field: "start" | "end", delta: number): vo
 }
 .erase-panel__action-bar :deep(.ym-btn) {
   flex: 1;
+}
+.erase-panel__drawing {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px dashed var(--color-primary);
+  border-radius: var(--radius-control);
+  background: var(--color-primary-soft);
+  color: var(--color-primary-ink);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  line-height: 1.4;
 }
 .erase-panel__summary {
   flex: none;

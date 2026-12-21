@@ -368,7 +368,10 @@ const relatedSlotKeys = computed<CapabilitySlotKey[]>(() => {
     keys.add("ocr");
     keys.add("subtitle-erase");
   }
-  if (needsText.value) keys.add("translate");
+  if (needsText.value) {
+    keys.add("translate");
+    keys.add("asr");
+  }
   if (cloneSelected.value) {
     keys.add("voice-clone");
   }
@@ -799,7 +802,10 @@ async function create(): Promise<void> {
       sourceLanguage: submittedPayloadSource,
       targetLanguages: languages,
       eraseMode: erase ? submittedEraseScope : undefined,
-      extract: erase ? { mode: "ocr", ocrLanguage: submittedOCR, ocrQuality: submittedQuality } : undefined,
+      // 擦除叠加翻译/克隆/成片时用 ASR+OCR：无字幕视频由 ASR 产出正文并跳过擦除。
+      extract: erase
+        ? { mode: needsText.value ? "asr_ocr" : "ocr", ocrLanguage: submittedOCR, ocrQuality: submittedQuality }
+        : undefined,
       validateTimestamps: submittedValidate,
       adjustDuration: submittedAdjust,
       subtitleStyle: submittedStyle,
@@ -899,9 +905,12 @@ async function loadResults(
   if (!apply()) return;
   fullDubAssets.value = fullDub;
 
+  const eraseSkipped = run.nodes.some(
+    (node) => node.key === "05_erase" && node.status === "skipped",
+  );
   if (features.includes("separation") && separation.length === 0) {
     resultError.value = t("tools.custom.result.separationMissing");
-  } else if (features.includes("erase") && erase.length === 0) {
+  } else if (features.includes("erase") && !eraseSkipped && erase.length === 0) {
     resultError.value = t("tools.custom.result.eraseMissing");
   } else if (features.includes("mix") && mix.length === 0) {
     resultError.value = t("tools.custom.result.mixMissing");

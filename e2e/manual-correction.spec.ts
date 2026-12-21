@@ -367,9 +367,11 @@ test("manual correction groups dubbing slices into one download folder", async (
   await page.getByTestId("mcs-download-open").click();
   const menu = page.getByTestId("mcs-download-menu");
   await expect(menu).toBeVisible();
-  // 完整配音轨留在下拉主列表，文件夹只收逐句切片。
-  await expect(menu.getByText("English full dubbing", { exact: true })).toBeVisible();
-  const folder = menu.getByTestId("mcs-download-dub-slice-folder");
+  // 完整配音轨留在下拉主列表，文件夹只收逐句切片；顶栏下载与项目卡片同样按五类分区。
+  await expect(menu.getByTestId("mcs-download-category-final")).toContainText("Final video");
+  const dubbingSection = menu.getByTestId("mcs-download-category-dubbing");
+  await expect(dubbingSection).toContainText("English full dubbing");
+  const folder = dubbingSection.getByTestId("mcs-download-dub-slice-folder");
   await expect(folder).toContainText("Dubbing slices (2)");
   await expect(menu.getByTestId("mcs-download-slice-asset-dub-slice-1")).toHaveCount(0);
 

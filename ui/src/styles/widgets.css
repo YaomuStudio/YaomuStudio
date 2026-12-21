@@ -64,3 +64,90 @@ html.is-frameless.os-win .onboarding__top {
 html.is-frameless.os-linux .onboarding__top {
   padding-right: 150px;
 }
+
+/*
+ * 文件分类导航与分组标题：项目卡预览/下载、项目详情素材列表与人工校正下载菜单共用。
+ * 视觉语言：轻量胶囊 + 语义图标 + 计数，避免多产物列表平铺成一长串难以辨认的标签。
+ */
+.file-category-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+.file-category-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 4px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-2);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  font-weight: 500;
+  line-height: 1.4;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-duration-snap) var(--motion-ease-out),
+    border-color var(--motion-duration-snap) var(--motion-ease-out),
+    color var(--motion-duration-snap) var(--motion-ease-out);
+}
+.file-category-chip:hover {
+  border-color: var(--color-border-strong);
+  color: var(--color-text);
+}
+.file-category-chip.is-active {
+  border-color: color-mix(in srgb, var(--color-primary) 24%, transparent);
+  background: var(--color-primary-soft);
+  color: var(--color-primary-ink);
+  font-weight: 600;
+}
+.file-category-chip:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+.file-category-chip__count {
+  min-width: 16px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  color: var(--color-text-faint);
+  font-size: var(--font-size-2xs);
+  font-weight: 500;
+  line-height: 1.5;
+  text-align: center;
+}
+.file-category-chip.is-active .file-category-chip__count {
+  color: var(--color-primary-ink);
+}
+.file-category-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  line-height: 1.4;
+}
+.file-category-heading__icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--color-primary);
+}
+.file-category-heading__label {
+  min-width: 0;
+}
+.file-category-heading__count {
+  min-width: 18px;
+  margin-inline-start: auto;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-2);
+  color: var(--color-text-faint);
+  font-size: var(--font-size-2xs);
+  font-weight: 500;
+  line-height: 1.5;
+  text-align: center;
+}

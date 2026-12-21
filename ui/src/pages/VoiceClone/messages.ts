@@ -51,7 +51,7 @@ const messages: AreaMessages = {
 
     "voiceClone.opt.validate": "Validate subtitle timestamps",
     "voiceClone.opt.validateHint":
-      "Checks original and translated subtitle start/end times against the selected media duration for the step 07 clone; media without a reliable duration is rejected. Subtitle format and ordering checks always run.",
+      "Checks original and translated subtitle start/end times against the selected media duration for cloned dubbing; media without a reliable duration is rejected. Subtitle format and ordering checks always run.",
     "voiceClone.opt.adjust": "Dynamic duration adjustment",
     "voiceClone.opt.adjustHint":
       "When on, cloned audio is time-stretched to fit each subtitle window, clamped to 0.80–1.35× so speech stays natural.",
@@ -123,7 +123,7 @@ const messages: AreaMessages = {
 
     "voiceClone.opt.validate": "字幕时间戳校验",
     "voiceClone.opt.validateHint":
-      "按所选媒体时长检查原文与译文字幕的起止时间（07 克隆步骤）；媒体缺少可靠时长时会拒绝。字幕格式与顺序检查始终执行。",
+      "按所选媒体时长检查原文与译文字幕的起止时间（用于克隆配音）；媒体缺少可靠时长时会拒绝。字幕格式与顺序检查始终执行。",
     "voiceClone.opt.adjust": "时长动态调整",
     "voiceClone.opt.adjustHint": "开启后，克隆音频会按字幕时间窗伸缩对齐，变速钳制在 0.80–1.35× 以保持自然语速。",
 

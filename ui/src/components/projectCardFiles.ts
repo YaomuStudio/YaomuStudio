@@ -6,6 +6,30 @@ import { projectTypeKeyFromMode } from "@/domain/projects";
 import type { Asset, AssetRole, Task, WorkflowRun } from "@/domain/types";
 
 export type DownloadGroup = "video" | "audio" | "subtitle";
+/** 预览/下载共用的业务分类：原片、音频分离、字幕、配音、成片。 */
+export type FileCategory = "original" | "separation" | "subtitle" | "dubbing" | "final";
+export const FILE_CATEGORY_ORDER: readonly FileCategory[] = [
+  "original",
+  "separation",
+  "subtitle",
+  "dubbing",
+  "final",
+];
+export const FILE_CATEGORY_LABEL_KEY: Record<FileCategory, string> = {
+  original: "workbench.card.category.original",
+  separation: "workbench.card.category.separation",
+  subtitle: "workbench.card.category.subtitle",
+  dubbing: "workbench.card.category.dubbing",
+  final: "workbench.card.category.final",
+};
+/** 五类文件在列表、弹窗与详情中统一使用的语义图标。 */
+export const FILE_CATEGORY_ICON: Record<FileCategory, string> = {
+  original: "film",
+  separation: "volume",
+  subtitle: "subtitles",
+  dubbing: "mic",
+  final: "play-round",
+};
 export type CardSimpleType =
   | ""
   | "erase"
@@ -37,6 +61,8 @@ export interface ProjectDownloadItem {
   /** 实际扩展名（含点）；用于弹窗右侧展示。 */
   extension: string;
   group: DownloadGroup;
+  /** 预览/下载弹窗的一级业务分类。 */
+  category: FileCategory;
 }
 
 interface DownloadMeta {
@@ -337,6 +363,23 @@ function dubAudioSliceLabel(
     : t("workbench.card.dl.dubSlice", { index });
 }
 
+function pad2(value: number): string {
+  return String(value).padStart(2, "0");
+}
+
+/** 原文字幕多版本用生成时间区分，不再输出“版本 1/版本 2”这种无法辨认的来源占位。 */
+function artifactTimeLabel(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return `${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+}
+
+function artifactTimeStem(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return `${date.getFullYear()}${pad2(date.getMonth() + 1)}${pad2(date.getDate())}-${pad2(date.getHours())}${pad2(date.getMinutes())}`;
+}
+
 function namedMetaFor(
   asset: Asset,
   assets: readonly Asset[],
@@ -379,6 +422,18 @@ function namedMetaFor(
   }
   const version = versionFor(asset, assets, context);
   if (version.total > 1 && version.version > 0) {
+    if (role === "source_subtitle") {
+      const stamp = artifactTimeLabel(asset.importedAt);
+      const stemStamp = artifactTimeStem(asset.importedAt);
+      if (stamp && stemStamp) {
+        return {
+          ...base,
+          label: `${base.label} · ${stamp}`,
+          previewLabel: `${base.previewLabel} · ${stamp}`,
+          stem: `${base.stem}_${stemStamp}`,
+        };
+      }
+    }
     const suffix = t("workbench.card.version", { version: version.version });
     return {
       ...base,
@@ -549,6 +604,33 @@ function roleGroup(asset: Asset, role: AssetRole | undefined): DownloadGroup {
   return "video";
 }
 
+export function fileCategoryOf(asset: Asset): FileCategory {
+  const role = isKnownRole(asset.role) ? effectiveSubtitleRole(asset, asset.role) : asset.role;
+  switch (role) {
+    case "original":
+      return "original";
+    case "voice":
+    case "ambience":
+      return "separation";
+    case "source_subtitle":
+    case "translated_subtitle":
+      return "subtitle";
+    case "dub_audio":
+    case "full_dub_audio":
+      return "dubbing";
+    case "clean_video":
+    case "translated_video":
+    case "final_video":
+      return "final";
+    default:
+      break;
+  }
+  if (asset.type === "subtitle") return "subtitle";
+  if (asset.type === "audio" || asset.type === "audio_track") return "dubbing";
+  if (asset.type === "other") return "subtitle";
+  return "final";
+}
+
 function roleRank(role: AssetRole | undefined): number {
   if (!isKnownRole(role)) return ROLE_ORDER.length;
   return ROLE_ORDER.indexOf(role);
@@ -618,6 +700,7 @@ export function buildProjectDownloadItems(
         previewLabel: meta.previewLabel,
         extension,
         group: roleGroup(asset, asset.role),
+        category: fileCategoryOf(asset),
         leading: `${base}${meta.prefix}${meta.stem}`,
       };
     })
@@ -634,6 +717,31 @@ export function buildProjectDownloadItems(
   return candidates.map(({ leading, ...item }) => ({
     ...item,
     filename: uniqueFilename(leading, item.extension, used),
+  }));
+}
+
+export interface DownloadCategorySection {
+  category: FileCategory;
+  labelKey: string;
+  items: ProjectDownloadItem[];
+}
+
+/**
+ * 按固定的五类业务分组，空分类不返回；预览与下载共用同一分组口径。
+ * includeCategories 用于只含“配音切片文件夹”等附加条目的空壳分类占位。
+ */
+export function groupDownloadItemsByCategory(
+  items: readonly ProjectDownloadItem[],
+  includeCategories: readonly FileCategory[] = [],
+): DownloadCategorySection[] {
+  const present = new Set<FileCategory>([
+    ...items.map((item) => item.category),
+    ...includeCategories,
+  ]);
+  return FILE_CATEGORY_ORDER.filter((category) => present.has(category)).map((category) => ({
+    category,
+    labelKey: FILE_CATEGORY_LABEL_KEY[category],
+    items: items.filter((item) => item.category === category),
   }));
 }
 

@@ -19,6 +19,7 @@ interface RunInputProbe {
   /** Removed field; kept on the probe type only to assert it is absent. */
   voiceAuthorization?: boolean;
   eraseMode?: string;
+  extract?: { mode?: string; ocrLanguage?: string; ocrQuality?: string };
   validateTimestamps?: boolean;
   adjustDuration?: boolean;
 }
@@ -92,6 +93,22 @@ test("runs translate+mix with reviews", async ({ page }) => {
   await mixRow.getByRole("button", { name: "Save as" }).click();
   await expect(page.getByText(/Saved to ~\/Downloads\//)).toBeVisible();
   expect(await probe(page, "lastSaveAssetInput")).not.toBeNull();
+});
+
+test("submits ASR+OCR when erase is combined with text features", async ({ page }) => {
+  await openCustom(page);
+  await feature(page, "Subtitle erase").click();
+  await feature(page, "Subtitle translation").click();
+  await chooseTarget(page, "Español");
+  await page.getByRole("button", { name: "Create" }).click();
+
+  await expect
+    .poll(async () => (await probe<RunInputProbe>(page, "lastRunInput"))?.template)
+    .toBe("custom_pipeline");
+  const input = await probe<RunInputProbe>(page, "lastRunInput");
+  expect(input?.features).toEqual(["erase", "translate"]);
+  expect(input?.extract?.mode).toBe("asr_ocr");
+  expect(input?.extract?.ocrLanguage).toBe("chinese");
 });
 
 test("uses imported source and translated subtitles without a translation review", async ({ page }) => {

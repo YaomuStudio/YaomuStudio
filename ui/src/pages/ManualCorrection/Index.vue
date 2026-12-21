@@ -13,6 +13,9 @@ import { messageNotice, errorNotice, renderNotice, type SafeNotice } from "@/i18
 import { api, apiMode, ApiError } from "@/api";
 import {
   buildProjectCardDownloadItems,
+  FILE_CATEGORY_ICON,
+  groupDownloadItemsByCategory,
+  type DownloadCategorySection,
   type ProjectDownloadItem,
 } from "@/components/projectCardFiles";
 import type {
@@ -131,6 +134,8 @@ const styleBaseline = ref(JSON.stringify(styleForm.value));
 /** 擦除块；随 revision 保存，框选/缩放/起止帧编辑都在本地草稿中完成。 */
 const eraseBlocks = ref<EraseBlock[]>([]);
 const selectedEraseBlockId = ref<string | null>(null);
+/** 点击“新增擦除区域”后进入待框选态：只有拖拽才创建选框，再次点击/Esc/切换页签取消。 */
+const eraseDrawingArmed = ref(false);
 /** 源视频帧率：优先从 04 的 positions 产物读取，读不到时按 30fps 显示。 */
 const projectFps = ref(30);
 const eraseBusy = ref(false);
@@ -523,6 +528,17 @@ const sliceDownloadItems = computed(() =>
 const regularDownloadItems = computed(() =>
   downloadItems.value.filter((item) => item.asset.role !== "dub_audio"),
 );
+/** 顶栏下载菜单与项目卡片同口径：按五类分区，逐句配音切片仍折叠为配音区文件夹。 */
+const regularDownloadSections = computed(() =>
+  groupDownloadItemsByCategory(
+    regularDownloadItems.value,
+    sliceDownloadItems.value.length ? ["dubbing"] : [],
+  ),
+);
+function downloadSectionCount(section: DownloadCategorySection): number {
+  if (section.category !== "dubbing") return section.items.length;
+  return section.items.length + sliceDownloadItems.value.length;
+}
 
 function toggleDownloadMenu(): void {
   downloadMenuOpen.value = !downloadMenuOpen.value;
@@ -1410,7 +1426,8 @@ async function load(
       "";
     hydrateEditor();
     void loadProjectFps();
-    resetStagePlayback();
+    // 自动保存/刷新是同一项目同一资产的重读：保留当前播放位置与播放态，避免画面跳回开头。
+    resetStagePlayback({ preserve: true });
     recoveryNotice.value = false;
     saveRefreshPending.value = false;
     saveState.value = "idle";
@@ -1741,10 +1758,26 @@ function setStageMode(mode: "source" | "final"): void {
   playback.playing = false;
 }
 
-/** 权威读取后把舞台指回可用资产；成品不存在时回退源素材。 */
-function resetStagePlayback(): void {
+/**
+ * 权威读取后把舞台指回可用资产；成品不存在时回退源素材。
+ * preserve=true 时，若模式与资产未变化则保留当前时间、播放态与定位，仅同步资产类型。
+ */
+function resetStagePlayback(options: { preserve?: boolean } = {}): void {
   if (stageMode.value === "final" && !finalAssetId.value) stageMode.value = "source";
-  setStageMode(stageMode.value);
+  const mode = stageMode.value;
+  const assetId = mode === "source" ? sourceAssetId.value : finalAssetId.value;
+  if (
+    options.preserve &&
+    assetId &&
+    playback.assetId === assetId &&
+    playback.key === `stage:${mode}`
+  ) {
+    const total = Math.max(0, mediaDurationMs.value);
+    stageCurrentMs.value = Math.min(total, Math.max(0, stageCurrentMs.value));
+    playback.kind = assetKind(assetId);
+    return;
+  }
+  setStageMode(mode);
 }
 
 const stageSubtitleText = computed(
@@ -2115,6 +2148,11 @@ function onPageKeydown(event: KeyboardEvent): void {
     return;
   }
   if (!mod && !event.altKey && !isEditableTarget(target)) {
+    if (event.key === "Escape" && eraseDrawingArmed.value) {
+      event.preventDefault();
+      eraseDrawingArmed.value = false;
+      return;
+    }
     if (event.key === "?") {
       event.preventDefault();
       shortcutsOpen.value = true;
@@ -2363,29 +2401,24 @@ function addEraseBlock(input: {
   eraseBlocks.value = [...eraseBlocks.value, block];
   selectedEraseBlockId.value = block.id ?? null;
   if (block.id) setEraseRunState([block.id], "idle");
+  eraseDrawingArmed.value = false;
   notice.value = messageNotice("mcs.erase.added");
 }
 
-function addDefaultEraseBlock(): void {
-  const asset = project.value?.assets.find((item) => item.id === sourceAssetId.value);
-  const width = asset?.meta?.width ?? 1280;
-  const height = asset?.meta?.height ?? 720;
-  const boxWidth = Math.max(40, Math.round(width * 0.4));
-  const boxHeight = Math.max(36, Math.round(height * 0.18));
-  const x1 = Math.round((width - boxWidth) / 2);
-  const y1 = Math.round((height - boxHeight) / 2);
-  const fps = projectFps.value > 0 ? projectFps.value : 30;
-  const total = Math.max(0, totalFrames.value);
-  // 新增选框默认从当前播放帧开始，一直覆盖到视频结尾；随后可再调整。
-  const startFrame = Math.min(currentFrame.value, total);
-  const endFrame = Math.max(startFrame, total);
-  const startMs = (startFrame / fps) * 1000;
-  addEraseBlock({
-    startMs,
-    endMs: Math.max(startMs + 1, (endFrame / fps) * 1000),
-    bbox: [x1, y1, x1 + boxWidth, y1 + boxHeight],
-    source: stageMode.value === "final" ? "clean" : "source",
-  });
+/**
+ * 进入/退出框选准备态：不预建固定选框、不改播放头；只在用户于画面拖拽后创建选框。
+ * 进入时暂停在当前帧并确保舞台落在可框选的视频源上。
+ */
+function toggleEraseDrawing(): void {
+  if (!eraseEditable.value) return;
+  if (eraseDrawingArmed.value) {
+    eraseDrawingArmed.value = false;
+    return;
+  }
+  eraseDrawingArmed.value = true;
+  playback.playing = false;
+  // 试听候选等音频播放会把舞台切到音频；进入框选前同步回当前模式的视频资产。
+  resetStagePlayback({ preserve: true });
 }
 
 /** 选中选框时把预览定位到该选框的起始帧，方便直接核对擦除区间。 */
@@ -2729,6 +2762,7 @@ watch(selectedSegmentId, (id) => {
 watch(eraseBlockRunState, () => persistEraseRunStates(), { deep: true });
 
 watch(selectedLanguage, () => {
+  eraseDrawingArmed.value = false;
   resetRemix();
   hydrateEditor();
   // 成品/译文资产按语种选择；切换语种后舞台回到当前语种的可用资产。
@@ -2740,12 +2774,17 @@ watch(selectedLanguage, () => {
 // 页签决定第二个预览位读取哪类产物；切换页签时立即切到对应资产。
 // 擦除校正默认以纯净版为定位画面，原片作为局部重擦来源。
 watch(activeTab, (tab) => {
+  if (tab !== "erase") eraseDrawingArmed.value = false;
   if (tab === "erase" && finalAssetId.value) {
     stageMode.value = "final";
     resetStagePlayback();
     return;
   }
   if (stageMode.value === "final") resetStagePlayback();
+});
+
+watch(eraseEditable, (editable) => {
+  if (!editable) eraseDrawingArmed.value = false;
 });
 
 watch(remixOpen, (open) => {
@@ -2874,51 +2913,66 @@ onBeforeUnmount(() => {
           role="menu"
           data-testid="mcs-download-menu"
         >
-          <button
-            v-for="item in regularDownloadItems"
-            :key="item.asset.id"
-            type="button"
-            role="menuitem"
-            class="mcs-download-menu__item"
-            :data-testid="`mcs-download-${item.asset.id}`"
-            @click="downloadProjectItem(item)"
+          <section
+            v-for="section in regularDownloadSections"
+            :key="section.category"
+            class="mcs-download-menu__group"
+            :data-category="section.category"
+            :data-testid="`mcs-download-category-${section.category}`"
           >
-            <YmIcon
-              :name="
-                item.group === 'video'
-                  ? 'film'
-                  : item.group === 'audio'
-                    ? 'volume'
-                    : 'subtitles'
-              "
-              :size="15"
-            />
-            <span class="mcs-download-menu__main">
-              <span class="mcs-download-menu__label"><bdi dir="auto">{{ item.label }}</bdi></span>
-              <span class="mcs-download-menu__name" :title="item.filename">
-                <bdi dir="auto">{{ item.filename }}</bdi>
+            <h3 class="file-category-heading mcs-download-menu__heading">
+              <span class="file-category-heading__icon">
+                <YmIcon :name="FILE_CATEGORY_ICON[section.category]" :size="13" />
               </span>
-            </span>
-            <span class="mcs-download-menu__ext mono"><bdi dir="ltr">{{ item.extension }}</bdi></span>
-          </button>
-          <button
-            v-if="sliceDownloadItems.length"
-            type="button"
-            role="menuitem"
-            class="mcs-download-menu__item mcs-download-menu__item--folder"
-            data-testid="mcs-download-dub-slice-folder"
-            @click="openSliceDialog"
-          >
-            <YmIcon name="folder" :size="15" />
-            <span class="mcs-download-menu__main">
-              <span class="mcs-download-menu__label">
-                {{ t("workbench.card.dl.dubSliceFolder", { count: sliceDownloadItems.length }) }}
+              <span class="file-category-heading__label">{{ t(section.labelKey) }}</span>
+              <span class="file-category-heading__count">{{ downloadSectionCount(section) }}</span>
+            </h3>
+            <button
+              v-for="item in section.items"
+              :key="item.asset.id"
+              type="button"
+              role="menuitem"
+              class="mcs-download-menu__item"
+              :data-testid="`mcs-download-${item.asset.id}`"
+              @click="downloadProjectItem(item)"
+            >
+              <YmIcon
+                :name="
+                  item.group === 'video'
+                    ? 'film'
+                    : item.group === 'audio'
+                      ? 'volume'
+                      : 'subtitles'
+                "
+                :size="15"
+              />
+              <span class="mcs-download-menu__main">
+                <span class="mcs-download-menu__label"><bdi dir="auto">{{ item.label }}</bdi></span>
+                <span class="mcs-download-menu__name" :title="item.filename">
+                  <bdi dir="auto">{{ item.filename }}</bdi>
+                </span>
               </span>
-            </span>
-            <span v-if="sliceDownloadItems[0]" class="mcs-download-menu__ext mono">
-              <bdi dir="ltr">{{ sliceDownloadItems[0].extension }}</bdi>
-            </span>
-          </button>
+              <span class="mcs-download-menu__ext mono"><bdi dir="ltr">{{ item.extension }}</bdi></span>
+            </button>
+            <button
+              v-if="section.category === 'dubbing' && sliceDownloadItems.length"
+              type="button"
+              role="menuitem"
+              class="mcs-download-menu__item mcs-download-menu__item--folder"
+              data-testid="mcs-download-dub-slice-folder"
+              @click="openSliceDialog"
+            >
+              <YmIcon name="folder" :size="15" />
+              <span class="mcs-download-menu__main">
+                <span class="mcs-download-menu__label">
+                  {{ t("workbench.card.dl.dubSliceFolder", { count: sliceDownloadItems.length }) }}
+                </span>
+              </span>
+              <span v-if="sliceDownloadItems[0]" class="mcs-download-menu__ext mono">
+                <bdi dir="ltr">{{ sliceDownloadItems[0].extension }}</bdi>
+              </span>
+            </button>
+          </section>
         </div>
       </div>
       <YmIconButton
@@ -3028,6 +3082,7 @@ onBeforeUnmount(() => {
           :erase-editable="eraseEditable"
           :erase-blocks="eraseBlocks"
           :selected-erase-id="selectedEraseBlockId"
+          :erase-drawing="eraseDrawingArmed"
           @update:playing="playback.playing = $event"
           @update:mode="setStageMode"
           @update:current-ms="stageCurrentMs = $event"
@@ -3114,6 +3169,7 @@ onBeforeUnmount(() => {
             v-else
             :blocks="eraseBlocks"
             :editable="eraseEditable"
+            :drawing="eraseDrawingArmed"
             :fps="projectFps"
             :selected-id="selectedEraseBlockId"
             :current-frame="currentFrame"
@@ -3126,7 +3182,7 @@ onBeforeUnmount(() => {
             :run-states="eraseBlockRunState"
             :block-busy="eraseBlockBusy"
             @select="selectEraseBlock"
-            @add="addDefaultEraseBlock"
+            @add="toggleEraseDrawing"
             @remove="removeEraseBlock"
             @clear="clearEraseBlocks"
             @update="updateEraseBlock"
@@ -3341,15 +3397,27 @@ onBeforeUnmount(() => {
   z-index: 60;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  width: min(360px, calc(100vw - 24px));
-  max-height: min(420px, calc(100vh - 96px));
-  padding: 6px;
+  gap: var(--space-2);
+  width: min(380px, calc(100vw - 24px));
+  max-height: min(480px, calc(100vh - 96px));
+  padding: 8px;
   overflow-y: auto;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   background: var(--color-surface);
   box-shadow: var(--shadow-lg);
+}
+.mcs-download-menu__group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.mcs-download-menu__group + .mcs-download-menu__group {
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--color-border);
+}
+.mcs-download-menu__heading {
+  padding: 0 10px 4px;
 }
 .mcs-download-menu__item {
   display: flex;

@@ -42,8 +42,6 @@ import {
   validateExportNamingTemplate,
 } from "@/domain/exportNaming";
 import {
-  nodeStatusLabelKey,
-  nodeStatusTone,
   runStatusLabelKey,
   runStatusTone,
   type Tone,
@@ -366,13 +364,6 @@ function nodeState(key: PipelineNodeKey): PipelineNodeState {
     nodeStates.value.find((node) => node.key === key) ?? { key, status: "pending", progress: 0 }
   );
 }
-function nodeStateLabel(key: PipelineNodeKey): string {
-  return t(nodeStatusLabelKey(nodeState(key).status));
-}
-function nodeStateTone(key: PipelineNodeKey): Tone {
-  return nodeStatusTone(nodeState(key).status);
-}
-
 const runLabel = computed(() =>
   currentRun.value ? t(runStatusLabelKey(currentRun.value.status)) : t("pipeline.noRun"),
 );
@@ -521,21 +512,19 @@ const summaryActionsAvailable = computed(
 
 const primaryLabel = computed(() => {
   if (!currentRun.value) return t("pipeline.primary.produce");
-  return correctionAvailable.value ? t("mcs.title") : t("pipeline.node.review");
+  if (correctionAvailable.value) return t("mcs.title");
+  // 任务创建后底部主操作不再是无处可点的“制作中”：运行中/已结束且不可校正时可直接新建下一个任务。
+  return t("pipeline.new.title");
 });
 
-const primaryIcon = computed(() =>
-  correctionAvailable.value ? "subtitles" : currentRun.value ? "film" : "play",
-);
+const primaryIcon = computed(() => {
+  if (correctionAvailable.value) return "subtitles";
+  if (currentRun.value) return "plus";
+  return "play";
+});
 
 const primaryDisabled = computed(
-  () =>
-    loading.value ||
-    busy.value ||
-    importing.value ||
-    exporting.value ||
-    !project.value ||
-    (Boolean(currentRun.value) && !correctionAvailable.value),
+  () => loading.value || busy.value || importing.value || exporting.value || !project.value,
 );
 
 const resultTabs = computed<SelectOption[]>(() => [
@@ -1912,6 +1901,10 @@ function openManualCorrection(): void {
   if (projectId.value) void router.push(`/manual-correction/${projectId.value}`);
 }
 
+function goNewPipeline(): void {
+  void router.push("/pipeline/new");
+}
+
 function scrollToDelivery(): void {
   document
     .getElementById("pipeline-result-panel-delivery")
@@ -1924,8 +1917,11 @@ function onPrimary(): void {
     return;
   }
   if (currentRun.value) {
-    if (!correctionAvailable.value) return;
-    void router.push(`/manual-correction/${projectId.value}`);
+    if (correctionAvailable.value) {
+      void router.push(`/manual-correction/${projectId.value}`);
+      return;
+    }
+    goNewPipeline();
     return;
   }
   void startProduction();
@@ -2559,6 +2555,18 @@ onBeforeUnmount(() => {
     scaffold
     @primary="onPrimary"
   >
+    <template #footer-actions>
+      <YmButton
+        v-if="project && currentRun && correctionAvailable"
+        variant="secondary"
+        size="lg"
+        icon="plus"
+        data-testid="pipeline-new-task"
+        @click="goNewPipeline"
+      >
+        {{ t("pipeline.new.title") }}
+      </YmButton>
+    </template>
     <template #config>
       <div class="config-col">
         <CapabilityAccessNotice access-key="pipeline" />
@@ -2774,20 +2782,6 @@ onBeforeUnmount(() => {
               <div class="summary__row">
                 <dt>{{ t("pipeline.summary.segments") }}</dt>
                 <dd><bdi>{{ tCount("pipeline.editor.segmentCount", editorRows.length) }}</bdi></dd>
-              </div>
-              <div class="summary__row">
-                <dt>{{ t("pipeline.summary.translationReview") }}</dt>
-                <dd>
-                  <YmBadge :tone="nodeStateTone('06_translate')">
-                    {{ nodeStateLabel("06_translate") }}
-                  </YmBadge>
-                </dd>
-              </div>
-              <div class="summary__row">
-                <dt>{{ t("pipeline.summary.deliveryReview") }}</dt>
-                <dd>
-                  <YmBadge :tone="nodeStateTone('08_mix')">{{ nodeStateLabel("08_mix") }}</YmBadge>
-                </dd>
               </div>
             </dl>
 

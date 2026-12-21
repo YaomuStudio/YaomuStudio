@@ -97,6 +97,117 @@ test("project preview hides per-sentence dubbing slices", async ({ page }) => {
   await expect(tabs.filter({ hasText: "final" })).toBeVisible();
 });
 
+test("groups preview tabs and download rows into five business categories", async ({ page }) => {
+  await page.addInitScript(() => {
+    const scope = window as Window & { __yaomuMock?: Record<string, unknown> };
+    const control = (scope.__yaomuMock ??= {});
+    control.runStatusOverride = "SUCCEEDED";
+  });
+  await seedAssetFixtures(page, {
+    "proj-demo": [
+      asset({
+        projectId: "proj-demo",
+        id: "cat-original-video",
+        name: "source.mp4",
+        type: "video",
+        role: "original",
+      }),
+      asset({
+        projectId: "proj-demo",
+        id: "cat-voice",
+        name: "voice.wav",
+        type: "audio_track",
+        role: "voice",
+        language: "en",
+      }),
+      asset({
+        projectId: "proj-demo",
+        id: "cat-ambience",
+        name: "ambience.wav",
+        type: "audio_track",
+        role: "ambience",
+        language: "en",
+      }),
+      asset({
+        projectId: "proj-demo",
+        id: "cat-source-sub",
+        name: "source.srt",
+        type: "subtitle",
+        role: "source_subtitle",
+      }),
+      asset({
+        projectId: "proj-demo",
+        id: "cat-translated-sub",
+        name: "en.srt",
+        type: "subtitle",
+        role: "translated_subtitle",
+        language: "en",
+      }),
+      asset({
+        projectId: "proj-demo",
+        id: "cat-full-dub",
+        name: "full-dub.wav",
+        type: "audio",
+        role: "full_dub_audio",
+        language: "en",
+      }),
+      asset({
+        projectId: "proj-demo",
+        id: "cat-final-video",
+        name: "final.mp4",
+        type: "video",
+        role: "final_video",
+        language: "en",
+      }),
+    ],
+  });
+
+  await page.goto("/#/projects");
+  const dialog = await openDownloadDialog(page, "星际译制 · 试播集");
+  const categories = await dialog
+    .locator(".download-category")
+    .evaluateAll((nodes) => nodes.map((node) => (node as HTMLElement).dataset.category));
+  expect(categories).toEqual(["original", "separation", "subtitle", "dubbing", "final"]);
+  await expect(dialog.getByTestId("card-download-category-original")).toContainText(
+    "Original video",
+  );
+  await expect(dialog.getByTestId("card-download-category-separation")).toContainText("Vocals");
+  await expect(dialog.getByTestId("card-download-category-separation")).toContainText("Ambience");
+  await expect(dialog.getByTestId("card-download-category-subtitle")).toContainText(
+    "English translated subtitles",
+  );
+  await expect(dialog.getByTestId("card-download-category-dubbing")).toContainText(
+    "English full dubbing",
+  );
+  await expect(dialog.getByTestId("card-download-category-final")).toContainText(
+    "English final video",
+  );
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+
+  await card(page, "星际译制 · 试播集").getByRole("button", { name: "Preview video" }).click();
+  const preview = page.locator(".ym-dialog").filter({ has: page.locator(".product-preview") });
+  await expect(preview.getByTestId("product-preview-category-original")).toBeVisible();
+  await expect(preview.getByTestId("product-preview-category-separation")).toBeVisible();
+  await expect(preview.getByTestId("product-preview-category-subtitle")).toBeVisible();
+  await expect(preview.getByTestId("product-preview-category-dubbing")).toBeVisible();
+  await expect(preview.getByTestId("product-preview-category-final")).toBeVisible();
+  // 默认先看最完整的成片，而不是从原片开始；分类切换只显示当前分类内的产物标签。
+  await expect(
+    preview.getByTestId("product-preview-category-final"),
+  ).toHaveAttribute("aria-selected", "true");
+  await expect(preview.locator(".product-preview__tab")).toHaveCount(1);
+  await expect(preview.locator(".product-preview__tab")).toContainText("English final video");
+
+  await preview.getByTestId("product-preview-category-dubbing").click();
+  await expect(preview.locator(".product-preview__tab")).toContainText("English full dubbing");
+  await preview.getByTestId("product-preview-category-subtitle").click();
+  await expect(preview.locator(".product-preview__tab")).toHaveCount(2);
+  await expect(preview.locator(".product-preview__tab")).toContainText([
+    "Imported subtitles · source.srt",
+    "English translated subtitles",
+  ]);
+});
+
 test("project card groups per-sentence dubbing slices into a download folder", async ({
   page,
 }) => {

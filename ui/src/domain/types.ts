@@ -610,6 +610,8 @@ export interface ProjectFailure {
   language?: string;
   code?: string;
   messageKey?: string;
+  /** 该失败任务是否可原地重试；冻结输入失败或合成失败任务为 false。 */
+  retryable?: boolean;
 }
 
 export interface ProjectSummary {

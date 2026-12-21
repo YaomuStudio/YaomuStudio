@@ -52,6 +52,8 @@ const props = defineProps<{
   showLocator?: boolean;
   /** 有可绘制视频时才允许框选。 */
   eraseEditable?: boolean;
+  /** 已点击“新增擦除区域”进入待框选态；只有此时拖拽画面才创建选框。 */
+  eraseDrawing?: boolean;
   eraseBlocks?: EraseBlock[];
   selectedEraseId?: string | null;
 }>();
@@ -376,6 +378,8 @@ function resizeBbox(handle: EraseHandle, point: { x: number; y: number }, bbox: 
 
 function onEraseBlockPointerDown(event: PointerEvent, block: EraseBlock): void {
   if (!props.eraseActive || !props.eraseEditable || event.button !== 0) return;
+  // 待框选态下已有选框不抢占拖拽：让事件冒泡到画面，按新区域创建选框。
+  if (props.eraseDrawing) return;
   event.preventDefault();
   event.stopPropagation();
   const point = normalizedPoint(event);
@@ -397,6 +401,7 @@ function onEraseHandlePointerDown(
   handle: EraseHandle,
 ): void {
   if (!props.eraseActive || !props.eraseEditable || event.button !== 0) return;
+  if (props.eraseDrawing) return;
   event.preventDefault();
   event.stopPropagation();
   emit("selectEraseBlock", block.id ?? "");
@@ -422,7 +427,9 @@ const visibleEraseBlocks = computed(() =>
 );
 
 function onErasePointerDown(event: PointerEvent): void {
-  if (!props.eraseActive || !props.eraseEditable || event.button !== 0) return;
+  if (!props.eraseActive || !props.eraseEditable || !props.eraseDrawing || event.button !== 0) {
+    return;
+  }
   const point = normalizedPoint(event);
   if (!point) return;
   event.preventDefault();
@@ -517,6 +524,14 @@ watch(
     bindVideo();
   },
 );
+watch(
+  () => props.eraseDrawing,
+  (drawing) => {
+    if (drawing) return;
+    dragStart.value = null;
+    dragCurrent.value = null;
+  },
+);
 </script>
 
 <template>
@@ -605,15 +620,28 @@ watch(
       </div>
 
       <div
+        v-if="eraseActive && hasVideo && eraseDrawing"
+        class="stage__erase-draw-hint"
+        role="status"
+        data-testid="erase-draw-hint"
+      >
+        <YmIcon name="eraser" :size="14" />
+        <span>{{ t("mcs.erase.tipCreate") }}</span>
+      </div>
+      <div
         v-if="eraseActive && hasVideo"
         class="stage__erase-surface"
-        :class="{ 'is-editable': eraseEditable }"
+        :class="{ 'is-editable': eraseEditable, 'is-drawing': eraseDrawing }"
         @pointerdown="onErasePointerDown"
         @pointermove="onErasePointerMove"
         @pointerup="onErasePointerUp"
         @pointercancel="onErasePointerUp"
       >
-        <div class="stage__erase-frame" :style="eraseFrameStyle">
+        <div
+          class="stage__erase-frame"
+          :class="{ 'is-drawing': eraseDrawing }"
+          :style="eraseFrameStyle"
+        >
           <div
             v-for="(block, blockIndex) in visibleEraseBlocks"
             :key="block.id"
@@ -622,6 +650,7 @@ watch(
               'is-other-stage': !isStageBlock(block),
               'is-selected': selectedEraseId === block.id,
               'is-editable': eraseEditable,
+              'is-armed': eraseDrawing,
             }"
             :style="eraseBlockStyle(block, displayedBbox(block))"
             :title="`${t('mcs.erase.blockName', { index: blockIndex + 1 })} · ${block.startMs}–${block.endMs} ms`"
@@ -813,7 +842,33 @@ watch(
 .stage__erase-surface.is-editable .stage__erase-frame {
   pointer-events: auto;
   touch-action: none;
+  cursor: default;
+}
+.stage__erase-surface.is-editable.is-drawing .stage__erase-frame {
   cursor: crosshair;
+}
+.stage__erase-frame.is-drawing .stage__erase-box,
+.stage__erase-frame.is-drawing .stage__erase-handle {
+  pointer-events: none;
+}
+.stage__erase-draw-hint {
+  position: absolute;
+  top: var(--space-3);
+  left: 50%;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 6px 12px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--color-primary-action) 92%, transparent);
+  color: var(--color-on-primary-action);
+  box-shadow: var(--shadow-md);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  pointer-events: none;
+  transform: translateX(-50%);
+  white-space: nowrap;
 }
 .stage__erase-frame {
   position: absolute;

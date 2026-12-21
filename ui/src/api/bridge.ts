@@ -671,6 +671,7 @@ function mapProjectFailure(value: unknown): ProjectFailure | undefined {
     language: optStr(raw.language),
     code: optStr(raw.code),
     messageKey: optStr(raw.message_key),
+    retryable: typeof raw.retryable === "boolean" ? raw.retryable : undefined,
   };
   return failure.messageKey || failure.code || failure.nodeKey ? failure : undefined;
 }

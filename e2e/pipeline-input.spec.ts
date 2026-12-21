@@ -23,7 +23,9 @@ interface RunInputProbe {
   adjustDuration?: boolean;
 }
 
-test("running pipeline keeps manual correction unavailable until completion", async ({ page }) => {
+test("running pipeline keeps manual correction unavailable and lets users create another", async ({
+  page,
+}) => {
   await page.addInitScript(() => {
     const scope = window as unknown as { __yaomuMock?: Record<string, unknown> };
     const control = (scope.__yaomuMock ??= {});
@@ -31,14 +33,25 @@ test("running pipeline keeps manual correction unavailable until completion", as
   });
   await page.goto("/#/projects/proj-demo/pipeline");
 
-  const running = page.getByRole("button", { name: "In production" });
-  await expect(running).toBeVisible();
-  await expect(running).toBeDisabled();
+  // 运行中底部主操作不再是禁用的“制作中”，而是可直接新建下一个全流程任务。
+  await expect(page.getByRole("button", { name: "In production" })).toHaveCount(0);
+  const createAnother = page.getByRole("button", { name: "New full pipeline" });
+  await expect(createAnother).toBeVisible();
+  await expect(createAnother).toBeEnabled();
   await expect(page.getByRole("button", { name: "Manual correction" })).toHaveCount(0);
+  // 当前任务摘要只保留语言、步骤、句段，不再额外平铺翻译/交付审核行。
+  const summary = page.getByTestId("pipeline-summary");
+  await expect(summary).not.toContainText("Translation review");
+  await expect(summary).not.toContainText("Delivery review");
+  await expect(summary).not.toContainText("(06)");
+  await expect(summary).not.toContainText("(08)");
   // Run 创建后左侧导入/配置冻结，不能继续改项目名、目标语言或字幕选项。
   const locked = page.locator(".config-col__content");
   await expect(locked).toHaveAttribute("inert", "");
   await expect(locked).toHaveAttribute("aria-disabled", "true");
+
+  await createAnother.click();
+  await expect(page).toHaveURL(/#\/pipeline\/new$/);
 });
 
 test("submits the selected source asset as input_revision_ids", async ({ page }) => {

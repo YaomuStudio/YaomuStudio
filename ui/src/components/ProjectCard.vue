@@ -23,7 +23,11 @@ import { projectTypeKeyFromMode } from "@/domain/projects";
 import {
   buildProjectCardDownloadItems,
   buildProjectDownloadItems,
+  FILE_CATEGORY_ICON,
+  groupDownloadItemsByCategory,
+  type DownloadCategorySection,
   type DownloadGroup,
+  type FileCategory,
   type ProjectDownloadItem,
 } from "./projectCardFiles";
 import ProjectCover from "@/components/ProjectCover.vue";
@@ -124,12 +128,10 @@ const failureText = computed(() => {
   return t("task.worker_error");
 });
 
-/** 失败摘要只在“制作中/制作失败/部分成功”时展示；成功或取消后不翻旧账。 */
+/** 失败摘要只在“制作失败/部分成功”时展示；运行/重试中不显示已被替换的旧失败，成功或取消也不翻旧账。 */
 const showFailure = computed(() => {
   if (!failureText.value) return false;
-  return ["RUNNING", "PAUSE_REQUESTED", "PAUSED", "PARTIAL", "FAILED"].includes(
-    statusValue.value ?? "",
-  );
+  return statusValue.value === "PARTIAL" || statusValue.value === "FAILED";
 });
 
 /** 无 Run 且无 modeType 时类型未知：类型位留空，未配置放到右上角状态。 */
@@ -367,9 +369,11 @@ const showCorrect = computed(
     hasCorrectionEntry(correctionCaps.value),
 );
 
-/** 失败/部分成功的最新 Run 都可原地重试（重开 Run，只重派失败任务）。 */
+/** 失败/部分成功仅在有可原地重试的失败任务时显示重试；冻结输入失败走重新创建。 */
 const showRetry = computed(
-  () => statusValue.value === "FAILED" || statusValue.value === "PARTIAL",
+  () =>
+    (statusValue.value === "FAILED" || statusValue.value === "PARTIAL") &&
+    props.project.latestRunFailure?.retryable !== false,
 );
 /** 出现重试按钮时把编辑/删除折叠到“更多”，其他状态保持原布局。 */
 const collapseActions = computed(() => showRetry.value);
@@ -540,26 +544,102 @@ const previewItems = computed(() =>
 const previewTabs = computed(() =>
   previewItems.value.filter((item) => canPreview(item.asset)),
 );
+/** 预览按五类业务分类组织：一级分类切换 + 当前分类内产物标签，避免十几项平铺。 */
+const previewSections = computed(() => groupDownloadItemsByCategory(previewTabs.value));
+const activePreviewCategory = ref<FileCategory | "">("");
+const activePreviewSection = computed<DownloadCategorySection | undefined>(
+  () =>
+    previewSections.value.find((section) => section.category === activePreviewCategory.value) ??
+    previewSections.value[0],
+);
+const activePreviewItems = computed(() => activePreviewSection.value?.items ?? []);
 const activeProduct = computed(
   () => previewTabs.value.find((item) => item.asset.id === activeProductId.value),
 );
 const productPreviewTitle = computed(() => {
-  const first = previewTabs.value[0]?.asset;
-  if (first?.type === "audio" || first?.type === "audio_track") {
+  const current = activeProduct.value?.asset ?? previewTabs.value[0]?.asset;
+  if (current?.type === "audio" || current?.type === "audio_track") {
     return t("workbench.card.previewAudio");
   }
-  if (first?.type === "subtitle") return t("workbench.card.previewSubtitle");
+  if (current?.type === "subtitle") return t("workbench.card.previewSubtitle");
   return t("workbench.card.previewVideo");
 });
 
+/** 预览默认优先展示最完整的成片视频；没有成片时先看原片视频，再看音频/字幕产物。 */
+const PREVIEW_CATEGORY_PRIORITY: readonly FileCategory[] = [
+  "final",
+  "original",
+  "dubbing",
+  "subtitle",
+  "separation",
+];
+const PREVIEW_ROLE_PRIORITY: readonly string[] = [
+  "final_video",
+  "translated_video",
+  "clean_video",
+  "full_dub_audio",
+  "dub_audio",
+  "translated_subtitle",
+  "source_subtitle",
+  "voice",
+  "ambience",
+  "original",
+];
+function defaultPreviewItem(): ProjectDownloadItem | undefined {
+  const preferredLanguage = run.value?.languages?.[0] ?? "";
+  for (const category of PREVIEW_CATEGORY_PRIORITY) {
+    const section = previewSections.value.find((item) => item.category === category);
+    if (!section) continue;
+    if (category === "original") {
+      const video = section.items.find((item) => item.asset.type === "video");
+      if (video) return video;
+    }
+    // 成品/配音多语种时优先展示第一个目标语种，而不是按 id 随机落到某个语种。
+    if (preferredLanguage && (category === "final" || category === "dubbing")) {
+      const byRoleAndLanguage = section.items.find(
+        (item) =>
+          item.asset.language === preferredLanguage && item.asset.role === PREVIEW_ROLE_PRIORITY[0],
+      );
+      if (byRoleAndLanguage) return byRoleAndLanguage;
+      const byLanguage = section.items.find((item) => item.asset.language === preferredLanguage);
+      if (byLanguage) return byLanguage;
+    }
+    for (const role of PREVIEW_ROLE_PRIORITY) {
+      const found = section.items.find((item) => item.asset.role === role);
+      if (found) return found;
+    }
+    return section.items[0];
+  }
+  return previewTabs.value[0];
+}
+
 function openProductPreview(): void {
-  const first = previewTabs.value[0];
+  const first = defaultPreviewItem();
   if (!first) return;
   productPreviewOpen.value = true;
+  activePreviewCategory.value = first.category;
   void selectProduct(first);
 }
 
+let productLoadSeq = 0;
+
+function selectPreviewCategory(section: DownloadCategorySection): void {
+  activePreviewCategory.value = section.category;
+  const current = section.items.find((item) => item.asset.id === activeProductId.value);
+  const next = current ?? section.items[0];
+  if (next) {
+    void selectProduct(next);
+    return;
+  }
+  productLoadSeq += 1;
+  activeProductId.value = "";
+  productText.value = "";
+  productError.value = null;
+}
+
 async function selectProduct(item: ProjectDownloadItem): Promise<void> {
+  const seq = (productLoadSeq += 1);
+  activePreviewCategory.value = item.category;
   activeProductId.value = item.asset.id;
   productText.value = "";
   productError.value = null;
@@ -567,14 +647,20 @@ async function selectProduct(item: ProjectDownloadItem): Promise<void> {
   try {
     const response = await fetch(assetContentUrl(item.asset.id));
     if (!response.ok) throw new Error(String(response.status));
-    productText.value = await response.text();
+    const text = await response.text();
+    if (seq !== productLoadSeq || activeProductId.value !== item.asset.id) return;
+    productText.value = text;
   } catch {
-    productError.value = messageNotice("workbench.card.previewFailed");
+    if (seq === productLoadSeq && activeProductId.value === item.asset.id) {
+      productError.value = messageNotice("workbench.card.previewFailed");
+    }
   }
 }
 
 function closeProductPreview(): void {
+  productLoadSeq += 1;
   productPreviewOpen.value = false;
+  activePreviewCategory.value = "";
   activeProductId.value = "";
   productText.value = "";
   productError.value = null;
@@ -592,6 +678,17 @@ const sliceDownloadItems = computed(() =>
 const regularDownloadItems = computed(() =>
   downloadItems.value.filter((item) => item.asset.role !== "dub_audio"),
 );
+/** 下载弹窗按原片 / 音频分离 / 字幕 / 配音 / 成片五类分区；配音切片文件夹归入配音区。 */
+const downloadSections = computed(() =>
+  groupDownloadItemsByCategory(
+    regularDownloadItems.value,
+    sliceDownloadItems.value.length ? ["dubbing"] : [],
+  ),
+);
+function downloadSectionCount(section: DownloadCategorySection): number {
+  if (section.category !== "dubbing") return section.items.length;
+  return section.items.length + sliceDownloadItems.value.length;
+}
 
 function openDownload(): void {
   if (!downloadItems.value.length) return;
@@ -664,11 +761,17 @@ async function downloadAsset(asset: Asset, filename?: string): Promise<void> {
         :aria-label="productPreviewTitle"
         @click.stop="openProductPreview"
       >
-        <YmIcon name="play-round" :size="22" />
+        <YmIcon name="play" :size="28" />
       </button>
 
-      <div v-if="isProducing" class="recent-card__producing">
-        <span class="recent-card__producing-ring" aria-hidden="true"></span>
+      <div
+        v-if="isProducing"
+        class="recent-card__producing"
+      >
+        <span
+          class="recent-card__producing-ring"
+          aria-hidden="true"
+        ></span>
         <p class="recent-card__producing-text">
           {{ producingText }}
         </p>
@@ -872,40 +975,57 @@ async function downloadAsset(asset: Asset, filename?: string): Promise<void> {
       @update:model-value="closeDownloadDialog"
     >
       <div class="download-list">
-        <button
-          v-for="item in regularDownloadItems"
-          :key="item.asset.id"
-          type="button"
-          class="download-row"
-          @click="downloadOne(item)"
+        <section
+          v-for="section in downloadSections"
+          :key="section.category"
+          class="download-category"
+          :data-category="section.category"
+          :data-testid="`card-download-category-${section.category}`"
         >
-          <YmIcon
-            :name="item.group === 'video' ? 'film' : item.group === 'audio' ? 'volume' : 'subtitles'"
-            :size="16"
-          />
-          <span class="download-row__main">
-            <span class="download-row__label"><bdi dir="auto">{{ item.label }}</bdi></span>
-            <span class="download-row__name" :title="item.filename"><bdi dir="auto">{{ item.filename }}</bdi></span>
-          </span>
-          <span class="download-row__ext mono"><bdi dir="ltr">{{ item.extension }}</bdi></span>
-        </button>
-        <button
-          v-if="sliceDownloadItems.length"
-          type="button"
-          class="download-row download-row--folder"
-          data-testid="card-dub-slice-folder"
-          @click="openSliceDialog"
-        >
-          <YmIcon name="folder" :size="16" />
-          <span class="download-row__main">
-            <span class="download-row__label">
-              {{ t("workbench.card.dl.dubSliceFolder", { count: sliceDownloadItems.length }) }}
+          <h4 class="file-category-heading download-category__head">
+            <span class="file-category-heading__icon">
+              <YmIcon :name="FILE_CATEGORY_ICON[section.category]" :size="14" />
             </span>
-          </span>
-          <span v-if="sliceDownloadItems[0]" class="download-row__ext mono">
-            <bdi dir="ltr">{{ sliceDownloadItems[0].extension }}</bdi>
-          </span>
-        </button>
+            <span class="file-category-heading__label">{{ t(section.labelKey) }}</span>
+            <span class="file-category-heading__count">{{ downloadSectionCount(section) }}</span>
+          </h4>
+          <div class="download-category__items">
+            <button
+              v-for="item in section.items"
+              :key="item.asset.id"
+              type="button"
+              class="download-row"
+              @click="downloadOne(item)"
+            >
+              <YmIcon
+                :name="item.group === 'video' ? 'film' : item.group === 'audio' ? 'volume' : 'subtitles'"
+                :size="16"
+              />
+              <span class="download-row__main">
+                <span class="download-row__label"><bdi dir="auto">{{ item.label }}</bdi></span>
+                <span class="download-row__name" :title="item.filename"><bdi dir="auto">{{ item.filename }}</bdi></span>
+              </span>
+              <span class="download-row__ext mono"><bdi dir="ltr">{{ item.extension }}</bdi></span>
+            </button>
+            <button
+              v-if="section.category === 'dubbing' && sliceDownloadItems.length"
+              type="button"
+              class="download-row download-row--folder"
+              data-testid="card-dub-slice-folder"
+              @click="openSliceDialog"
+            >
+              <YmIcon name="folder" :size="16" />
+              <span class="download-row__main">
+                <span class="download-row__label">
+                  {{ t("workbench.card.dl.dubSliceFolder", { count: sliceDownloadItems.length }) }}
+                </span>
+              </span>
+              <span v-if="sliceDownloadItems[0]" class="download-row__ext mono">
+                <bdi dir="ltr">{{ sliceDownloadItems[0].extension }}</bdi>
+              </span>
+            </button>
+          </div>
+        </section>
       </div>
       <template #footer="{ close }">
         <YmButton variant="secondary" @click="close">{{ t("common.close") }}</YmButton>
@@ -946,13 +1066,44 @@ async function downloadAsset(asset: Asset, filename?: string): Promise<void> {
       @update:model-value="closeProductPreview"
     >
       <div class="product-preview">
-        <div class="product-preview__tabs">
+        <div
+          v-if="previewSections.length > 1"
+          class="file-category-nav"
+          role="tablist"
+          :aria-label="t('workbench.card.preview')"
+        >
           <button
-            v-for="item in previewTabs"
+            v-for="section in previewSections"
+            :key="section.category"
+            type="button"
+            role="tab"
+            class="file-category-chip"
+            :class="{ 'is-active': activePreviewSection?.category === section.category }"
+            :aria-selected="activePreviewSection?.category === section.category"
+            :data-testid="`product-preview-category-${section.category}`"
+            @click="selectPreviewCategory(section)"
+          >
+            <YmIcon :name="FILE_CATEGORY_ICON[section.category]" :size="14" />
+            <span>{{ t(section.labelKey) }}</span>
+            <span class="file-category-chip__count">{{ section.items.length }}</span>
+          </button>
+        </div>
+        <div
+          v-if="activePreviewItems.length"
+          class="product-preview__tabs"
+          :class="{ 'has-category-nav': previewSections.length > 1 }"
+          role="tablist"
+          :aria-label="activePreviewSection ? t(activePreviewSection.labelKey) : undefined"
+        >
+          <button
+            v-for="item in activePreviewItems"
             :key="item.asset.id"
             type="button"
+            role="tab"
             class="product-preview__tab"
             :class="{ 'is-active': activeProductId === item.asset.id }"
+            :aria-selected="activeProductId === item.asset.id"
+            :title="item.filename"
             @click="selectProduct(item)"
           >
             <bdi dir="auto">{{ item.previewLabel }}</bdi>
@@ -1182,9 +1333,23 @@ async function downloadAsset(asset: Asset, filename?: string): Promise<void> {
 .download-list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  max-height: 52vh;
+  gap: var(--space-4);
+  max-height: 58vh;
+  padding-inline-end: 2px;
   overflow-y: auto;
+}
+.download-category {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.download-category__head {
+  padding: 0 2px var(--space-1);
+}
+.download-category__items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 .download-row {
   display: flex;
@@ -1306,12 +1471,16 @@ async function downloadAsset(asset: Asset, filename?: string): Promise<void> {
 .product-preview {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: var(--space-3);
 }
 .product-preview__tabs {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-1);
+}
+.product-preview__tabs.has-category-nav {
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--color-border);
 }
 .product-preview__tab {
   padding: 4px 10px;
@@ -1394,19 +1563,40 @@ async function downloadAsset(asset: Asset, filename?: string): Promise<void> {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 52px;
-  height: 52px;
+  width: 58px;
+  height: 58px;
+  padding: 0 0 0 3px;
+  border: 1px solid rgba(255, 255, 255, 0.34);
   border-radius: 50%;
-  background: rgba(0, 0, 0, 0.55);
-  color: #fff;
-  backdrop-filter: blur(4px);
+  background: rgba(12, 16, 24, 0.48);
+  color: rgba(255, 255, 255, 0.96);
+  box-shadow:
+    0 10px 24px rgba(0, 0, 0, 0.26),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  backdrop-filter: blur(10px) saturate(1.15);
   opacity: 1;
+  cursor: pointer;
   transform: translate(-50%, -50%) scale(1);
-  transition: transform var(--motion-duration-base) var(--motion-ease-out), background var(--motion-duration-base) var(--motion-ease-out);
+  transition:
+    transform var(--motion-duration-base) var(--motion-ease-out),
+    background var(--motion-duration-base) var(--motion-ease-out),
+    border-color var(--motion-duration-base) var(--motion-ease-out),
+    box-shadow var(--motion-duration-base) var(--motion-ease-out);
+}
+.recent-card__play :deep(svg) {
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.28));
 }
 .recent-card__play:hover {
-  background: rgba(0, 0, 0, 0.72);
+  border-color: rgba(255, 255, 255, 0.55);
+  background: rgba(12, 16, 24, 0.64);
+  box-shadow:
+    0 12px 28px rgba(0, 0, 0, 0.32),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28);
   transform: translate(-50%, -50%) scale(1.06);
+}
+.recent-card__play:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
 }
 .recent-card__producing {
   position: absolute;
@@ -1469,9 +1659,13 @@ async function downloadAsset(asset: Asset, filename?: string): Promise<void> {
   }
 }
 .recent-card__producing-text {
+  max-width: 100%;
+  padding: 0 12px;
   color: #fff;
   font-size: var(--font-size-xs);
   font-weight: 500;
+  line-height: 1.45;
+  text-align: center;
 }
 .recent-card__title-row {
   display: flex;
