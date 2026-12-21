@@ -18,7 +18,8 @@ import (
 //  3. 用 OCR 字幕行校正 ASR：时间重叠足够的 ASR 句采用 OCR 的文本与时间戳
 //     （OCR 是画面上真实字幕，作为校验/时间戳修正基准），无字幕覆盖的语音保留 ASR。
 //
-// OCR 失败时回退 ASR；ASR 失败时回退 OCR（已有落盘字幕）。
+// OCR 失败时仅在不需要 positions 且不是网关超时的情况下回退 ASR；
+// ASR 失败时回退 OCR（已有落盘字幕与 positions）。
 
 // extractModeOf 读取 04 任务的提取模式（缺省 asr）。
 func extractModeOf(params map[string]any) string {
@@ -28,6 +29,35 @@ func extractModeOf(params map[string]any) string {
 		}
 	}
 	return string(domain.ExtractModeASR)
+}
+
+// extractRequiresPositions 报告 04 是否必须产出 OCR 字幕位置（模板含 05 擦除）。
+func extractRequiresPositions(params map[string]any) bool {
+	raw, ok := params["extract"].(map[string]any)
+	if !ok {
+		return false
+	}
+	required, _ := raw["require_positions"].(bool)
+	return required
+}
+
+// asrocrReturnOCRFailure 决定 OCR 失败时是直接让 04 失败，还是允许降级为 ASR。
+// “OCR 正常完成但无字幕”是合法空结果，可继续 ASR；真实 OCR 错误、传输中断或
+// 网关超时在需要 positions 时必须失败，避免把模型故障静默降级为 ASR。
+func asrocrReturnOCRFailure(ocrRes execadapter.Result, requirePositions bool) bool {
+	if ocrRes.Error == nil && ocrRes.TransportErr == nil {
+		return false
+	}
+	if ocrRes.TransportErr != nil {
+		return true
+	}
+	if ocrRes.Error != nil && ocrRes.Error.Code == domain.ExecCodeOCRNoSubtitles {
+		return false
+	}
+	if requirePositions {
+		return true
+	}
+	return ocrRes.Error != nil && ocrRes.Error.Code == domain.ExecCodeGatewayTimeout
 }
 
 // executeExtractASROCR 执行「ASR+OCR 智能校正」提取。
@@ -41,11 +71,25 @@ func (e *Executor) executeExtractASROCR(ctx context.Context, req execadapter.Req
 			ocrSrt = string(data)
 		}
 	}
+	if !ocrOK && asrocrReturnOCRFailure(ocrRes, extractRequiresPositions(req.Params)) {
+		// 05 擦除必须有 OCR positions；网关超时后上游 worker 可能仍在处理且占用 GPU，
+		// 此时不能静默降级为 ASR 并立刻发起下一次模型请求。直接保留 04 失败，
+		// 让错误停在提取环节，用户重试 04 即可在网关恢复后重新产出 positions。
+		if logf != nil {
+			logf("runner", "OCR 失败且需要字幕位置/网关超时，停止 ASR+OCR 降级", 1)
+		}
+		if ocrRes.Error == nil {
+			ocrRes.Error = &execadapter.ExecError{
+				Code: string(domain.ErrorCodeWorkerExited), Message: "ocr failed", Retryable: true,
+			}
+		}
+		return execadapter.Result{Error: ocrRes.Error, TransportErr: ocrRes.TransportErr, Binding: binding, OutputDir: req.OutputDir}
+	}
 
 	// 2. ASR：从同一媒体抽取音频转写。
 	asrSrt, asrErr := e.transcribe(ctx, req, logf)
 	if asrErr != nil {
-		if ocrOK {
+		if ocrOK && strings.TrimSpace(ocrSrt) != "" {
 			// OCR 字幕已在盘上；回退 OCR 结果，保证擦除/后续链路可推进。
 			if logf != nil {
 				logf("runner", "ASR 失败，回退 OCR 字幕", 1)
@@ -55,6 +99,7 @@ func (e *Executor) executeExtractASROCR(ctx context.Context, req execadapter.Req
 			}
 			return ocrRes
 		}
+		// OCR 无字幕（或未成功）时不能回退到没有正文的 OCR 结果，保留 ASR 错误。
 		return execadapter.Result{Error: asrErr, Binding: binding, OutputDir: req.OutputDir}
 	}
 	if !ocrOK {
@@ -68,15 +113,22 @@ func (e *Executor) executeExtractASROCR(ctx context.Context, req execadapter.Req
 	}
 
 	// 3. 合并校正：OCR 提供分段/时间戳/位置，ASR 校正文本（先 OCR 提取再用 ASR 校正）。
+	// OCR 确认无字幕时 ocrSrt 为空，mergeOCRWithASR 会直接返回 ASR 正文，同时保留
+	// 04 写入的空 positions 标记供 Core 跳过 05 擦除。
 	merged := mergeOCRWithASR(ocrSrt, asrSrt)
 	if err := writeOutput(req.OutputDir, asrOutputName, merged); err != nil {
 		return execadapter.Result{Error: &execadapter.ExecError{Code: string(domain.ErrorCodeWorkerExited), Message: "write asr srt failed", Retryable: false}, Binding: binding, OutputDir: req.OutputDir}
 	}
 	outputs := ocrRes.Outputs
+	foundASROutput := false
 	for i := range outputs {
 		if outputs[i].RelPath == asrOutputName {
 			outputs[i].SizeBytes = int64(len(merged))
+			foundASROutput = true
 		}
+	}
+	if !foundASROutput {
+		outputs = append(outputs, execadapter.Output{RelPath: asrOutputName, SizeBytes: int64(len(merged))})
 	}
 	if logf != nil {
 		logf("runner", fmt.Sprintf("ASR+OCR 校正完成：ASR %d 行 / OCR %d 行", len(parseSRTCues(asrSrt)), len(parseSRTCues(ocrSrt))), 1)

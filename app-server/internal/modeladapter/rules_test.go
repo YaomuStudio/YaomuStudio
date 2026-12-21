@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -109,6 +110,10 @@ func TestExampleRulesFileLoads(t *testing.T) {
 	}
 	if v, ok := sep.Request.Parameters["dialogue_only_input"].(bool); !ok || !v {
 		t.Fatalf("separation dialogue_only_input must be true, got %#v", sep.Request.Parameters["dialogue_only_input"])
+	}
+	// separation 曾因未固定版本被网关解析到另一个缓存版本；规则必须锁定版本号。
+	if !strings.Contains(sep.ModelID, ":") || strings.TrimSpace(sep.ModelRef) != strings.TrimSpace(sep.ModelID) {
+		t.Fatalf("separation model must be version-pinned and match model_ref: id=%q ref=%q", sep.ModelID, sep.ModelRef)
 	}
 }
 

@@ -542,8 +542,28 @@ func (s *Service) RetryTask(ctx context.Context, idem Idem, id string) (Response
 				task.NodeKey == domain.NodeKeyClone &&
 				task.SegmentID == "" &&
 				isCloneAudioAssemblyParams(task.Params)
-			if run.Status.Terminal() && !assemblyOnSucceeded {
+			reopenRun := (run.Status == domain.RunStatusFailed || run.Status == domain.RunStatusPartial) &&
+				task.Kind != domain.TaskKindExport
+			if run.Status.Terminal() && !assemblyOnSucceeded && !reopenRun {
 				return nil, errRunClosed(run.ID, run.Status)
+			}
+			if reopenRun {
+				// 直接重试 PARTIAL/FAILED Run 中的失败任务时，先通过合法路径
+				// 将 Run 重开为 RUNNING；已重开的 Run 拒绝重复进入此分支。
+				now := s.Now()
+				updated, err := tx.UpdateRunStatus(ctx, run.ID, domain.RunStatusRunning, run.StateVersion, now)
+				if err != nil {
+					return nil, err
+				}
+				*run = updated
+				if err := s.stageEvent(ctx, tx, &events, domain.DomainEvent{
+					Type:         "workflow.retried",
+					ProjectID:    updated.ProjectID,
+					StateVersion: updated.StateVersion,
+					Data:         map[string]any{"run_id": updated.ID, "failed_tasks": 1},
+				}); err != nil {
+					return nil, err
+				}
 			}
 			if !domain.RunAllowsDispatch(run.Status) && !assemblyOnSucceeded {
 				paused = true

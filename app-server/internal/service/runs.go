@@ -186,8 +186,9 @@ func validateRunInput(in CreateWorkflowRunInput) error {
 			if in.EraseMode == "" {
 				return invalidRequestf("erase_mode required for %s", tpl.ID)
 			}
-			if in.Extract == nil || in.Extract.Mode != domain.ExtractModeOCR {
-				return invalidRequestf("extract mode ocr required for custom erase")
+			if in.Extract == nil ||
+				(in.Extract.Mode != domain.ExtractModeOCR && in.Extract.Mode != domain.ExtractModeASROCR) {
+				return invalidRequestf("extract mode ocr or asr_ocr required for custom erase")
 			}
 		}
 	}
@@ -584,7 +585,8 @@ func requiredSlots(in CreateWorkflowRunInput, tpl pipelineTemplate, extractNeede
 		if extractNeeded {
 			if tpl.Has(domain.NodeKeyErase) {
 				slots = append(slots, domain.CapabilitySlotOCR)
-			} else if mode != domain.ExtractModeOCR {
+			}
+			if mode != domain.ExtractModeOCR {
 				slots = append(slots, domain.CapabilitySlotASR)
 			}
 			if mode != domain.ExtractModeASR {
@@ -1171,25 +1173,50 @@ func (s *Service) RetryProject(ctx context.Context, idem Idem, projectID string)
 			if err != nil {
 				return nil, err
 			}
-			if len(failedTasks) == 0 {
+			retryableTasks := make([]domain.Task, 0, len(failedTasks))
+			for _, task := range failedTasks {
+				if projectRetryableTask(task) {
+					retryableTasks = append(retryableTasks, task)
+				}
+			}
+			_, recoverErase := recoverableErasePositions(current, failedTasks)
+			if len(retryableTasks) == 0 && !recoverErase {
 				return nil, errConflictf(domain.ErrorCodeRevisionConflict,
-					"error.task_not_retryable", "run %s has no failed or interrupted task to retry", current.ID)
+					"error.task_not_retryable", "run %s has no retryable failed or interrupted task to retry", current.ID)
 			}
 			updated, err := tx.UpdateRunStatus(ctx, current.ID, domain.RunStatusRunning, current.StateVersion, s.Now())
 			if err != nil {
 				return nil, err
 			}
-			for _, task := range failedTasks {
+			for _, task := range retryableTasks {
 				failedTaskIDs = append(failedTaskIDs, task.ID)
+			}
+			retriedCount := len(retryableTasks)
+			if retriedCount == 0 {
+				retriedCount = 1
 			}
 			// 终态重开是非单调变迁，显式写审计事件，保留可解释的失败→重试轨迹。
 			if err := s.stageEvent(ctx, tx, &events, domain.DomainEvent{
 				Type:         "workflow.retried",
 				ProjectID:    updated.ProjectID,
 				StateVersion: updated.StateVersion,
-				Data:         map[string]any{"run_id": updated.ID, "failed_tasks": len(failedTasks)},
+				Data:         map[string]any{"run_id": updated.ID, "failed_tasks": retriedCount},
 			}); err != nil {
 				return nil, err
+			}
+			if recoverErase && len(retryableTasks) == 0 {
+				// 历史 04 产物缺少 OCR positions 时，原地重试 05 仍会命中同一冻结输入；
+				// 只重建 04 提取并等待其成功，随后正常推进才会用带 positions 的新
+				// 04 产物创建新的 05 任务，避免提前生成注定失败的 05。
+				if err := s.recoverEraseExtraction(ctx, tx, current.ID, &events); err != nil {
+					return nil, err
+				}
+				refreshed, err := tx.GetWorkflowRun(ctx, current.ID)
+				if err != nil {
+					return nil, err
+				}
+				normalizeRun(&refreshed)
+				return refreshed, nil
 			}
 			normalizeRun(&updated)
 			return updated, nil
@@ -1214,4 +1241,42 @@ func (s *Service) RetryProject(ctx context.Context, idem Idem, projectID string)
 // 失败任务；PARTIAL 已完成的节点、审核和产物保持原样。
 func retryableRunStatus(status domain.RunStatus) bool {
 	return status == domain.RunStatusFailed || status == domain.RunStatusPartial
+}
+
+// recoverableErasePositions 报告历史全流程 05 缺少 OCR positions 的失败能否
+// 通过重新执行 04（冻结 require_positions）原地恢复。仅 asr_ocr 提取适用：
+// 新参数会改变 04 任务身份，advancePipeline 会创建新的 04 任务。
+func recoverableErasePositions(run domain.WorkflowRun, failedTasks []domain.Task) (domain.Task, bool) {
+	if run.Config.Extract == nil || run.Config.Extract.Mode != domain.ExtractModeASROCR ||
+		run.Config.ReuseSubtitleTrackID != "" {
+		return domain.Task{}, false
+	}
+	for _, task := range failedTasks {
+		if task.NodeKey == domain.NodeKeyErase && task.Status == domain.TaskStatusFailed &&
+			task.Error != nil && task.Error.MessageKey == "task.erase_positions_missing" {
+			return task, true
+		}
+	}
+	return domain.Task{}, false
+}
+
+// projectRetryableTask 与 UI 的重试入口保持一致：失败任务需明确可重试或提供
+// retry_task 动作；合成失败任务（如 08 计划输入缺失）和冻结输入错误不得被
+// 项目级一键重试重新排队。
+func projectRetryableTask(task domain.Task) bool {
+	if task.Status != domain.TaskStatusFailed && task.Status != domain.TaskStatusInterrupted {
+		return false
+	}
+	if task.Error == nil {
+		return true
+	}
+	if task.Error.Retryable {
+		return true
+	}
+	for _, action := range task.Error.ActionIDs {
+		if action == "retry_task" {
+			return true
+		}
+	}
+	return false
 }

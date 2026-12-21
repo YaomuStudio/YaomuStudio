@@ -66,10 +66,16 @@ func (e *Executor) executeOCR(ctx context.Context, req execadapter.Request, bind
 		logf("runner", fmt.Sprintf("OCR 开始：视频 %.1fs，%d 段，抽帧 %.0f fps", duration, windows, fps), 1)
 	}
 	workRoot := filepath.Join(req.OutputDir, "_ocr_frames")
-	defer os.RemoveAll(workRoot)
+	cleanupFrames := true
+	defer func() {
+		if cleanupFrames {
+			_ = os.RemoveAll(workRoot)
+		}
+	}()
 
 	builder := newCueBuilder(interval)
 	framesSeen := 0
+	warmedUp := false
 	for window := 0; window < windows; window++ {
 		start := float64(window) * ocrWindowSeconds
 		if start >= duration {
@@ -84,11 +90,17 @@ func (e *Executor) executeOCR(ctx context.Context, req execadapter.Request, bind
 			}
 			return execadapter.Result{Error: &execadapter.ExecError{Code: string(domain.ErrorCodeWorkerExited), Message: "ocr frame extraction failed", Retryable: false}, Binding: binding, OutputDir: req.OutputDir}
 		}
-		for offset := 0; offset < len(paths); offset += ocrBatchSize {
+		for offset := 0; offset < len(paths); {
+			// 首次推理包含图捕获/预热，单独发 1 帧，避免 8 帧首批在网关
+			// 非门控 30s 超时边界附近被截断；预热后的批次仍按 8 帧并发。
+			batchSize := ocrBatchSize
+			if !warmedUp {
+				batchSize = 1
+			}
 			if logf != nil && window == 0 && offset == 0 {
 				logf("runner", "OCR 首批识别中（首次调用可能正在加载模型）", 1)
 			}
-			end := offset + ocrBatchSize
+			end := offset + batchSize
 			if end > len(paths) {
 				end = len(paths)
 			}
@@ -101,9 +113,17 @@ func (e *Executor) executeOCR(ctx context.Context, req execadapter.Request, bind
 			}
 			images, err := e.ocrFrameImages(ctx, adapter, batch)
 			if err != nil {
-				_ = os.RemoveAll(dir)
+				var callErr *CallError
+				if errors.As(err, &callErr) && callErr.Code == domain.ErrorCode(domain.ExecCodeGatewayTimeout) {
+					// 网关超时后上游 worker 可能仍在读取抽帧目录；此时保留目录，
+					// 避免删除正在处理的输入导致 worker 连锁失败和额外占用 GPU。
+					cleanupFrames = false
+				} else {
+					_ = os.RemoveAll(dir)
+				}
 				return execadapter.Result{Error: ocrExecFailure(err), Binding: binding, OutputDir: req.OutputDir}
 			}
+			warmedUp = true
 			for i := 0; i < len(batch); i++ {
 				image := images[batch[i].ID]
 				scaleX, scaleY := 1.0, 1.0
@@ -116,6 +136,7 @@ func (e *Executor) executeOCR(ctx context.Context, req execadapter.Request, bind
 				builder.add(at, text, boxes)
 				framesSeen++
 			}
+			offset = end
 		}
 		_ = os.RemoveAll(dir)
 		if progress != nil {
@@ -127,7 +148,23 @@ func (e *Executor) executeOCR(ctx context.Context, req execadapter.Request, bind
 	}
 	builder.finish()
 	if len(builder.cues) == 0 {
-		return execadapter.Result{Error: &execadapter.ExecError{Code: string(domain.ErrorCodeInvalidRequest), Message: "ocr produced no subtitle cues", Retryable: false}, Binding: binding, OutputDir: req.OutputDir}
+		if extractModeOf(req.Params) == string(domain.ExtractModeASROCR) && extractRequiresPositions(req.Params) {
+			// OCR 成功完成且确认画面无字幕：全流程需要 positions 时写入空位置标记，
+			// 由 ASR 产出正文，Core 据此跳过 05 擦除并继续后续节点；这与 OCR 失败/超时
+			// 必须失败有本质区别。
+			outputs, err := writeEmptyOCRPositions(req.OutputDir, meta)
+			if err != nil {
+				return execadapter.Result{Error: &execadapter.ExecError{Code: string(domain.ErrorCodeWorkerExited), Message: "write empty ocr positions failed", Retryable: false}, Binding: binding, OutputDir: req.OutputDir}
+			}
+			if progress != nil {
+				progress("ocr", windows, windows)
+			}
+			if logf != nil {
+				logf("runner", fmt.Sprintf("OCR 未检测到字幕：写入空位置标记（%d 帧已检查），由 ASR 产出正文", framesSeen), 1)
+			}
+			return execadapter.Result{Binding: binding, OutputDir: req.OutputDir, Outputs: outputs}
+		}
+		return execadapter.Result{Error: &execadapter.ExecError{Code: domain.ExecCodeOCRNoSubtitles, Message: "ocr produced no subtitle cues", Retryable: false}, Binding: binding, OutputDir: req.OutputDir}
 	}
 	srt := renderOCRSRT(builder.cues)
 	if err := writeOutput(req.OutputDir, ocrOutputName, srt); err != nil {
@@ -165,6 +202,29 @@ func (e *Executor) executeOCR(ctx context.Context, req execadapter.Request, bind
 		OutputDir: req.OutputDir,
 		Outputs:   outputs,
 	}
+}
+
+// writeEmptyOCRPositions 写入空位置文档（合法 JSON 数组 + 零检测摘要）。
+func writeEmptyOCRPositions(outputDir string, meta ocrVideoMeta) ([]execadapter.Output, error) {
+	positions, summary := emptyOCRPositions(meta)
+	positionsJSON, err := json.MarshalIndent(positions, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	summaryJSON, err := json.MarshalIndent(summary, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	if err := writeOutput(outputDir, ocrPositionsName, string(positionsJSON)); err != nil {
+		return nil, err
+	}
+	if err := writeOutput(outputDir, ocrSubtitlePositionsName, string(summaryJSON)); err != nil {
+		return nil, err
+	}
+	return []execadapter.Output{
+		{RelPath: ocrPositionsName, SizeBytes: int64(len(positionsJSON))},
+		{RelPath: ocrSubtitlePositionsName, SizeBytes: int64(len(summaryJSON))},
+	}, nil
 }
 
 // ocrFrameImages 优先走批量端点；服务不支持批量时退化为逐帧 /v1/ocr。

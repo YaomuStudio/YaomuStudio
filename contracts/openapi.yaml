@@ -3009,8 +3009,9 @@ components:
     ProjectFailure:
       type: object
       description: >-
-        最近一次 Run 最新失败任务的安全错误摘要（可选）。只含错误码、消息键、节点和语言，
-        不携带底层异常、命令、路径或模型原始输出；卡片可直接展示 message_key 对应文案。
+        最近一次 Run 根因失败任务的安全错误摘要（可选）。只含错误码、消息键、节点、语言和
+        可重试性，不携带底层异常、命令、路径或模型原始输出；卡片可直接展示 message_key 对应
+        文案。存在非 08 失败任务时优先摘要该根因，不把 08 的合成 mix 失败占位当作根因。
       properties:
         task_id:
           type: string
@@ -3022,6 +3023,13 @@ components:
           type: string
         message_key:
           type: string
+        retryable:
+          type: boolean
+          description: >-
+            该失败是否可通过项目级重试原地恢复：任务 error.retryable 为真、action_ids 含
+            retry_task，或全流程 asr_ocr 的 05 因历史 04 缺少 OCR positions 失败（重试会
+            重新执行 04 提取）。冻结输入失败和合成失败任务为 false。新 Core 始终返回布尔值，
+            旧 Core 缺省时客户端按未知处理。
 
     Project:
       type: object
@@ -3426,6 +3434,8 @@ components:
             custom_pipeline 使用所选 OCR code（与 extract.ocr_language 一致）；
             含翻译/克隆/成片的 custom_pipeline 可由客户端按字幕内容识别后提交，
             无法识别时省略并交由 Core 处理。
+            含 erase 的 custom_pipeline 的 extract.mode 支持 ocr 或 asr_ocr；
+            asr_ocr 在 OCR 确认无字幕时继续 ASR 并由 Core 跳过 05 擦除。
         target_languages:
           type: array
           minItems: 0
@@ -3461,7 +3471,7 @@ components:
           description: >-
             复用的字幕轨；值域为 SubtitleTrack.id（不是 Asset.id）。
             custom_pipeline 可用它绑定上传的原文 transcription 轨：无擦除时 04 复用，
-            含擦除时 04 仍跑 OCR 但 06 优先使用该轨。
+            含擦除时 04 仍跑 OCR/ASR_OCR 但 06 优先使用该轨。
         erase_mode:
           type: string
           enum: [dialog_only, dialog_and_art]

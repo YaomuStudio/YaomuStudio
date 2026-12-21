@@ -271,6 +271,32 @@ func TestErrorMappingBuiltinModelNotFound(t *testing.T) {
 	}
 }
 
+func TestErrorMappingRequestTimeoutIsModelTimeout(t *testing.T) {
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusGatewayTimeout)
+		_, _ = io.WriteString(w, `{"error":{"code":"request_timeout","message":"the non-gated request exceeded its timeout","type":"server_error"}}`)
+	}))
+	defer server.Close()
+
+	_, err := New(server.URL, "").Invoke(context.Background(), chatAdapter(), Input{})
+	callErr, ok := err.(*CallError)
+	if !ok {
+		t.Fatalf("expected *CallError, got %T: %v", err, err)
+	}
+	if callErr.Code != domain.ErrorCode(domain.ExecCodeGatewayTimeout) {
+		t.Fatalf("code = %s, want %s", callErr.Code, domain.ExecCodeGatewayTimeout)
+	}
+	if callErr.MessageKey != "task.model_timeout" || !callErr.Retryable {
+		t.Fatalf("message_key=%q retryable=%v", callErr.MessageKey, callErr.Retryable)
+	}
+	if calls != 1 {
+		t.Fatalf("calls = %d, want 1 (timeout must not auto-replay)", calls)
+	}
+}
+
 func TestExpandLeavesUnknownPlaceholders(t *testing.T) {
 	got := expand("{{a}}/{{b}}", map[string]string{"a": "x"})
 	if got != "x/{{b}}" {

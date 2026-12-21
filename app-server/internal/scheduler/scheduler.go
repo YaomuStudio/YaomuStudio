@@ -1599,6 +1599,16 @@ func errorInfoFor(task domain.Task, result execadapter.Result) *domain.ErrorInfo
 		code = domain.ErrorCodeWorkerExited
 		messageKey = "task.media_tool_timeout"
 		retryable = true
+	case domain.ExecCodeGatewayTimeout:
+		// 网关/模型请求超时：明确可重试的模型超时，不再伪装成能力未验证。
+		code = domain.ErrorCodeWorkerExited
+		messageKey = "task.model_timeout"
+		retryable = true
+	case domain.ExecCodeOCRNoSubtitles:
+		// OCR 正常执行但画面无字幕：纯 OCR/擦除工具给出可读提示，不伪装成结果文件无效。
+		code = domain.ErrorCodeInvalidRequest
+		messageKey = "task.ocr_no_subtitles"
+		retryable = false
 	case "CAPABILITY_BUSY":
 		code = domain.ErrorCodeResourceExhausted
 		messageKey = "error.resource_busy"
@@ -1632,12 +1642,14 @@ func errorInfoFor(task domain.Task, result execadapter.Result) *domain.ErrorInfo
 		code = domain.ErrorCodeInsufficientDisk
 	case string(domain.ErrorCodeResourceExhausted):
 		code = domain.ErrorCodeResourceExhausted
+		messageKey = "error.resource_exhausted"
 	}
 	if len(actions) == 0 {
 		// 冻结输入导致的失败无法靠原地重试修复，不能默认推荐 retry_task。
 		switch {
 		case result.Error.Code == "CLONE_TIMELINE_OUT_OF_RANGE" ||
 			result.Error.Code == "CLONE_TIMELINE_UNKNOWN_DURATION" ||
+			result.Error.Code == domain.ExecCodeOCRNoSubtitles ||
 			messageKey == "task.erase_positions_missing":
 		default:
 			actions = []domain.ID{"retry_task"}

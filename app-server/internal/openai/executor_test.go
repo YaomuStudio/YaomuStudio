@@ -286,7 +286,14 @@ func TestExecutorSeparate(t *testing.T) {
 			t.Fatalf("path = %q", r.URL.Path)
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"object":"audio.separation","status":"completed","output":{"stems":[{"type":"voice","format":"wav","path":"`+outDir+`/voice.wav"},{"type":"ambience","format":"wav","path":"`+outDir+`/ambience.wav"}]}}`)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"object": "audio.separation",
+			"status": "completed",
+			"output": map[string]any{"stems": []map[string]any{
+				{"type": "voice", "format": "wav", "path": filepath.Join(outDir, "voice.wav")},
+				{"type": "ambience", "format": "wav", "path": filepath.Join(outDir, "ambience.wav")},
+			}},
+		})
 	}))
 	defer server.Close()
 

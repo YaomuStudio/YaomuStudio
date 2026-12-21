@@ -316,7 +316,8 @@ func (s *Service) OnTaskFailed(ctx context.Context, task domain.Task, info *doma
 		if s.opts.PipelineOrchestration {
 			// 多语言/多句段节点由聚合决定是否失败；单个任务失败不能直接把
 			// 整个节点标成终态，否则其他语言仍在运行时 Run 会被提前收敛。
-			return s.recomputeRunNodes(ctx, tx, task.RunID, &events)
+			// 同时推进一次流水线，让 08 等需要真实失败任务的节点得以登记。
+			return s.advancePipeline(ctx, tx, task.RunID, &events)
 		}
 		run, err := tx.GetWorkflowRun(ctx, task.RunID)
 		if err != nil {
@@ -358,24 +359,49 @@ func (s *Service) OnTaskFailed(ctx context.Context, task domain.Task, info *doma
 	return nil
 }
 
-// maybeCompleteRun 在所有节点进入终态后收敛 Run：任一节点失败 → PARTIAL，
-// 否则 SUCCEEDED。仍有待审核/未执行节点时保持当前状态。
+// maybeCompleteRun 在所有节点进入终态（或待执行节点已被失败前置阻断）后收敛 Run：
+// 任一节点失败 → PARTIAL，否则 SUCCEEDED。仍有待审核/运行中/可继续待执行节点时
+// 保持当前状态；下游节点保持 pending 以便上游重试成功后自然恢复执行。
 func (s *Service) maybeCompleteRun(ctx context.Context, tx *store.Tx, runID domain.ID, events *[]domain.DomainEvent) error {
-	run, err := tx.GetWorkflowRun(ctx, runID)
+	snap, err := s.loadPipelineSnapshot(ctx, tx, runID)
 	if err != nil {
 		return err
 	}
+	run := snap.run
 	if run.Status.Terminal() || len(run.Nodes) == 0 {
 		return nil
 	}
-	anyFailed := false
-	for _, node := range run.Nodes {
-		if !node.Status.Terminal() {
+	tpl, err := pipelineTemplateForRun(*run)
+	if err != nil {
+		return err
+	}
+	if s.opts.PipelineOrchestration && s.needsMixFailureTask(snap, tpl) {
+		return nil
+	}
+	// 仍有活跃任务（例如历史 05 positions 失败后重试新建的 04）时不能提前收敛；
+	// 节点聚合可能因旧任务终态暂时看不到新任务。
+	for _, task := range snap.tasks {
+		switch task.Status {
+		case domain.TaskStatusQueued, domain.TaskStatusWaitingResource, domain.TaskStatusRunning,
+			domain.TaskStatusPauseRequested, domain.TaskStatusCancelRequested:
 			return nil
 		}
+	}
+	anyFailed := false
+	blockedMemo := map[domain.PipelineNodeKey]bool{}
+	for _, node := range run.Nodes {
 		if node.Status == domain.NodeStatusFailed {
 			anyFailed = true
+			continue
 		}
+		if node.Status.Terminal() {
+			continue
+		}
+		if node.Status == domain.NodeStatusPending &&
+			nodeBlockedByFailedAncestor(*run, tpl, node.Key, blockedMemo) {
+			continue
+		}
+		return nil
 	}
 	target := domain.RunStatusSucceeded
 	if anyFailed {
@@ -421,6 +447,36 @@ func (s *Service) maybeCompleteRun(ctx context.Context, tx *store.Tx, runID doma
 		StateVersion: updated.StateVersion,
 		Data:         map[string]any{"run_id": updated.ID, "status": updated.Status},
 	})
+}
+
+// nodeBlockedByFailedAncestor 递归判断 pending 节点是否因任一前置节点失败而
+// 无法再推进（包括前置本身也是被阻断的 pending）。
+func nodeBlockedByFailedAncestor(
+	run domain.WorkflowRun,
+	tpl pipelineTemplate,
+	node domain.PipelineNodeKey,
+	memo map[domain.PipelineNodeKey]bool,
+) bool {
+	if blocked, ok := memo[node]; ok {
+		return blocked
+	}
+	blocked := false
+	for _, predecessor := range tpl.Predecessors[node] {
+		status := nodeStatusOf(run, predecessor)
+		switch status {
+		case domain.NodeStatusFailed:
+			blocked = true
+		case domain.NodeStatusPending:
+			if nodeBlockedByFailedAncestor(run, tpl, predecessor, memo) {
+				blocked = true
+			}
+		}
+		if blocked {
+			break
+		}
+	}
+	memo[node] = blocked
+	return blocked
 }
 
 // nodeKeyForReview 返回审核类型对应的节点（translation→06，delivery→08）。

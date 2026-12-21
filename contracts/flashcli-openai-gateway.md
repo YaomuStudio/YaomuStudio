@@ -1,6 +1,6 @@
 # FlashCLI OpenAI 网关契约 v1
 
-状态：已按 FlashCLI `v1.0.13.20261202` 权威规范（`flashserver_gateway_scheduler_spec`、`bundle_serve_protocols` 及各能力分类标准）对齐。适用于 YaomuStudio 与 FlashCLI 本机模型网关（flashserver）之间的调用约定。
+状态：已按 FlashCLI `v1.0.13.20261202` 权威规范（`flashserver_gateway_scheduler_spec`、`bundle_serve_protocols` 及各能力分类标准）对齐，并覆盖 `flashserver 1.2.3.20261217` 自定义路由超时与 `scheduler.max_loaded` 行为。适用于 YaomuStudio 与 FlashCLI 本机模型网关（flashserver）之间的调用约定。
 
 ## 1. 定位
 
@@ -74,6 +74,10 @@ YaomuStudio Core / 本地复合脚本 ── HTTP(127.0.0.1) ──> flashserver
 
 自定义路径不被能力门控；模型由 `?model=<namespace/model|ref>` 选择，网关转发前剥离该查询。
 
+- `flashserver >= 1.2.3` 对不持有能力门控的自定义路由施加 `scheduler.non_gated_timeout_seconds` 上限（默认 30 秒）；超时返回 HTTP 504 `request_timeout`。该超时只覆盖模型就绪后的转发执行时间，但长音频分离与 OCR 首批预热仍可能触顶。
+- 客户端遇到 `request_timeout` 必须映射为明确的模型请求超时（可手动重试），不得伪装成能力未验证，也不得自动重放：网关超时后上游 serve worker 可能仍在处理，立即重发会在单模型队列里排入重复长请求。
+- OCR 客户端首批先发送 1 帧完成图捕获/预热，再按批次处理；超时后不得删除上游仍可能读取的抽帧目录，需要 positions 的模板不得静默降级为纯 ASR。
+
 ### 4.3 管理 `/api/v1/*`（仅安装引导/设置页使用，不承载推理）
 
 - `GET /api/v1/models`、`POST /api/v1/models/preload`、`POST /api/v1/models/unload`
@@ -90,6 +94,7 @@ YaomuStudio Core / 本地复合脚本 ── HTTP(127.0.0.1) ──> flashserver
 ## 6. 权重与安装
 
 - 权重由 flashserver 下载/缓存/升级；`/api/v1/models/preload` 仅磁盘预载，`resident` 启停由调度器内部管理，应用不 start/stop 模型。
+- `scheduler.max_loaded=0` 表示不限制常驻模型数量；在 12GB 级设备上 OCR、ASR、分离、擦除、翻译同时常驻会超卖显存并导致自定义路由推理挂起。Core 启动时以短超时、best-effort 调用 `GET/PATCH /api/v1/settings`：当网关返回 `max_loaded=0` 时请求设为 `1`（其他值不覆盖）；网关不支持或不可达只记录告警，不阻塞 Core 启动。
 - YaomuStudio 在安装引导页/设置页经 `/api/v1/*` 触发预载并展示进度（轮询 `GET /api/v1/jobs/{id}`）。
 - Windows 与 Linux 共用同一套 `/api/v1/*` HTTP 管理控制面；Core 服务层不按操作系统分支拼装命令行拉取权重或读取网关私有目录。
 - 卸载 YaomuStudio 不卸载 FlashCLI，权重保留。
@@ -111,6 +116,7 @@ YaomuStudio Core / 本地复合脚本 ── HTTP(127.0.0.1) ──> flashserver
 | 501 | `capability_not_implemented` | 声明但主机未实现 |
 | 502/503 | `model_starting` / `model_preparing` | 模型启动中/预载中，带 `Retry-After` |
 | 503 | `no_placement`（`no_compatible_runtime` / `resource_exhausted`） | 无可调度资源 |
+| 504 | `request_timeout` | 非门控自定义路由超过网关上限（默认 30 秒）；映射为模型超时可手动重试，不自动重放 |
 
 - `model_preparing`：自动拉取不阻塞首请求，返回 503 + `Retry-After`（5–60s，策略见 flashserver 规范）+ `X-Flashcli-Preload-Job`；客户端重试。
 - `model_starting`：`Retry-After: 2`。

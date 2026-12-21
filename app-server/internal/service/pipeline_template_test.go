@@ -467,6 +467,10 @@ func TestCustomPipelineValidation(t *testing.T) {
 	if err := validateRunInput(erase); err != nil {
 		t.Fatalf("valid erase input: %v", err)
 	}
+	erase.Extract = &domain.ExtractOptions{Mode: domain.ExtractModeASROCR, OCRLanguage: domain.OCRLanguageChinese}
+	if err := validateRunInput(erase); err != nil {
+		t.Fatalf("valid erase asr_ocr input: %v", err)
+	}
 	clone := base
 	clone.Features = []string{featureClone}
 	if err := validateRunInput(clone); err != nil {
@@ -491,6 +495,12 @@ func TestCustomPipelineRequiredSlots(t *testing.T) {
 		{"erase", []string{featureErase},
 			&domain.ExtractOptions{Mode: domain.ExtractModeOCR, OCRLanguage: domain.OCRLanguageChinese},
 			[]domain.CapabilitySlotKey{domain.CapabilitySlotOCR, domain.CapabilitySlotSubtitleErase, domain.CapabilitySlotFFmpeg}},
+		{"erase+asr_ocr", []string{featureErase},
+			&domain.ExtractOptions{Mode: domain.ExtractModeASROCR, OCRLanguage: domain.OCRLanguageChinese},
+			[]domain.CapabilitySlotKey{
+				domain.CapabilitySlotOCR, domain.CapabilitySlotSubtitleErase,
+				domain.CapabilitySlotASR, domain.CapabilitySlotFFmpeg,
+			}},
 		{"translate", []string{featureTranslate}, nil,
 			[]domain.CapabilitySlotKey{domain.CapabilitySlotASR, domain.CapabilitySlotTranslate, domain.CapabilitySlotFFmpeg}},
 		{"clone", []string{featureClone}, nil,

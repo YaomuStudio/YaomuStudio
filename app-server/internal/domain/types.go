@@ -26,6 +26,14 @@ type (
 // ErrorCode 是安全错误码（contracts/openapi.yaml ErrorCode）。
 type ErrorCode string
 
+// ExecCodeGatewayTimeout 是执行器内部的网关请求超时码，映射为可读的模型超时错误；
+// 不属于对外公开的 ErrorCode 枚举，避免把网关实现细节写进公共安全错误码。
+const ExecCodeGatewayTimeout = "CAPABILITY_GATEWAY_TIMEOUT"
+
+// ExecCodeOCRNoSubtitles 表示 OCR 正常执行但画面没有识别到任何字幕。
+// asr_ocr 可在无需擦除位置时回退 ASR；纯 OCR/擦除工具映射为可读提示。
+const ExecCodeOCRNoSubtitles = "CAPABILITY_OCR_NO_SUBTITLES"
+
 const (
 	ErrorCodeInvalidRequest         ErrorCode = "INVALID_REQUEST"
 	ErrorCodeLocalAuthRequired      ErrorCode = "LOCAL_AUTH_REQUIRED"
@@ -638,6 +646,9 @@ type ProjectFailure struct {
 	Language   string `json:"language,omitempty"`
 	Code       string `json:"code,omitempty"`
 	MessageKey string `json:"message_key,omitempty"`
+	// Retryable 表示该失败任务可原地重试（error.retryable 为真或带
+	// retry_task 动作）；仅冻结输入失败/合成失败任务为 false。
+	Retryable bool `json:"retryable"`
 }
 
 // ProjectSummary 是项目列表用的轻量摘要。

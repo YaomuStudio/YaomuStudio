@@ -29,6 +29,8 @@ type pipelineExecutor struct {
 	badPath       map[string]bool
 	languageCalls map[string]int
 	failLanguage  map[string]int
+	// extractNoSubtitles 模拟 OCR 正常完成但画面无字幕：04 产出 ASR 正文与空 positions。
+	extractNoSubtitles bool
 }
 
 func (p *pipelineExecutor) Execute(
@@ -107,6 +109,12 @@ func (p *pipelineExecutor) Execute(
 	case "04_extract":
 		if !write("source.srt", pipelineSRT("Hello", "World", "Again")) {
 			return pipelineFailure("PIPELINE_WRITE_FAILED", "extract")
+		}
+		if p.extractNoSubtitles {
+			if !write("srt_positions.json", "[]") ||
+				!write("subtitle_positions.json", `{"video_width":1920,"video_height":1080,"fps":30,"detections_count":0}`) {
+				return pipelineFailure("PIPELINE_WRITE_FAILED", "extract-empty-positions")
+			}
 		}
 	case "05_erase":
 		if !write("clean.mp4", "clean-video") {
@@ -242,6 +250,15 @@ func TestPipelineArtifactCommitFlow(t *testing.T) {
 	}
 	if mixTask == nil {
 		t.Fatal("no 08_mix task created")
+	}
+	for _, task := range tasks {
+		if task.NodeKey != domain.NodeKeyExtract {
+			continue
+		}
+		extractParams, _ := task.Params["extract"].(map[string]any)
+		if extractParams["mode"] != "asr_ocr" || extractParams["require_positions"] != true {
+			t.Fatalf("full_pipeline extract params = %#v, want asr_ocr + require_positions", task.Params["extract"])
+		}
 	}
 
 	// 08 预览规则：artifact_ids 中第一个 video/audio 资产即预览 Asset，且内容可读。
@@ -526,6 +543,140 @@ func TestPipelineZeroOutputsFails(t *testing.T) {
 		if node.Key == domain.NodeKeyExtract && node.Status != domain.NodeStatusFailed {
 			t.Fatalf("extract node status = %s, want failed", node.Status)
 		}
+	}
+}
+
+// TestPipelineFullNoSubtitlesSkipsEraseAndContinues 守护无字幕视频全流程：
+// 04 OCR 确认无字幕时继续 ASR，05 擦除 skipped 不建任务，06/07/08 仍可完成。
+func TestPipelineFullNoSubtitlesSkipsEraseAndContinues(t *testing.T) {
+	exec := &pipelineExecutor{t: t, extractNoSubtitles: true}
+	e := newEnv(t, envOptions{executor: exec, pipeline: true})
+	startScheduler(t, e.sched, context.Background())
+	project := e.seedProject()
+	asset := e.seedMediaAsset(project)
+	run := e.seedRunWithInputs(project, asset.ID)
+
+	e.waitRunStatus(run.ID, domain.RunStatusWaitingReview, 20*time.Second)
+	translation := waitForGate(t, e, run.ID, domain.ReviewTypeTranslation)
+	approveGate(t, e, translation)
+	delivery := waitForGate(t, e, run.ID, domain.ReviewTypeDelivery)
+	approveGate(t, e, delivery)
+	final := e.waitRunStatus(run.ID, domain.RunStatusSucceeded, 20*time.Second)
+	seen := map[domain.PipelineNodeKey]domain.NodeStatus{}
+	for _, node := range final.Nodes {
+		seen[node.Key] = node.Status
+	}
+	if seen[domain.NodeKeyExtract] != domain.NodeStatusDone {
+		t.Fatalf("04 status = %s, want done", seen[domain.NodeKeyExtract])
+	}
+	if seen[domain.NodeKeyErase] != domain.NodeStatusSkipped {
+		t.Fatalf("05 status = %s, want skipped", seen[domain.NodeKeyErase])
+	}
+	if seen[domain.NodeKeyTranslate] != domain.NodeStatusDone || seen[domain.NodeKeyMix] != domain.NodeStatusDone {
+		t.Fatalf("downstream nodes = %+v", seen)
+	}
+	if hasNodeTask(t, e, run.ID, domain.NodeKeyErase, "") {
+		t.Fatal("05 erase task created although OCR confirmed no subtitles")
+	}
+	if !hasNodeTask(t, e, run.ID, domain.NodeKeyMix, "zh") {
+		t.Fatal("08 mix task missing after erase was skipped")
+	}
+}
+
+// TestPipelineCustomNoSubtitlesWithEraseSkipsErase 守护专属链路擦除+翻译组合在
+// 无字幕视频上使用 ASR+OCR 时同样跳过擦除并继续翻译。
+func TestPipelineCustomNoSubtitlesWithEraseSkipsErase(t *testing.T) {
+	exec := &pipelineExecutor{t: t, extractNoSubtitles: true}
+	e := newEnv(t, envOptions{executor: exec, pipeline: true})
+	startScheduler(t, e.sched, context.Background())
+	project := e.seedProject()
+	asset := e.seedMediaAsset(project)
+	run := createCustomRun(t, e, service.CreateWorkflowRunInput{
+		ProjectID:        string(project),
+		Name:             "专属链路·无字幕擦除翻译",
+		Template:         "custom_pipeline",
+		Features:         []string{"erase", "translate"},
+		SourceLanguage:   "en",
+		TargetLanguages:  []string{"zh"},
+		InputRevisionIDs: []string{string(asset.ID)},
+		EraseMode:        domain.EraseModeDialogOnly,
+		Extract: &domain.ExtractOptions{
+			Mode:        domain.ExtractModeASROCR,
+			OCRLanguage: domain.OCRLanguageEnglish,
+		},
+	})
+	e.waitRunStatus(run.ID, domain.RunStatusWaitingReview, 20*time.Second)
+	translation := waitForGate(t, e, run.ID, domain.ReviewTypeTranslation)
+	approveGate(t, e, translation)
+	final := e.waitRunStatus(run.ID, domain.RunStatusSucceeded, 20*time.Second)
+	seen := map[domain.PipelineNodeKey]domain.NodeStatus{}
+	for _, node := range final.Nodes {
+		seen[node.Key] = node.Status
+	}
+	if seen[domain.NodeKeyExtract] != domain.NodeStatusDone ||
+		seen[domain.NodeKeyErase] != domain.NodeStatusSkipped ||
+		seen[domain.NodeKeyTranslate] != domain.NodeStatusDone {
+		t.Fatalf("custom no-subtitle nodes = %+v", seen)
+	}
+	if hasNodeTask(t, e, run.ID, domain.NodeKeyErase, "") {
+		t.Fatal("custom 05 erase task created although OCR confirmed no subtitles")
+	}
+}
+
+// TestPipelineSeparationFailureConvergesPartial 守护 03 失败后全流程不再永久停在
+// 制作中：04..07 保持待执行、08 登记可读失败，Run 收敛为 PARTIAL。
+func TestPipelineSeparationFailureConvergesPartial(t *testing.T) {
+	exec := &pipelineExecutor{t: t, failFirst: map[string]int{"03_separate": 1}}
+	e := newEnv(t, envOptions{executor: exec, pipeline: true})
+	startScheduler(t, e.sched, context.Background())
+	project := e.seedProject()
+	asset := e.seedMediaAsset(project)
+	run := e.seedRunWithInputs(project, asset.ID)
+
+	final := e.waitRunStatus(run.ID, domain.RunStatusPartial, 20*time.Second)
+	seen := map[domain.PipelineNodeKey]domain.NodeStatus{}
+	for _, node := range final.Nodes {
+		seen[node.Key] = node.Status
+	}
+	if seen[domain.NodeKeySeparate] != domain.NodeStatusFailed {
+		t.Fatalf("03 status = %s, want failed", seen[domain.NodeKeySeparate])
+	}
+	if seen[domain.NodeKeyMix] != domain.NodeStatusFailed {
+		t.Fatalf("08 status = %s, want failed", seen[domain.NodeKeyMix])
+	}
+	if hasNodeTask(t, e, run.ID, domain.NodeKeyExtract, "") {
+		t.Fatal("04 task created after 03 separation failed")
+	}
+}
+
+func TestReconcilePipelineRunsConvergesStuckRun(t *testing.T) {
+	exec := &pipelineExecutor{t: t, failFirst: map[string]int{"03_separate": 1}}
+	e := newEnv(t, envOptions{executor: exec, pipeline: true})
+	ctx := context.Background()
+	project := e.seedProject()
+	asset := e.seedMediaAsset(project)
+	run := e.seedRunWithInputs(project, asset.ID)
+	// 直接不启动调度器，手动把 03 标记失败并留下旧版本式的 RUNNING Run。
+	task := waitForNodeTask(t, e, run.ID, domain.NodeKeySeparate, domain.TaskStatusQueued, time.Second)
+	now := time.Now().UTC()
+	task, err := e.st.UpdateTaskStatus(ctx, task.ID, domain.TaskStatusRunning, task.StateVersion, now)
+	if err != nil {
+		t.Fatalf("mark 03 running: %v", err)
+	}
+	if _, err := e.st.UpdateTaskResult(ctx, task.ID, domain.TaskStatusFailed, nil, &domain.ErrorInfo{
+		Code: domain.ErrorCodeInvalidRequest, MessageKey: "task.worker_error",
+	}, task.StateVersion, now); err != nil {
+		t.Fatalf("mark 03 failed: %v", err)
+	}
+	if err := e.svc.ReconcilePipelineRuns(ctx); err != nil {
+		t.Fatalf("ReconcilePipelineRuns: %v", err)
+	}
+	final, err := e.st.GetWorkflowRun(ctx, run.ID)
+	if err != nil {
+		t.Fatalf("GetWorkflowRun: %v", err)
+	}
+	if final.Status != domain.RunStatusPartial {
+		t.Fatalf("run status = %s, want PARTIAL", final.Status)
 	}
 }
 

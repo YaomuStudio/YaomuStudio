@@ -274,7 +274,7 @@ func TestNodeTransitionTable(t *testing.T) {
 		NodeStatusDone:          {},
 		NodeStatusSkipped:       {},
 		NodeStatusReused:        {},
-		NodeStatusFailed:        statusSet(NodeStatusRunning),
+		NodeStatusFailed:        statusSet(NodeStatusRunning, NodeStatusSkipped),
 	}
 
 	for _, from := range allNodeStatuses() {

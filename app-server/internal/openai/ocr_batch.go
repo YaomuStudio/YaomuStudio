@@ -139,10 +139,7 @@ func (c *Client) ocrBatchOnce(ctx context.Context, adapter modeladapter.Adapter,
 					"url": url, "duration_ms": dur.Milliseconds(), "error": err.Error(),
 				})
 			}
-			return nil, &CallError{
-				Code: domain.ErrorCodeCapabilityUnverified, MessageKey: "error.capability_unverified",
-				Message: err.Error(), Retryable: true,
-			}
+			return nil, gatewayTransportError(err)
 		}
 		raw, readErr := io.ReadAll(resp.Body)
 		resp.Body.Close()

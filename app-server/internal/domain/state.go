@@ -247,8 +247,9 @@ var nodeTransitions = map[NodeStatus]map[NodeStatus]bool{
 	NodeStatusDone:    {},
 	NodeStatusSkipped: {},
 	NodeStatusReused:  {},
-	// 显式重试失败任务时允许节点回到 running；终态本身仍不能被普通推进改写。
-	NodeStatusFailed: {NodeStatusRunning: true},
+	// 显式重试失败任务时允许节点回到 running；若新事实确认节点无需执行
+	// （例如 OCR 重提取后确认无字幕），失败节点也可收敛为 skipped。
+	NodeStatusFailed: {NodeStatusRunning: true, NodeStatusSkipped: true},
 }
 
 // CanTransitionNode 报告节点是否允许从 from 迁移到 to（含全局 06/08 审核门槛）。

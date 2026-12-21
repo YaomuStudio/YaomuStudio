@@ -336,12 +336,25 @@ func run() error {
 
 	// 预热设备/环境缓存；探测失败不阻断启动，读路径会再次尝试。
 	go environmentDevices.Refresh(rootCtx)
+	if modelGatewayClient != nil {
+		gatewayCtx, cancelGateway := context.WithTimeout(rootCtx, 5*time.Second)
+		changed, gatewayErr := modelGatewayClient.EnsureSingleResident(gatewayCtx)
+		cancelGateway()
+		if gatewayErr != nil {
+			logger.Warn("core", "core.model_gateway_residency_setting_failed", map[string]any{"error": gatewayErr.Error()})
+		} else if changed {
+			logger.Info("core", "core.model_gateway_max_loaded_set", map[string]any{"max_loaded": 1})
+		}
+	}
 	if err := svc.RecoverArtifactFiles(rootCtx); err != nil {
 		return fmt.Errorf("artifact file recovery failed: %w", err)
 	}
 	// 任务恢复是可靠 Core 准备：失败时不监听业务 HTTP、不启动 Runner、不派发。
 	if err := sched.Start(rootCtx); err != nil {
 		return fmt.Errorf("scheduler start: %w", err)
+	}
+	if err := svc.ReconcilePipelineRuns(rootCtx); err != nil {
+		logger.Warn("core", "core.pipeline_reconcile_failed", map[string]any{"error": err.Error()})
 	}
 	if err := svc.BackfillMissingCloneAudio(rootCtx); err != nil {
 		logger.Warn("core", "core.clone_audio_backfill_failed", map[string]any{"error": err.Error()})

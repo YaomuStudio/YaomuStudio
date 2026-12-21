@@ -81,6 +81,18 @@ type Job struct {
 	Events []JobEvent `json:"events"`
 }
 
+// SchedulerSettings 是 /api/v1/settings 中与本地资源安全相关的调度字段子集。
+type SchedulerSettings struct {
+	MaxLoaded              int `json:"max_loaded"`
+	IdleStopSeconds        int `json:"idle_stop_seconds"`
+	NonGatedTimeoutSeconds int `json:"non_gated_timeout_seconds"`
+}
+
+// Settings is the GET /api/v1/settings response subset used by Core.
+type Settings struct {
+	Scheduler SchedulerSettings `json:"scheduler"`
+}
+
 // Client is a flashserver management API client.
 type Client struct {
 	baseURL string
@@ -132,6 +144,35 @@ func (c *Client) Job(ctx context.Context, id string) (Job, error) {
 		return Job{}, err
 	}
 	return out, nil
+}
+
+// Settings fetches the gateway settings document (management API).
+func (c *Client) Settings(ctx context.Context) (Settings, error) {
+	var out Settings
+	if err := c.do(ctx, http.MethodGet, "/api/v1/settings", nil, &out); err != nil {
+		return Settings{}, err
+	}
+	return out, nil
+}
+
+// EnsureSingleResident limits the gateway to one resident model when it is
+// currently unlimited (max_loaded == 0). The gateway's default unlimited mode
+// can overcommit a 12GB GPU across OCR/ASR/separation workers and hang long
+// custom-route inference; one resident slot serializes eviction safely.
+func (c *Client) EnsureSingleResident(ctx context.Context) (bool, error) {
+	settings, err := c.Settings(ctx)
+	if err != nil {
+		return false, err
+	}
+	if settings.Scheduler.MaxLoaded != 0 {
+		return false, nil
+	}
+	if err := c.do(ctx, http.MethodPatch, "/api/v1/settings", map[string]any{
+		"scheduler": map[string]any{"max_loaded": 1},
+	}, nil); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func (c *Client) do(ctx context.Context, method, path string, reqBody, out any) error {

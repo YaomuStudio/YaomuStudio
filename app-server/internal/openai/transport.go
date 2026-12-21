@@ -378,7 +378,7 @@ func (c *Client) Invoke(ctx context.Context, adapter modeladapter.Adapter, in In
 					"duration_ms": dur.Milliseconds(), "error": err.Error(),
 				})
 			}
-			return CallResult{}, &CallError{Code: domain.ErrorCodeCapabilityUnverified, MessageKey: "error.capability_unverified", Message: err.Error(), Retryable: true}
+			return CallResult{}, gatewayTransportError(err)
 		}
 		// 先完整读出响应体，用于日志记录；随后重置 Body 供解析/错误映射使用。
 		raw, readErr := io.ReadAll(resp.Body)
@@ -781,6 +781,16 @@ func mapError(adapter modeladapter.Adapter, resp *http.Response) *CallError {
 		code = httpStatusFallbackCode(resp.StatusCode)
 	}
 
+	if code == "request_timeout" {
+		// 自定义路由的 request_timeout 是网关执行超时，不是能力未验证；
+		// 不能按瞬时错误自动重放，否则会在上游仍处理时排入重复长请求。
+		return &CallError{
+			Code:       domain.ErrorCode(domain.ExecCodeGatewayTimeout),
+			MessageKey: "task.model_timeout",
+			Message:    message,
+			Retryable:  true,
+		}
+	}
 	target := adapter.Errors[code]
 	if target == "" {
 		target = string(gatewayCode(code, resp.StatusCode))
@@ -798,6 +808,28 @@ func mapError(adapter modeladapter.Adapter, resp *http.Response) *CallError {
 		Retryable:  info.Retryable || info.RetryAfter > 0,
 		RetryAfter: info.RetryAfter,
 		transient:  transient,
+	}
+}
+
+// gatewayTransportError 将 HTTP 传输层错误映射为安全错误；超时与普通断连分开，
+// 避免把网关/模型请求超时误报为“能力未验证”。
+func gatewayTransportError(err error) *CallError {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return &CallError{
+			Code: domain.ErrorCode(domain.ExecCodeGatewayTimeout), MessageKey: "task.model_timeout",
+			Message: err.Error(), Retryable: true,
+		}
+	}
+	var netErr interface{ Timeout() bool }
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return &CallError{
+			Code: domain.ErrorCode(domain.ExecCodeGatewayTimeout), MessageKey: "task.model_timeout",
+			Message: err.Error(), Retryable: true,
+		}
+	}
+	return &CallError{
+		Code: domain.ErrorCodeCapabilityUnverified, MessageKey: "error.capability_unverified",
+		Message: err.Error(), Retryable: true,
 	}
 }
 
@@ -819,6 +851,8 @@ func transientGatewayCode(code string) bool {
 // gatewayCode 是内置的网关错误码 → 安全码映射（adapter.Errors 优先）。
 func gatewayCode(code string, status int) domain.ErrorCode {
 	switch code {
+	case "request_timeout":
+		return domain.ErrorCode(domain.ExecCodeGatewayTimeout)
 	case "model_not_found":
 		return domain.ErrorCodeModelNotInstalled
 	case "invalid_api_key":
@@ -876,6 +910,9 @@ type mappedInfo struct {
 func errorInfo(code domain.ErrorCode, status int) mappedInfo {
 	info := mappedInfo{Code: code, MessageKey: "error.unknown"}
 	switch code {
+	case domain.ErrorCode(domain.ExecCodeGatewayTimeout):
+		info.MessageKey = "task.model_timeout"
+		info.Retryable = true
 	case domain.ErrorCodeModelNotInstalled:
 		info.MessageKey = "error.model_not_installed"
 	case domain.ErrorCodeInvalidRequest:

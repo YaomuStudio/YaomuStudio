@@ -1,7 +1,13 @@
 package openai
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
+
+	"github.com/YaomuStudio/YaomuStudio/app-server/internal/domain"
+	"github.com/YaomuStudio/YaomuStudio/app-server/internal/execadapter"
 )
 
 const testOCRCoarse = `1
@@ -25,6 +31,77 @@ const testASRCoarse = `1
 00:00:00,000 --> 00:00:05,000
 穿越修仙世界八十年了，我做得了 A K，做得出坦克。
 `
+
+func TestExtractRequiresPositions(t *testing.T) {
+	if !extractRequiresPositions(map[string]any{"extract": map[string]any{"require_positions": true}}) {
+		t.Fatal("require_positions=true not detected")
+	}
+	if extractRequiresPositions(map[string]any{"extract": map[string]any{"mode": "asr_ocr"}}) {
+		t.Fatal("missing require_positions must default false")
+	}
+}
+
+func TestASROCRReturnOCRFailure(t *testing.T) {
+	timeout := execadapter.Result{Error: &execadapter.ExecError{
+		Code: domain.ExecCodeGatewayTimeout, Message: "task.model_timeout", Retryable: true,
+	}}
+	noCues := execadapter.Result{Error: &execadapter.ExecError{
+		Code: domain.ExecCodeOCRNoSubtitles, Message: "ocr produced no subtitle cues",
+	}}
+	ocrError := execadapter.Result{Error: &execadapter.ExecError{
+		Code: string(domain.ErrorCodeInvalidRequest), Message: "ocr input is not a readable video",
+	}}
+	ok := execadapter.Result{}
+	if !asrocrReturnOCRFailure(timeout, false) {
+		t.Fatal("gateway timeout must fail 04 instead of falling back to ASR")
+	}
+	if !asrocrReturnOCRFailure(ocrError, true) {
+		t.Fatal("real OCR error must fail 04 when positions are required")
+	}
+	if asrocrReturnOCRFailure(noCues, true) {
+		t.Fatal("legitimate empty OCR result must not be treated as failure")
+	}
+	if asrocrReturnOCRFailure(noCues, false) {
+		t.Fatal("no-cue OCR may fall back to ASR for extract-only runs")
+	}
+	if asrocrReturnOCRFailure(ok, true) {
+		t.Fatal("successful OCR must not be treated as failure")
+	}
+}
+
+func TestWriteEmptyOCRPositions(t *testing.T) {
+	dir := t.TempDir()
+	outputs, err := writeEmptyOCRPositions(dir, ocrVideoMeta{Duration: 12.5, FPS: 30, Width: 1920, Height: 1080})
+	if err != nil {
+		t.Fatalf("writeEmptyOCRPositions: %v", err)
+	}
+	if len(outputs) != 2 {
+		t.Fatalf("outputs = %+v", outputs)
+	}
+	positions, err := os.ReadFile(filepath.Join(dir, ocrPositionsName))
+	if err != nil {
+		t.Fatalf("read positions: %v", err)
+	}
+	var parsedPositions []json.RawMessage
+	if err := json.Unmarshal(positions, &parsedPositions); err != nil || len(parsedPositions) != 0 {
+		t.Fatalf("positions = %s err=%v, want empty JSON array", positions, err)
+	}
+	summary, err := os.ReadFile(filepath.Join(dir, ocrSubtitlePositionsName))
+	if err != nil {
+		t.Fatalf("read summary: %v", err)
+	}
+	var parsedSummary subtitlePositions
+	if err := json.Unmarshal(summary, &parsedSummary); err != nil {
+		t.Fatalf("summary decode: %v", err)
+	}
+	if parsedSummary.DetectionsCount != 0 || parsedSummary.VideoWidth != 1920 ||
+		parsedSummary.VideoHeight != 1080 || parsedSummary.FPS != 30 {
+		t.Fatalf("summary = %+v", parsedSummary)
+	}
+	if got := mergeOCRWithASR("", testASRCoarse); got != testASRCoarse {
+		t.Fatalf("empty OCR merge = %q, want ASR fallback", got)
+	}
+}
 
 func TestMergeOCRWithASRKeepsOCRSegmentationForCoarseASR(t *testing.T) {
 	merged := mergeOCRWithASR(testOCRCoarse, testASRCoarse)

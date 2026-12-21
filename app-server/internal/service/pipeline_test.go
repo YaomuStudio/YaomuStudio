@@ -122,6 +122,10 @@ func TestNodeTransitionPathRecoversFailed(t *testing.T) {
 			name: "running", key: domain.NodeKeyAnalyze, to: domain.NodeStatusRunning,
 			want: []domain.NodeStatus{domain.NodeStatusRunning},
 		},
+		{
+			name: "skipped no-op", key: domain.NodeKeyErase, to: domain.NodeStatusSkipped,
+			want: []domain.NodeStatus{domain.NodeStatusSkipped},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

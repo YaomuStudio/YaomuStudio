@@ -201,6 +201,30 @@ func TestOCRBatchMapsItemError(t *testing.T) {
 	}
 }
 
+func TestOCRBatchRequestTimeoutMapsToModelTimeout(t *testing.T) {
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusGatewayTimeout)
+		_, _ = io.WriteString(w, `{"error":{"code":"request_timeout","message":"the non-gated request exceeded its timeout","type":"server_error"}}`)
+	}))
+	defer server.Close()
+
+	_, err := New(server.URL, "").OCRBatch(context.Background(), ocrBatchAdapter(), []OCRFrame{{ID: "a", Path: "/data/a.png"}})
+	var callErr *CallError
+	if !errors.As(err, &callErr) {
+		t.Fatalf("error = %v, want CallError", err)
+	}
+	if callErr.Code != domain.ErrorCode(domain.ExecCodeGatewayTimeout) ||
+		callErr.MessageKey != "task.model_timeout" || !callErr.Retryable {
+		t.Fatalf("callErr = %+v", callErr)
+	}
+	if calls != 1 {
+		t.Fatalf("calls = %d, want 1", calls)
+	}
+}
+
 func TestOCRBatchTranslatesWSLPaths(t *testing.T) {
 	var image string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

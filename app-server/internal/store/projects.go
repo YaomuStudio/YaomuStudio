@@ -134,13 +134,37 @@ func (q *querier) ListProjectSummaries(ctx context.Context, workspaceID domain.I
 				'node_key', t.node_key,
 				'language', t.language,
 				'code', json_extract(t.error_json, '$.code'),
-				'message_key', json_extract(t.error_json, '$.message_key')
+				'message_key', json_extract(t.error_json, '$.message_key'),
+				'retryable', json(CASE WHEN json_valid(t.error_json) THEN
+					CASE WHEN COALESCE(json_extract(t.error_json, '$.retryable'), 0) IN (1, 'true')
+						OR EXISTS (SELECT 1 FROM json_each(t.error_json, '$.action_ids') WHERE value = 'retry_task')
+						OR (
+							t.node_key = '05_erase'
+							AND json_extract(t.error_json, '$.message_key') = 'task.erase_positions_missing'
+							AND EXISTS (
+								SELECT 1 FROM workflow_runs r
+								WHERE r.id = t.run_id
+									AND json_valid(r.extract_json)
+									AND COALESCE(json_extract(r.extract_json, '$.mode'), '') = 'asr_ocr'
+									AND COALESCE(r.reuse_subtitle_track_id, '') = ''
+							)
+						)
+					THEN 'true' ELSE 'false' END
+				ELSE 'false' END)
 			) FROM tasks t
 			WHERE t.run_id = (SELECT r.id FROM workflow_runs r WHERE r.project_id = p.id
 				ORDER BY r.created_at DESC, r.id DESC LIMIT 1)
 				AND t.status = 'FAILED'
 				AND t.error_json IS NOT NULL
-			ORDER BY t.updated_at DESC, t.id DESC LIMIT 1)
+			ORDER BY
+				CASE WHEN t.node_key = '08_mix' AND EXISTS (
+					SELECT 1 FROM tasks upstream
+					WHERE upstream.run_id = t.run_id
+						AND upstream.status = 'FAILED'
+						AND upstream.node_key <> '08_mix'
+						AND upstream.error_json IS NOT NULL
+				) THEN 1 ELSE 0 END,
+				t.updated_at DESC, t.id DESC LIMIT 1)
 		FROM projects p
 		WHERE p.workspace_id = ?
 		ORDER BY p.updated_at DESC, p.id`, workspaceID)

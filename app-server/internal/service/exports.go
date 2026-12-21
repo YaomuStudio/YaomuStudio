@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -1185,7 +1186,7 @@ func runnerSubtitleStyle(style *domain.SubtitleStyle, fontHeightPx, videoWidth, 
 		configured = style.FontSize
 	}
 	fontSize := subtitleFontSizeForBurn(configured, fontHeightPx, videoWidth, videoHeight)
-	return subtitleStyleFields(style, fontSize)
+	return subtitleStyleFields(style, fontSize, 288)
 }
 
 // assSubtitleStyle 返回 ASS 导出使用的样式；ASS PlayResY=1080，
@@ -1205,16 +1206,22 @@ func assSubtitleStyle(style *domain.SubtitleStyle) map[string]any {
 	if fontSize > 200 {
 		fontSize = 200
 	}
-	return subtitleStyleFields(style, int(fontSize+0.5))
+	return subtitleStyleFields(style, int(fontSize+0.5), 1080)
 }
 
-func subtitleStyleFields(style *domain.SubtitleStyle, fontSize int) map[string]any {
+// subtitleStyleFields 输出目标 ASS PlayRes 下的样式字段（烧录用 PlayResY=288，
+// ASS 导出用 PlayResY=1080）；描边/阴影长度会按 playResY 做分辨率适配。
+func subtitleStyleFields(style *domain.SubtitleStyle, fontSize, playResY int) map[string]any {
+	marginV := 36
+	if playResY > 0 && playResY != 1080 {
+		marginV = int(math.Round(36.0 * float64(playResY) / 1080.0))
+	}
 	out := map[string]any{
 		"font_name":      "Arial",
 		"font_size":      fontSize,
 		"primary_colour": "#FFFFFF",
 		"alignment":      2,
-		"margin_v":       36,
+		"margin_v":       marginV,
 	}
 	if style == nil {
 		return out
@@ -1229,12 +1236,14 @@ func subtitleStyleFields(style *domain.SubtitleStyle, fontSize int) map[string]a
 		if _assColour.MatchString(style.Outline.Color) {
 			out["outline_colour"] = style.Outline.Color
 		}
-		if style.Outline.Width > 0 && style.Outline.Width <= 10 {
-			out["outline"] = style.Outline.Width
+		if outline := styleLengthForPlayRes(style.Outline.Width, fontSize, playResY); outline > 0 && outline <= 10 {
+			out["outline"] = outline
 		}
 	}
-	if style.Shadow != nil && style.Shadow.Blur > 0 && style.Shadow.Blur <= 10 {
-		out["shadow"] = style.Shadow.Blur
+	if style.Shadow != nil {
+		if blur := styleLengthForPlayRes(style.Shadow.Blur, fontSize, playResY); blur > 0 && blur <= 10 {
+			out["shadow"] = blur
+		}
 	}
 	switch style.Align {
 	case domain.SubtitleAlignLeft:

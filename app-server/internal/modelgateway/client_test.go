@@ -97,6 +97,51 @@ func TestClientJob(t *testing.T) {
 	}
 }
 
+func TestEnsureSingleResidentPatchesUnlimitedGateway(t *testing.T) {
+	maxLoaded := 0
+	patched := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/settings":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"scheduler": map[string]any{"max_loaded": maxLoaded, "non_gated_timeout_seconds": 30},
+			})
+		case r.Method == http.MethodPatch && r.URL.Path == "/api/v1/settings":
+			var body struct {
+				Scheduler struct {
+					MaxLoaded int `json:"max_loaded"`
+				} `json:"scheduler"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body.Scheduler.MaxLoaded != 1 {
+				t.Fatalf("patched max_loaded = %d, want 1", body.Scheduler.MaxLoaded)
+			}
+			maxLoaded = body.Scheduler.MaxLoaded
+			patched++
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"scheduler":{"max_loaded":1}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	changed, err := New(srv.URL, "").EnsureSingleResident(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !changed || patched != 1 {
+		t.Fatalf("changed=%v patched=%d, want true/1", changed, patched)
+	}
+	changed, err = New(srv.URL, "").EnsureSingleResident(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed || patched != 1 {
+		t.Fatalf("second call changed=%v patched=%d, want false/1", changed, patched)
+	}
+}
+
 func TestClientError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "model not found", http.StatusNotFound)

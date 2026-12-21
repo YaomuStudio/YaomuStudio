@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"os"
 	"sort"
 
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/domain"
@@ -42,6 +44,78 @@ func (s *Service) loadPipelineSnapshot(ctx context.Context, tx *store.Tx, runID 
 		byID[task.ID] = task
 	}
 	return &pipelineSnapshot{run: &run, tasks: tasks, taskByID: byID, gates: gates, tracks: tracks}, nil
+}
+
+// ReconcilePipelineRuns 收敛历史遗留的“无活跃任务但 Run 仍停在 QUEUED/RUNNING”
+// 流水线（例如节点失败后旧版本未做失败传播而永久停在制作中）。只处理当前
+// 没有活跃任务的 Run，不打断任何正在排队/执行/等待资源的任务。
+func (s *Service) ReconcilePipelineRuns(ctx context.Context) error {
+	if !s.opts.PipelineOrchestration {
+		return nil
+	}
+	refs, err := s.store.ListRunRefsByStatus(ctx, domain.RunStatusQueued, domain.RunStatusRunning)
+	if err != nil {
+		return err
+	}
+	for _, ref := range refs {
+		var events []domain.DomainEvent
+		err := s.store.DoTx(ctx, func(tx *store.Tx) error {
+			tasks, err := tx.ListRunTasks(ctx, ref.ID)
+			if err != nil {
+				return err
+			}
+			for _, task := range tasks {
+				if taskActive(task.Status) {
+					return nil
+				}
+			}
+			return s.settlePipelineRun(ctx, tx, ref.ID, &events)
+		})
+		if err != nil {
+			s.warn("pipeline.reconcile_failed", map[string]any{
+				"run_id": string(ref.ID), "error": err.Error(),
+			})
+			continue
+		}
+		s.publish(events...)
+	}
+	return nil
+}
+
+// settlePipelineRun 只对历史卡住的 Run 做状态收敛与 08 可读失败任务补齐，
+// 不创建/重排正常节点任务：避免升级后参数摘要变化把历史已成功节点误判为新任务。
+func (s *Service) settlePipelineRun(ctx context.Context, tx *store.Tx, runID domain.ID, events *[]domain.DomainEvent) error {
+	if err := s.recomputeRunNodes(ctx, tx, runID, events); err != nil {
+		return err
+	}
+	snap, err := s.loadPipelineSnapshot(ctx, tx, runID)
+	if err != nil {
+		return err
+	}
+	if snap.run.Status.Terminal() {
+		return nil
+	}
+	tpl, err := pipelineTemplateForRun(*snap.run)
+	if err != nil {
+		return err
+	}
+	if s.needsMixFailureTask(snap, tpl) && mixDependenciesFailed(snap, tpl) {
+		for _, language := range snap.run.Languages {
+			if _, ok := latestNodeTask(snap.tasks, domain.NodeKeyMix, language); ok {
+				continue
+			}
+			revision := translationRevisionForRun(snap, language, tpl)
+			if err := s.ensureMixPlanFailure(ctx, tx, snap, language, revision,
+				invalidRequestf("mix prerequisites failed before language %s was ready", language),
+				events); err != nil {
+				return err
+			}
+		}
+		if err := s.recomputeRunNodes(ctx, tx, runID, events); err != nil {
+			return err
+		}
+	}
+	return s.maybeCompleteRun(ctx, tx, runID, events)
 }
 
 // advancePipeline 在事务内创建当前可执行的流水线 Task；可重复调用。
@@ -92,68 +166,28 @@ func (s *Service) advancePipeline(ctx context.Context, tx *store.Tx, runID domai
 			return err
 		}
 	}
-	if tpl.Has(domain.NodeKeyExtract) && predecessorsDone(tpl, snap.run, domain.NodeKeyExtract) {
-		// 专属链路的擦除必须先跑 OCR 定位字幕；即使绑定了上传原文轨，04 也不能复用，
-		// 否则 05 没有 OCR 产物。06 会显式绑定上传轨，不依赖 04 的新轨。
-		// full_pipeline 保持既有复用语义，避免改变已归档行为。
-		if sourceExtractReused(tpl, *snap.run) {
-			if err := s.setNodeStatus(ctx, tx, snap.run, domain.NodeKeyExtract, domain.NodeStatusReused, events); err != nil {
-				return err
-			}
-		} else if tpl.ID == templateCustomPipeline && !s.customExtractNeeded(snap, tpl) {
-			// 所有目标译文都已导入且不需要擦除 OCR 时，04 不产生下游输入。
-			if err := s.setNodeStatus(ctx, tx, snap.run, domain.NodeKeyExtract, domain.NodeStatusSkipped, events); err != nil {
+	if err := s.ensureExtractNode(ctx, tx, snap, tpl, events); err != nil {
+		return err
+	}
+	if tpl.Has(domain.NodeKeyErase) && predecessorsDone(tpl, snap.run, domain.NodeKeyErase) {
+		if s.extractConfirmedNoSubtitles(ctx, tx, snap) {
+			// 04 已完成 OCR 且确认画面无字幕：无需擦除，05 标记 skipped，
+			// 06 及后续节点直接使用 ASR 原文与原片继续推进。
+			if err := s.setNodeStatus(ctx, tx, snap.run, domain.NodeKeyErase, domain.NodeStatusSkipped, events); err != nil {
 				return err
 			}
 		} else {
-			inputs := snap.run.Config.InputRevisionIDs
-			extractMode := domain.ExtractModeASR
-			if snap.run.Config.Extract != nil && snap.run.Config.Extract.Mode.Valid() {
-				extractMode = snap.run.Config.Extract.Mode
+			inputs := append([]string{}, snap.run.Config.InputRevisionIDs...)
+			inputs = append(inputs, latestSucceededArtifacts(snap.tasks, domain.NodeKeyExtract, snap.run.SourceLanguage)...)
+			// 05 的内部 adapter 参数：擦除范围；未配置时保持 nil，避免改变无擦除节点的 Run 身份。
+			var params map[string]any
+			if mode := snap.run.Config.EraseMode; mode != "" {
+				params = map[string]any{"erase_mode": string(mode)}
 			}
-			if extractMode == domain.ExtractModeOCR || extractMode == domain.ExtractModeASROCR {
-				// OCR / ASR+OCR 需要原始画面做字幕区域识别（ASR+OCR 再从同一媒体抽音频），
-				// 不能换成 03 分离出的人声轨。
-			} else if snap.run.Config.ReuseAudioTrackID != "" {
-				inputs = []string{snap.run.Config.ReuseAudioTrackID}
-			} else if tpl.Has(domain.NodeKeySeparate) {
-				if artifacts := latestSucceededArtifacts(snap.tasks, domain.NodeKeySeparate, ""); len(artifacts) > 0 {
-					inputs = artifacts
-				}
-			} else if artifacts := latestSucceededArtifacts(snap.tasks, domain.NodeKeyAnalyze, ""); len(artifacts) > 0 {
-				inputs = append(append([]string{}, inputs...), artifacts...)
-			}
-			// 04 的内部 adapter 参数：language 是唯一把源语言带到 execute 请求的通道
-			// （Task.Language 不进 execadapter.Request）；extract 形状镜像冻结的 RunConfig，
-			// 不是 FlashCLI argv/bundle 契约。
-			params := map[string]any{"language": snap.run.SourceLanguage}
-			if extract := snap.run.Config.Extract; extract != nil {
-				extractParams := map[string]any{"mode": string(extract.Mode)}
-				if extract.OCRLanguage != "" {
-					extractParams["ocr_language"] = string(extract.OCRLanguage)
-				}
-				if extract.OCRQuality != "" {
-					extractParams["ocr_quality"] = string(extract.OCRQuality)
-				}
-				params["extract"] = extractParams
-			}
-			if err := s.ensureNodeTask(ctx, tx, snap, domain.NodeKeyExtract, snap.run.SourceLanguage,
+			if err := s.ensureNodeTask(ctx, tx, snap, domain.NodeKeyErase, "",
 				inputs, digestOfStrings(inputs), params, events); err != nil {
 				return err
 			}
-		}
-	}
-	if tpl.Has(domain.NodeKeyErase) && predecessorsDone(tpl, snap.run, domain.NodeKeyErase) {
-		inputs := append([]string{}, snap.run.Config.InputRevisionIDs...)
-		inputs = append(inputs, latestSucceededArtifacts(snap.tasks, domain.NodeKeyExtract, snap.run.SourceLanguage)...)
-		// 05 的内部 adapter 参数：擦除范围；未配置时保持 nil，避免改变无擦除节点的 Run 身份。
-		var params map[string]any
-		if mode := snap.run.Config.EraseMode; mode != "" {
-			params = map[string]any{"erase_mode": string(mode)}
-		}
-		if err := s.ensureNodeTask(ctx, tx, snap, domain.NodeKeyErase, "",
-			inputs, digestOfStrings(inputs), params, events); err != nil {
-			return err
 		}
 	}
 	if tpl.Has(domain.NodeKeyTranslate) && predecessorsDone(tpl, snap.run, domain.NodeKeyTranslate) {
@@ -309,6 +343,132 @@ func (s *Service) advancePipeline(ctx context.Context, tx *store.Tx, runID domai
 		return err
 	}
 	return s.maybeCompleteRun(ctx, tx, runID, events)
+}
+
+// ensureExtractNode 在 04 前置完成后按冻结的 Extract 配置物化提取任务；
+// 全流程含 05 擦除时 asr_ocr 固定 require_positions=true。
+func (s *Service) ensureExtractNode(
+	ctx context.Context,
+	tx *store.Tx,
+	snap *pipelineSnapshot,
+	tpl pipelineTemplate,
+	events *[]domain.DomainEvent,
+) error {
+	if !tpl.Has(domain.NodeKeyExtract) || !predecessorsDone(tpl, snap.run, domain.NodeKeyExtract) {
+		return nil
+	}
+	// 专属链路的擦除必须先跑 OCR 定位字幕；即使绑定了上传原文轨，04 也不能复用，
+	// 否则 05 没有 OCR 产物。06 会显式绑定上传轨，不依赖 04 的新轨。
+	// full_pipeline 保持既有复用语义，避免改变已归档行为。
+	if sourceExtractReused(tpl, *snap.run) {
+		return s.setNodeStatus(ctx, tx, snap.run, domain.NodeKeyExtract, domain.NodeStatusReused, events)
+	}
+	if tpl.ID == templateCustomPipeline && !s.customExtractNeeded(snap, tpl) {
+		// 所有目标译文都已导入且不需要擦除 OCR 时，04 不产生下游输入。
+		return s.setNodeStatus(ctx, tx, snap.run, domain.NodeKeyExtract, domain.NodeStatusSkipped, events)
+	}
+	inputs := snap.run.Config.InputRevisionIDs
+	extractMode := domain.ExtractModeASR
+	if snap.run.Config.Extract != nil && snap.run.Config.Extract.Mode.Valid() {
+		extractMode = snap.run.Config.Extract.Mode
+	}
+	if extractMode == domain.ExtractModeOCR || extractMode == domain.ExtractModeASROCR {
+		// OCR / ASR+OCR 需要原始画面做字幕区域识别（ASR+OCR 再从同一媒体抽音频），
+		// 不能换成 03 分离出的人声轨。
+	} else if snap.run.Config.ReuseAudioTrackID != "" {
+		inputs = []string{snap.run.Config.ReuseAudioTrackID}
+	} else if tpl.Has(domain.NodeKeySeparate) {
+		if artifacts := latestSucceededArtifacts(snap.tasks, domain.NodeKeySeparate, ""); len(artifacts) > 0 {
+			inputs = artifacts
+		}
+	} else if artifacts := latestSucceededArtifacts(snap.tasks, domain.NodeKeyAnalyze, ""); len(artifacts) > 0 {
+		inputs = append(append([]string{}, inputs...), artifacts...)
+	}
+	// 04 的内部 adapter 参数：language 是唯一把源语言带到 execute 请求的通道
+	// （Task.Language 不进 execadapter.Request）；extract 形状镜像冻结的 RunConfig，
+	// 不是 FlashCLI argv/bundle 契约。
+	params := map[string]any{"language": snap.run.SourceLanguage}
+	if extract := snap.run.Config.Extract; extract != nil {
+		extractParams := map[string]any{"mode": string(extract.Mode)}
+		if extract.OCRLanguage != "" {
+			extractParams["ocr_language"] = string(extract.OCRLanguage)
+		}
+		if extract.OCRQuality != "" {
+			extractParams["ocr_quality"] = string(extract.OCRQuality)
+		}
+		if extract.Mode == domain.ExtractModeASROCR && tpl.Has(domain.NodeKeyErase) {
+			// 全流程含 05 擦除：ASR+OCR 不允许 OCR 失败后静默退化为纯 ASR。
+			extractParams["require_positions"] = true
+		}
+		params["extract"] = extractParams
+	}
+	return s.ensureNodeTask(ctx, tx, snap, domain.NodeKeyExtract, snap.run.SourceLanguage,
+		inputs, digestOfStrings(inputs), params, events)
+}
+
+// extractConfirmedNoSubtitles 报告最近一次成功的 04 是否明确产出了空 OCR positions
+// （OCR 正常完成但画面无字幕）。旧任务缺少 positions 文件不视为无字幕，避免把历史
+// OCR 异常降级误当成可跳过擦除。
+func (s *Service) extractConfirmedNoSubtitles(ctx context.Context, tx *store.Tx, snap *pipelineSnapshot) bool {
+	extractTask, ok := latestNodeTask(snap.tasks, domain.NodeKeyExtract, snap.run.SourceLanguage)
+	if !ok || extractTask.Status != domain.TaskStatusSucceeded {
+		return false
+	}
+	if eraseTask, hasErase := latestNodeTask(snap.tasks, domain.NodeKeyErase, ""); hasErase &&
+		!extractTask.CreatedAt.After(eraseTask.CreatedAt) {
+		return false
+	}
+	return taskHasEmptyOCRPositions(ctx, tx, extractTask)
+}
+
+func taskHasEmptyOCRPositions(ctx context.Context, tx *store.Tx, task domain.Task) bool {
+	if task.NodeKey != domain.NodeKeyExtract || task.Status != domain.TaskStatusSucceeded {
+		return false
+	}
+	for _, id := range task.ArtifactIDs {
+		asset, err := tx.GetAsset(ctx, id)
+		if err != nil || asset.Name != "srt_positions.json" || asset.Path == "" {
+			continue
+		}
+		data, err := os.ReadFile(asset.Path)
+		if err != nil {
+			return false
+		}
+		var positions []json.RawMessage
+		if err := json.Unmarshal(data, &positions); err != nil {
+			return false
+		}
+		return len(positions) == 0
+	}
+	return false
+}
+
+// recoverEraseExtraction 只重建 04 提取任务并等待其成功后再由正常推进创建
+// 带 OCR positions 的新 05；不提前用旧 04 产物创建新的 05 任务。
+func (s *Service) recoverEraseExtraction(
+	ctx context.Context,
+	tx *store.Tx,
+	runID domain.ID,
+	events *[]domain.DomainEvent,
+) error {
+	snap, err := s.loadPipelineSnapshot(ctx, tx, runID)
+	if err != nil {
+		return err
+	}
+	if snap.run.Status.Terminal() {
+		return nil
+	}
+	tpl, err := pipelineTemplateForRun(*snap.run)
+	if err != nil {
+		return err
+	}
+	if err := s.ensureExtractNode(ctx, tx, snap, tpl, events); err != nil {
+		return err
+	}
+	if err := tx.ReopenRunNodeForRecovery(ctx, runID, domain.NodeKeyExtract); err != nil {
+		return err
+	}
+	return s.recomputeRunNodes(ctx, tx, runID, events)
 }
 
 // validatePipelineReuse 校验复用素材与节点语义一致：04 只接受原文（transcription）
@@ -521,10 +681,21 @@ func (s *Service) recomputeRunNodes(ctx context.Context, tx *store.Tx, runID dom
 			return err
 		}
 	}
-	if err := s.syncRunStatus(ctx, tx, snap.run, snap.tasks); err != nil {
-		return err
+	return s.syncRunStatus(ctx, tx, snap.run, snap.tasks)
+}
+
+// needsMixFailureTask 报告是否仍需为 08 登记可读的 mix 失败任务；存在这种
+// 待补任务时不能提前把 Run 收敛为终态。
+func (s *Service) needsMixFailureTask(snap *pipelineSnapshot, tpl pipelineTemplate) bool {
+	if !tpl.Has(domain.NodeKeyMix) || !mixDependenciesFailed(snap, tpl) {
+		return false
 	}
-	return s.maybeCompleteRun(ctx, tx, runID, events)
+	for _, language := range snap.run.Languages {
+		if _, ok := latestNodeTask(snap.tasks, domain.NodeKeyMix, language); !ok {
+			return true
+		}
+	}
+	return false
 }
 
 // analyzeSkipped 报告模板的 02 分析节点是否在“没有历史任务”时以 SKIPPED 收敛。
@@ -566,6 +737,9 @@ func (s *Service) computeNodeStatus(
 		}
 		if node == domain.NodeKeyExtract && tpl.ID == templateCustomPipeline &&
 			!s.customExtractNeeded(snap, tpl) {
+			return domain.NodeStatusSkipped, nil
+		}
+		if node == domain.NodeKeyErase && s.extractConfirmedNoSubtitles(ctx, tx, snap) {
 			return domain.NodeStatusSkipped, nil
 		}
 		language := ""
@@ -1135,6 +1309,8 @@ func nodeTransitionPathWithReview(
 		switch to {
 		case domain.NodeStatusRunning:
 			return []domain.NodeStatus{domain.NodeStatusRunning}
+		case domain.NodeStatusSkipped:
+			return []domain.NodeStatus{domain.NodeStatusSkipped}
 		case domain.NodeStatusWaitingReview:
 			if !requiresReview {
 				return nil

@@ -321,7 +321,7 @@ func (s *Service) mixSourceVideo(
 	tpl pipelineTemplate,
 	run domain.WorkflowRun,
 ) (string, domain.Asset, error) {
-	if tpl.Has(domain.NodeKeyErase) {
+	if tpl.Has(domain.NodeKeyErase) && nodeStatusOf(run, domain.NodeKeyErase) != domain.NodeStatusSkipped {
 		if eraseTask, ok := latestNodeTask(snap.tasks, domain.NodeKeyErase, ""); ok {
 			switch eraseTask.Status {
 			case domain.TaskStatusFailed, domain.TaskStatusCanceled, domain.TaskStatusInterrupted:
@@ -351,6 +351,7 @@ func (s *Service) mixSourceVideo(
 		return "", domain.Asset{}, errMixPlanNotReady
 	}
 
+	// 模板不含擦除，或 04 已确认画面无字幕导致 05 skipped：直接使用原片。
 	for _, id := range run.Config.InputRevisionIDs {
 		asset, err := q.GetAsset(ctx, id)
 		if err != nil {
@@ -375,11 +376,14 @@ func (s *Service) mixSourceVideo(
 // mixDependenciesReady 判断 08 是否可以进入计划构造；前驱节点仍在运行时等待，
 // 已进入终态失败时放行，让 freezeMixPlan 生成可读失败任务。
 func mixDependenciesReady(snap *pipelineSnapshot, tpl pipelineTemplate) bool {
+	if mixDependenciesFailed(snap, tpl) {
+		return true
+	}
 	if tpl.Has(domain.NodeKeyErase) && !nodeCompleted(snap.run, domain.NodeKeyErase) {
-		return nodeTerminalFailure(snap, domain.NodeKeyErase)
+		return false
 	}
 	if tpl.Has(domain.NodeKeySeparate) && !nodeCompleted(snap.run, domain.NodeKeySeparate) {
-		return nodeTerminalFailure(snap, domain.NodeKeySeparate)
+		return false
 	}
 	return true
 }

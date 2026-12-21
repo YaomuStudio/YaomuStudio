@@ -428,6 +428,38 @@ func (tx *Tx) UpdateRunNodeWithReview(
 	return affectedOne(res, domain.ErrNotFound)
 }
 
+// ReopenRunNodeForRecovery 仅用于极端历史修复：把已完成节点的状态
+// 重新置回 running，以便项目级重试重新生成上游任务并展示真实进度。
+// 普通推进仍走 UpdateRunNodeWithReview 的合法迁移表。
+func (tx *Tx) ReopenRunNodeForRecovery(ctx context.Context, runID domain.ID, key domain.PipelineNodeKey) error {
+	if key != domain.NodeKeyExtract {
+		return fmt.Errorf("%w: node %s cannot be reopened for recovery", domain.ErrInvalidTransition, key)
+	}
+	res, err := tx.db.ExecContext(ctx, `
+		UPDATE run_nodes SET status = ?, progress = 0, detail = NULL
+		WHERE run_id = ? AND key = ? AND status = ?`,
+		string(domain.NodeStatusRunning), runID, string(key), string(domain.NodeStatusDone))
+	if err != nil {
+		return fmt.Errorf("reopen run node for recovery: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("rows affected: %w", err)
+	}
+	if n == 0 {
+		// 已不是 done（例如并发推进已重置）时视为幂等成功。
+		var current string
+		row := tx.db.QueryRowContext(ctx, `SELECT status FROM run_nodes WHERE run_id = ? AND key = ?`, runID, string(key))
+		if err := row.Scan(&current); err != nil {
+			return wrapNotFound(err)
+		}
+		if current != string(domain.NodeStatusRunning) {
+			return fmt.Errorf("%w: node %s is %s", domain.ErrInvalidTransition, key, current)
+		}
+	}
+	return nil
+}
+
 // Store 包装：在独立事务中更新节点。
 func (s *Store) UpdateRunNode(ctx context.Context, runID domain.ID, key domain.PipelineNodeKey, to domain.NodeStatus, progress int, detail string) error {
 	return s.DoTx(ctx, func(tx *Tx) error {

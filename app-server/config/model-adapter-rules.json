@@ -191,7 +191,7 @@
     {
       "id": "translate.default",
       "slot": "translate",
-      "model_id": "Tencent-Hunyuan/Hy-MT2-7B",
+      "model_id": "Tencent-Hunyuan/Hy-MT2-1.8B",
       "capabilities": [
         "translation",
         "dubbing_script"
@@ -225,7 +225,7 @@
     {
       "id": "separation.melband",
       "slot": "separation",
-      "model_id": "cpadyun/melband-roformer",
+      "model_id": "cpadyun/melband-roformer:1.0.13",
       "capabilities": [
         "speech_separation"
       ],
@@ -272,7 +272,7 @@
         "server_error": "CAPABILITY_UNVERIFIED",
         "invalid_api_key": "LOCAL_AUTH_REQUIRED"
       },
-      "model_ref": "cpadyun/melband-roformer"
+      "model_ref": "cpadyun/melband-roformer:1.0.13"
     }
   ]
 }
