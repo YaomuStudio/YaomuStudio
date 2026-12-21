@@ -354,14 +354,27 @@ func (c *Client) Invoke(ctx context.Context, adapter modeladapter.Adapter, in In
 	for {
 		attempts++
 		reqID := strconv.FormatInt(time.Now().UnixNano(), 10)
-		req, err := c.buildRequest(ctx, reqID, adapter, spec, path, in)
+		// 规则中的 timeout_ms 必须真正约束 HTTP 调用；否则模型服务进程卡死时
+		// 任务会永久停在 RUNNING（只有重试等待会用 deadline）。
+		attemptCtx := ctx
+		cancel := func() {}
+		if !deadline.IsZero() {
+			remaining := time.Until(deadline)
+			if remaining <= 0 {
+				return CallResult{}, gatewayTransportError(context.DeadlineExceeded)
+			}
+			attemptCtx, cancel = context.WithTimeout(ctx, remaining)
+		}
+		req, err := c.buildRequest(attemptCtx, reqID, adapter, spec, path, in)
 		if err != nil {
+			cancel()
 			return CallResult{}, err
 		}
 		start := time.Now()
 		resp, err := c.http.Do(req)
 		dur := time.Since(start)
 		if err != nil {
+			cancel()
 			if c.log != nil {
 				fields := map[string]any{
 					"request_id": reqID, "endpoint": adapter.Endpoint, "model": adapter.ModelID,
@@ -383,7 +396,11 @@ func (c *Client) Invoke(ctx context.Context, adapter modeladapter.Adapter, in In
 		// 先完整读出响应体，用于日志记录；随后重置 Body 供解析/错误映射使用。
 		raw, readErr := io.ReadAll(resp.Body)
 		resp.Body.Close()
+		cancel()
 		if readErr != nil {
+			if errors.Is(readErr, context.DeadlineExceeded) || errors.Is(readErr, context.Canceled) {
+				return CallResult{}, gatewayTransportError(readErr)
+			}
 			return CallResult{}, fmt.Errorf("openai: read response: %w", readErr)
 		}
 		resp.Body = io.NopCloser(bytes.NewReader(raw))

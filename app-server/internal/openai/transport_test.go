@@ -297,6 +297,35 @@ func TestErrorMappingRequestTimeoutIsModelTimeout(t *testing.T) {
 	}
 }
 
+func TestInvokeTimesOutHungHTTPRequest(t *testing.T) {
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-release
+	}))
+	defer func() {
+		close(release)
+		server.Close()
+	}()
+
+	adapter := chatAdapter()
+	adapter.Limits.TimeoutMs = 80
+	start := time.Now()
+	_, err := New(server.URL, "").Invoke(context.Background(), adapter, Input{})
+	callErr, ok := err.(*CallError)
+	if !ok {
+		t.Fatalf("expected *CallError, got %T: %v", err, err)
+	}
+	if callErr.Code != domain.ErrorCode(domain.ExecCodeGatewayTimeout) {
+		t.Fatalf("code = %s, want %s", callErr.Code, domain.ExecCodeGatewayTimeout)
+	}
+	if callErr.MessageKey != "task.model_timeout" || !callErr.Retryable {
+		t.Fatalf("message_key=%q retryable=%v", callErr.MessageKey, callErr.Retryable)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("hung request took %s, timeout_ms was not applied", elapsed)
+	}
+}
+
 func TestExpandLeavesUnknownPlaceholders(t *testing.T) {
 	got := expand("{{a}}/{{b}}", map[string]string{"a": "x"})
 	if got != "x/{{b}}" {
