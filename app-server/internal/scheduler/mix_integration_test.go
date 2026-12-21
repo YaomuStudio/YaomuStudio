@@ -43,7 +43,9 @@ func (m *mixPipelineExecutor) Execute(
 ) execadapter.Result {
 	if req.Adapter.ID == "ffmpeg" && req.Params != nil {
 		if op, _ := req.Params["op"].(string); op != "" {
-			if m.beforeMix != nil {
+			// 07 完整配音 assemble 也是 ffmpeg 任务；beforeMix 只针对 08 混片，
+			// 否则 sync.Once 会被 07 消费，导致 08 的候选删除注入不生效。
+			if op == "video_merge" && m.beforeMix != nil {
 				m.mixOnce.Do(func() { m.beforeMix(req) })
 			}
 			return m.real.Execute(ctx, req, progress, logs)
