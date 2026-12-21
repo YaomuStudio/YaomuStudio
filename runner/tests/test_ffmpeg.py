@@ -30,6 +30,7 @@ from yaomustudio_runner.ffmpeg import (
     build_video_merge_argv,
     describe_media_tools,
     resolve_media_tool_paths,
+    video_merge_output_truncated,
 )
 
 FFMPEG = "/opt/yaomu/bin/ffmpeg"
@@ -399,6 +400,13 @@ class VideoMergeArgvTests(unittest.TestCase):
         self.assertIn("-an", argv)
         self.assertNotIn("-filter_complex", argv)
         self.assertEqual(argv[argv.index("-map") + 1], "0:v:0")
+
+    def test_video_merge_detects_truncated_output(self):
+        source = {"format": {"duration": "199.8"}}
+        self.assertTrue(video_merge_output_truncated(source, {"format": {"duration": "1.3"}}))
+        self.assertFalse(video_merge_output_truncated(source, {"format": {"duration": "197.8"}}))
+        self.assertFalse(video_merge_output_truncated({"format": {"duration": "1.0"}}, {"format": {"duration": "0.5"}}))
+        self.assertFalse(video_merge_output_truncated(source, {}))
 
     def test_video_merge_rejects_bad_parameters(self):
         cases = [

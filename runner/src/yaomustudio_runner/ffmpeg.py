@@ -671,6 +671,28 @@ def build_audio_extract_argv(
     return argv
 
 
+def video_merge_output_truncated(
+    source_probe: Mapping[str, Any],
+    output_probe: Mapping[str, Any],
+) -> bool:
+    """源视频至少 2 秒时，成片不足源时长一半视为异常截断。"""
+
+    def duration(payload: Mapping[str, Any]) -> float:
+        if not isinstance(payload, Mapping):
+            return 0.0
+        format_info = payload.get("format")
+        if not isinstance(format_info, Mapping):
+            return 0.0
+        try:
+            return float(format_info.get("duration") or 0.0)
+        except (TypeError, ValueError):
+            return 0.0
+
+    source_seconds = duration(source_probe)
+    output_seconds = duration(output_probe)
+    return source_seconds >= 2.0 and output_seconds > 0.0 and output_seconds < source_seconds * 0.5
+
+
 def build_video_merge_argv(
     video_src: str,
     audio_inputs: Sequence[AudioMixInput],
@@ -882,11 +904,11 @@ class FfmpegAdapter:
             _reject_unknown(params, _VIDEO_MERGE_PARAM_KEYS)
             out_rel = _require_relative_output(params.get("out"))
             output = _resolve_output_path(output_dir, out_rel)
+            video_src = _require_param(params, "video_src")
             if self._try_mlstools_video_merge(request, params, output_dir):
                 # mlstools 已生成成片（无模型，应用内媒体工具）；跳过 ffmpeg 原生路径。
                 pass
             else:
-                video_src = _require_param(params, "video_src")
                 audio_inputs = _parse_audio_inputs(params.get("audio_inputs", []))
                 subtitle = _optional_str(params, "subtitle")
                 style = _optional_mapping(params, "style")
@@ -909,6 +931,7 @@ class FfmpegAdapter:
                 except ValueError as exc:
                     raise MediaToolInvalidParams(str(exc)) from exc
                 self._run("video_merge", argv, timeout_s=3600.0)
+            self._verify_video_merge_output(video_src, output)
         elif op == "burn_subtitles":
             _reject_unknown(params, _BURN_PARAM_KEYS)
             out_rel = _require_relative_output(params.get("out"))
@@ -965,6 +988,26 @@ class FfmpegAdapter:
         if media:
             entry["media"] = media
         return {"outputs": [entry]}
+
+    def _verify_video_merge_output(self, video_src: str, output: str) -> None:
+        """拒绝静默截断的成片，避免把仅前几秒的 MP4 当成成功产物提交。"""
+
+        if self._paths.ffprobe is None or not os.path.isfile(output):
+            return
+        try:
+            source_probe = self.probe(video_src)
+            output_probe = self.probe(output)
+        except MediaToolError:
+            return
+        if not video_merge_output_truncated(source_probe, output_probe):
+            return
+        try:
+            os.remove(output)
+        except OSError:
+            pass
+        failure = MediaToolFailed("video_merge 输出时长异常：成片明显短于源视频")
+        failure.retryable = True
+        raise failure
 
     def _try_mlstools_video_merge(
         self,
