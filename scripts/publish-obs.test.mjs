@@ -5,7 +5,12 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { PublishObsError, contentDisposition, publishToObs } from "./publish-obs.mjs";
+import {
+  PublishObsError,
+  contentDisposition,
+  publishToObs,
+  uploadAttemptTimeoutMs,
+} from "./publish-obs.mjs";
 
 const VERSION = "0.1.0-beta.1";
 const ENV = {
@@ -387,6 +392,57 @@ test("单次 OBS 调用悬死时按超时失败，不会无限挂起", async () 
   } finally {
     if (previous === undefined) delete process.env.OBS_ATTEMPT_TIMEOUT_MS;
     else process.env.OBS_ATTEMPT_TIMEOUT_MS = previous;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("大文件 putObject 使用独立上传超时预算", () => {
+  const previousAttempt = process.env.OBS_ATTEMPT_TIMEOUT_MS;
+  const previousUpload = process.env.OBS_UPLOAD_TIMEOUT_MS;
+  delete process.env.OBS_UPLOAD_TIMEOUT_MS;
+  process.env.OBS_ATTEMPT_TIMEOUT_MS = "120000";
+  try {
+    assert.ok(uploadAttemptTimeoutMs(383 * 1024 * 1024) >= 10 * 60 * 1000);
+    assert.ok(uploadAttemptTimeoutMs(900 * 1024 * 1024) > uploadAttemptTimeoutMs(383 * 1024 * 1024));
+    process.env.OBS_UPLOAD_TIMEOUT_MS = "9000";
+    assert.equal(uploadAttemptTimeoutMs(383 * 1024 * 1024), 9000);
+    process.env.OBS_UPLOAD_TIMEOUT_MS = "0";
+    assert.equal(uploadAttemptTimeoutMs(383 * 1024 * 1024), 0);
+  } finally {
+    if (previousAttempt === undefined) delete process.env.OBS_ATTEMPT_TIMEOUT_MS;
+    else process.env.OBS_ATTEMPT_TIMEOUT_MS = previousAttempt;
+    if (previousUpload === undefined) delete process.env.OBS_UPLOAD_TIMEOUT_MS;
+    else process.env.OBS_UPLOAD_TIMEOUT_MS = previousUpload;
+  }
+});
+
+test("大文件 putObject 超时按上传预算重试后给出明确错误", async () => {
+  const dir = makeRelease();
+  const previousAttempt = process.env.OBS_ATTEMPT_TIMEOUT_MS;
+  const previousUpload = process.env.OBS_UPLOAD_TIMEOUT_MS;
+  process.env.OBS_ATTEMPT_TIMEOUT_MS = "5000";
+  process.env.OBS_UPLOAD_TIMEOUT_MS = "20";
+  try {
+    let puts = 0;
+    const hungUpload = {
+      getObjectMetadata(_params, callback) {
+        callback(null, { CommonMsg: { Status: 404, Code: "NoSuchKey" } });
+      },
+      putObject() {
+        puts += 1;
+      },
+      close() {},
+    };
+    await assert.rejects(
+      publishToObs(baseOptions(dir, { stage: "artifacts", client: hungUpload, fetchImpl: fakeFetch(new Map()) })),
+      (error) => error instanceof PublishObsError && error.code === "obs-attempt-timeout",
+    );
+    assert.equal(puts, 2, "大文件上传应重试 2 次后放弃，不能拖到 job 超时");
+  } finally {
+    if (previousAttempt === undefined) delete process.env.OBS_ATTEMPT_TIMEOUT_MS;
+    else process.env.OBS_ATTEMPT_TIMEOUT_MS = previousAttempt;
+    if (previousUpload === undefined) delete process.env.OBS_UPLOAD_TIMEOUT_MS;
+    else process.env.OBS_UPLOAD_TIMEOUT_MS = previousUpload;
     rmSync(dir, { recursive: true, force: true });
   }
 });

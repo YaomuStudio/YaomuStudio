@@ -322,8 +322,25 @@ function attemptTimeoutMs() {
   return Number.isFinite(value) && value > 0 ? value : 0;
 }
 
-function withAttemptTimeout(promise, label) {
-  const ms = attemptTimeoutMs();
+/**
+ * 大文件 putObject 的独立时间预算：安装包可达 300-400 MiB，120s 对慢速出口
+ * 过于紧张（beta.24 发布即因 putObject 120s 超时失败）。按至少 1.5s/MiB
+ * 且不低于 10 分钟估算；可用 OBS_UPLOAD_TIMEOUT_MS 覆盖，0 表示关闭。
+ */
+export function uploadAttemptTimeoutMs(size) {
+  const raw = process.env.OBS_UPLOAD_TIMEOUT_MS;
+  if (raw !== undefined && String(raw).trim() !== "") {
+    const value = Number(raw);
+    return Number.isFinite(value) && value > 0 ? value : 0;
+  }
+  const base = attemptTimeoutMs();
+  if (!base) return 0;
+  const sizeMb = Math.max(0, Number(size) || 0) / (1024 * 1024);
+  return Math.max(base, 10 * 60 * 1000, Math.ceil(sizeMb * 1500));
+}
+
+function withAttemptTimeout(promise, label, timeoutMs = attemptTimeoutMs()) {
+  const ms = timeoutMs;
   if (!ms) return promise;
   let timer;
   const timeout = new Promise((_, reject) => {
@@ -335,7 +352,7 @@ function withAttemptTimeout(promise, label) {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
-function call(client, method, params) {
+function call(client, method, params, timeoutMs = attemptTimeoutMs()) {
   const pending = new Promise((resolve, reject) => {
     client[method](params, (error, result) => {
       if (error) return reject(new PublishObsError("obs-client-error", `${method}: ${error}`));
@@ -347,7 +364,7 @@ function call(client, method, params) {
       resolve(result);
     });
   });
-  return withAttemptTimeout(pending, method);
+  return withAttemptTimeout(pending, method, timeoutMs);
 }
 
 function headObject(client, bucket, key) {
@@ -403,15 +420,23 @@ async function uploadArtifact({ client, bucket, item, root, log }) {
     log(`[publish-obs] skip ${item.key} (already present)`);
     return { key: item.key, skipped: true };
   }
-  await withRetry(`put ${item.key}`, () =>
-    call(client, "putObject", {
-      Bucket: bucket,
-      Key: item.key,
-      SourceFile: file,
-      ContentType: item.contentType,
-      CacheControl: item.cacheControl,
-      ContentDisposition: contentDisposition(item.name),
-    }),
+  await withRetry(
+    `put ${item.key}`,
+    () =>
+      call(
+        client,
+        "putObject",
+        {
+          Bucket: bucket,
+          Key: item.key,
+          SourceFile: file,
+          ContentType: item.contentType,
+          CacheControl: item.cacheControl,
+          ContentDisposition: contentDisposition(item.name),
+        },
+        uploadAttemptTimeoutMs(item.size),
+      ),
+    2,
   );
   const after = await headObject(client, bucket, item.key);
   if (!after || after.contentLength !== item.size) {
