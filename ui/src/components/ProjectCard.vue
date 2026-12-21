@@ -23,6 +23,7 @@ import { projectTypeKeyFromMode } from "@/domain/projects";
 import {
   buildProjectCardDownloadItems,
   buildProjectDownloadItems,
+  dedupeIdenticalGeneratedAssets,
   FILE_CATEGORY_ICON,
   groupDownloadItemsByCategory,
   type DownloadCategorySection,
@@ -532,15 +533,17 @@ const productErrorText = computed(() => renderNotice(productError.value));
  * 预览与下载解耦：下载按能力分组收敛，预览必须覆盖项目里所有已就绪素材。
  * 失败/未完成项目也常只有原片、人声或半成品，不能因为下载门控而失去预览入口。
  */
-const previewItems = computed(() =>
-  buildProjectDownloadItems({
+const previewItems = computed(() => {
+  // 相同内容的历史重复产物（如多次 Run 分离出的同一人声）只保留最新一份；字幕版本仍全部保留。
+  const assets = dedupeIdenticalGeneratedAssets(detail.value?.assets ?? []);
+  return buildProjectDownloadItems({
     projectName: props.project.name,
-    assets: detail.value?.assets ?? [],
+    assets,
     simpleType: "",
     allowedGroups: ["video", "audio", "subtitle"] as DownloadGroup[],
     extractModeByRunId: extractModeByRunId.value,
-  }).filter((item) => item.asset.role !== "dub_audio"),
-);
+  }).filter((item) => item.asset.role !== "dub_audio");
+});
 const previewTabs = computed(() =>
   previewItems.value.filter((item) => canPreview(item.asset)),
 );

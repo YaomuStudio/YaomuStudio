@@ -310,6 +310,36 @@ function versionFor(
   return { version: list.findIndex((item) => item.id === asset.id) + 1, total: list.length };
 }
 
+/**
+ * 跨 Run 重跑可能生成内容完全相同的非字幕产物（如分离音轨）；按
+ * role/lang/type/sha256 只保留最新一份，避免预览/详情出现重复版本。
+ * 字幕版本全部保留，供用户按时间区分来源。
+ */
+export function dedupeIdenticalGeneratedAssets(assets: readonly Asset[]): Asset[] {
+  const newest = new Map<string, Asset>();
+  const dedupeKey = (asset: Asset): string | null => {
+    if (!asset.runId || !asset.sha256) return null;
+    if (asset.type === "subtitle" || asset.role?.endsWith("_subtitle")) return null;
+    return `${asset.role ?? ""}|${asset.language ?? ""}|${asset.type}|${asset.sha256}`;
+  };
+  for (const asset of assets) {
+    const key = dedupeKey(asset);
+    if (!key) continue;
+    const current = newest.get(key);
+    if (
+      !current ||
+      asset.importedAt > current.importedAt ||
+      (asset.importedAt === current.importedAt && asset.id > current.id)
+    ) {
+      newest.set(key, asset);
+    }
+  }
+  return assets.filter((asset) => {
+    const key = dedupeKey(asset);
+    return key === null || newest.get(key)?.id === asset.id;
+  });
+}
+
 /** 同一角色/语种只保留最新产物；配音切片等无版本组的文件全部保留。 */
 function latestVersionAssets(
   assets: readonly Asset[],

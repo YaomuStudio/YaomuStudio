@@ -32,6 +32,7 @@ import type {
 import {
   artifactDisplayName,
   buildProjectDownloadItems,
+  dedupeIdenticalGeneratedAssets,
   FILE_CATEGORY_ICON,
   FILE_CATEGORY_LABEL_KEY,
   FILE_CATEGORY_ORDER,
@@ -242,35 +243,10 @@ const statusTone = computed(() => STATUS_BUCKET_TONES[statusBucket.value]);
 const statusLabel = computed(() => t(`projects.filter.status.${statusBucket.value}`));
 const hasKnownType = computed(() => projectTypeKey.value !== "project");
 
-/**
- * 跨 Run 重跑可能生成内容完全相同的非字幕产物（如分离音轨）；按 role/lang/type/sha256
- * 只展示最新一份，避免详情页出现重复的“人声/背景音”历史版本。字幕版本仍全部保留。
- */
-const displayAssets = computed<Asset[]>(() => {
-  const all = project.value?.assets ?? [];
-  const newest = new Map<string, Asset>();
-  const dedupeKey = (asset: Asset): string | null => {
-    if (!asset.runId || !asset.sha256) return null;
-    if (asset.type === "subtitle" || asset.role?.endsWith("_subtitle")) return null;
-    return `${asset.role ?? ""}|${asset.language ?? ""}|${asset.type}|${asset.sha256}`;
-  };
-  for (const asset of all) {
-    const key = dedupeKey(asset);
-    if (!key) continue;
-    const current = newest.get(key);
-    if (
-      !current ||
-      asset.importedAt > current.importedAt ||
-      (asset.importedAt === current.importedAt && asset.id > current.id)
-    ) {
-      newest.set(key, asset);
-    }
-  }
-  return all.filter((asset) => {
-    const key = dedupeKey(asset);
-    return key === null || newest.get(key)?.id === asset.id;
-  });
-});
+/** 同内容历史产物只展示最新一份；字幕版本仍全部保留。 */
+const displayAssets = computed<Asset[]>(() =>
+  dedupeIdenticalGeneratedAssets(project.value?.assets ?? []),
+);
 
 const projectStats = computed<StatItem[]>(() => {
   const current = project.value;
