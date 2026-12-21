@@ -36,6 +36,7 @@ Desktop changes need to be checked in a real Electron run; a successful compile 
 - Include a focused test when the change fixes a bug or adds a contract.
 - Do not include credentials, local absolute paths, model weights, or generated build output.
 - Platform differences matter: model execution is Windows + WSL2 first; macOS/Linux media support is a preview path.
+- We import accepted patches into our internal development repository before they land on the public mirror. Your GitHub authorship (GitHub noreply identity) is preserved on the mirrored commits.
 
 ## License
 
