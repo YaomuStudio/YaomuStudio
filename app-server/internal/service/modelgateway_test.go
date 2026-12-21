@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 
 	"github.com/YaomuStudio/YaomuStudio/app-server/internal/domain"
@@ -125,6 +126,7 @@ func TestPreloadModelSlotFallsBackToGatewayRef(t *testing.T) {
 		"xym/hymt2_1p8b_rtx:1.0.2":        true,
 		"aodianyun/MiniMax-Remover:1.0.5": true,
 	}
+	var gotModelMu sync.Mutex
 	var gotModel string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -144,7 +146,9 @@ func TestPreloadModelSlotFallsBackToGatewayRef(t *testing.T) {
 				_, _ = io.WriteString(w, `{"error":{"code":"model_not_found","message":"not found","type":"invalid_request_error"}}`)
 				return
 			}
+			gotModelMu.Lock()
 			gotModel = body["model"]
+			gotModelMu.Unlock()
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"job_id": "", "preload": "preloaded", "ref": body["model"], "model": body["model"],
 			})
@@ -168,12 +172,17 @@ func TestPreloadModelSlotFallsBackToGatewayRef(t *testing.T) {
 		"subtitle-erase": "aodianyun/MiniMax-Remover:1.0.5",
 	}
 	for slot, want := range cases {
+		gotModelMu.Lock()
 		gotModel = ""
+		gotModelMu.Unlock()
 		if _, err := svc.PreloadModelSlot(context.Background(), slot); err != nil {
 			t.Fatalf("%s preload err: %v", slot, err)
 		}
-		if gotModel != want {
-			t.Fatalf("%s preload model=%q want %q", slot, gotModel, want)
+		gotModelMu.Lock()
+		got := gotModel
+		gotModelMu.Unlock()
+		if got != want {
+			t.Fatalf("%s preload model=%q want %q", slot, got, want)
 		}
 	}
 }
